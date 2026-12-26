@@ -41,7 +41,10 @@ abstract class HttpSource : CatalogueSource {
         val network = Injekt.get<NetworkHelper>()
         object : NetworkHelper(Injekt.get<Application>(), Injekt.get()) {
             override val client: OkHttpClient
-                get() = delegate?.networkHttpClient ?: network.client
+                get() = delegate?.networkHttpClient ?: network
+                    // KMK -->
+                    .sourceClient
+                    // KMK <--
                     .newBuilder()
                     .maybeInjectEHLogger()
                     .build()

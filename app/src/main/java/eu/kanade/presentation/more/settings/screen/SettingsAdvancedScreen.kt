@@ -45,6 +45,7 @@ import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.library.MetadataUpdateJob
 import eu.kanade.tachiyomi.data.updater.AppUpdateJob
+import eu.kanade.tachiyomi.network.ByparrClient
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.network.PREF_DOH_360
@@ -85,6 +86,7 @@ import okhttp3.Headers
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchNonCancellable
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
@@ -104,6 +106,7 @@ import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
+import java.io.IOException
 
 object SettingsAdvancedScreen : SearchableSettings {
     @Suppress("unused")
@@ -272,6 +275,12 @@ object SettingsAdvancedScreen : SearchableSettings {
         val userAgentPref = networkPreferences.defaultUserAgent()
         val userAgent by userAgentPref.collectAsState()
 
+        // KMK -->
+        val scope = rememberCoroutineScope()
+        val byparrPref = networkPreferences.byparrAddress()
+        val byparrAddress by byparrPref.collectAsState()
+        // KMK <--
+
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.label_network),
             preferenceItems = persistentListOf(
@@ -350,6 +359,38 @@ object SettingsAdvancedScreen : SearchableSettings {
                         context.toast(MR.strings.requires_app_restart)
                     },
                 ),
+                // KMK -->
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = byparrPref,
+                    title = stringResource(KMR.strings.pref_byparr_address),
+                    subtitle = byparrAddress.ifBlank { stringResource(KMR.strings.pref_byparr_address_summary) }
+                        .replace("%", "%%"),
+                    onValueChanged = {
+                        val isValid = ByparrClient.normalizeAddress(it) != null
+                        if (!isValid) context.toast(KMR.strings.byparr_address_invalid)
+                        isValid
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.pref_byparr_test),
+                    enabled = byparrAddress.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                withIOContext { networkHelper.byparr.checkReady() }
+                                context.toast(KMR.strings.byparr_ready)
+                            } catch (e: IOException) {
+                                context.toast(context.stringResource(KMR.strings.byparr_failed, e.message.orEmpty()))
+                            }
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.pref_byparr_remove),
+                    enabled = byparrAddress.isNotBlank(),
+                    onClick = { byparrPref.delete() },
+                ),
+                // KMK <--
             ),
         )
     }

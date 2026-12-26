@@ -61,7 +61,9 @@ class CloudflareInterceptor(
         // Check if Cloudflare anti-bot is on
         // Checking the cf-mitigated header is the official way to detect a Cloudflare challenge:
         // https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/
-        return response.header("cf-mitigated") == "challenge" && response.header("Server") in SERVER_CHECK
+        // KMK -->
+        return response.isCloudflareChallenge()
+        // KMK <--
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -73,6 +75,7 @@ class CloudflareInterceptor(
         val (response, clearance, attempt) = lock.read {
             val response = chain.proceed(request)
             if (!shouldIntercept(response)) return response
+            if (request.tag(SkipChallengeSolver::class) != null) return response
             Triple(response, clearance(request.url), solveAttempts[host])
         }
         // KMK <--
@@ -89,7 +92,10 @@ class CloudflareInterceptor(
                 // the same challenge would only fail again after keeping every request to the host waiting
                 if (solveAttempts[host] != attempt) {
                     response.close()
-                    throw IOException(context.stringResource(MR.strings.information_cloudflare_bypass_failure))
+                    throw IOException(
+                        context.stringResource(MR.strings.information_cloudflare_bypass_failure),
+                        CloudflareBypassException(response.priorResponse != null),
+                    )
                 }
                 // KMK <--
                 if (!prepareWebView()) return response
@@ -128,7 +134,10 @@ class CloudflareInterceptor(
         }
         // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that
         // we don't crash the entire app
-        catch (e: CloudflareBypassException) {
+        catch (_: CloudflareBypassException) {
+            // KMK -->
+            val e = CloudflareBypassException(response.priorResponse != null)
+            // KMK <--
             throw IOException(context.stringResource(MR.strings.information_cloudflare_bypass_failure), e)
         } catch (e: Exception) {
             throw IOException(e)
@@ -299,7 +308,17 @@ private fun HttpUrl.origin(): String {
     return if (port == HttpUrl.defaultPort(scheme)) "$scheme://$host" else "$scheme://$host:$port"
 }
 
+// KMK -->
+internal fun Response.isCloudflareChallenge() =
+    header("cf-mitigated") == "challenge" && header("Server") in SERVER_CHECK
+// KMK <--
+
 private val SERVER_CHECK = arrayOf("cloudflare-nginx", "cloudflare")
 private val COOKIE_NAMES = listOf("cf_clearance")
 
-private class CloudflareBypassException : Exception()
+/* KMK --> */ internal /* KMK <-- */ class CloudflareBypassException(
+    // KMK -->
+    /** The challenge came after a redirect, so the site already took the request. */
+    val afterRedirect: Boolean = false,
+    // KMK <--
+) : Exception()

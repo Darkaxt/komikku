@@ -1,6 +1,6 @@
 # Byparr support: specification
 
-A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blocked by a Cloudflare challenge keep working by asking a self-hosted [Byparr](https://github.com/Darkaxt/Byparr) (or another FlareSolverr-compatible service) for the page.
+A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blocked by a Cloudflare challenge keep working by asking a self-hosted [Byparr](https://github.com/Darkaxt/Byparr) for the page.
 
 ## Background (measured 2026-12-26)
 
@@ -11,23 +11,23 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 ## Requirements
 
-**R1 Setting.** Settings > Advanced > Networking has a "Byparr address" entry. It accepts an http(s) base address with or without a trailing slash or `/v1`, rejects anything else with a message, and applies without a restart. "Remove Byparr address" turns the feature off. "Test Byparr" reports whether the service answers.
+**R1 Setting.** Settings > Advanced > Networking has a "Byparr address" entry. It accepts an http(s) base address with or without a trailing slash or `/v1`, rejects anything else with a message, and applies without a restart. "Remove Byparr address" turns the feature off. "Test Byparr" reports whether the service answers. The address is a private preference: backups only have it when sensitive settings are included.
 
 **R2 Off by default.** Without an address, network behaviour is upstream's.
 
-**R3 WebView first, then Byparr.** A challenge goes to Komikku's WebView solver first. When that fails, or the request is still challenged afterwards, Byparr fetches the page, and its status, body, content type and final URL are given to the source as if the site had answered. This covers GET, and POST with a text body, for browsing, reading, library updates and downloads.
+**R3 WebView first, then Byparr.** A challenge goes to Komikku's WebView solver first. When that fails, or the request is still challenged afterwards, Byparr fetches the page, and its status, body, content type and final URL are given to the source as if the site had answered. This covers GET, and POST with a repeatable text body, for browsing, reading, library updates and downloads. A challenge means Cloudflare stopped the request before the site saw it, so it can be sent again. A POST that the site answered with a redirect to a challenged page is not sent again. JSON that the browser wrapped in a page is unwrapped.
 
 **R4 No repeated waiting.** After the WebView failed for a host, challenges from that host go straight to Byparr for 30 minutes. A request that is not challenged never goes to Byparr.
 
-**R5 Extension interceptors run.** Application and network interceptors that an extension or a per-call client added after the Cloudflare interceptor run on Byparr's answers too, in OkHttp's order.
+**R5 Extension interceptors run.** Application interceptors that an extension added after the Cloudflare interceptor run on Byparr's answers too, in OkHttp's order. Network interceptors do not: they may count on a connection to the site, and there is none. An extension that turns the challenge into its own error before Komikku sees it behaves as in upstream.
 
-**R6 Images.** Requests for images are not sent to Byparr, which cannot return them. They keep upstream's behaviour.
+**R6 Images.** Requests for images are not sent to Byparr, which cannot return them, and keep upstream's behaviour. Page and cover requests are marked as images where the app makes them; other requests count as images by their `Accept` header or file extension.
 
 **R7 Errors.** When Byparr fails too, the user sees Komikku's usual Cloudflare message followed by Byparr's reason.
 
-**R8 Cancellation and time.** Cancelling a request cancels its Byparr call. The source's own call timeout still applies.
+**R8 Cancellation and time.** Cancelling a request cancels its Byparr call. The source's own call timeout (120 seconds in Komikku) still applies and covers the wait in Byparr's queue. A request that runs out of it fails with a timeout, and the next ones are not affected. Connecting to Byparr takes at most 10 seconds.
 
-**R9 Privacy.** Only challenged requests are sent to Byparr, with the source's headers but without the app's cookies. The address is not logged. Byparr's cookies are not stored in the app.
+**R9 Privacy.** Only challenged requests of manga sources are sent to Byparr; trackers, sync, extension downloads and the updater never use it. They go with the source's headers but without the app's cookies, and requests with an `Authorization` header are not sent at all. Redirects by the service are not followed. The address is not in errors or logs. Byparr's cookies are not stored in the app.
 
 **R10 Own app.** The fork installs beside the original (own application id, name and signing key), and its updater follows this repository's releases. Releases are built and signed in GitHub Actions. Telemetry is off.
 
@@ -37,24 +37,24 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 | Stage | Covers | Verification |
 | --- | --- | --- |
-| 1. App changes and tests | R1 to R9; R10 identity, updater and workflow | unit tests with fake site and Byparr servers; format check; release build in Actions |
-| 2. Live check | R3, R5 against a real Byparr | the client from a JVM test against a challenged site; then the app with an extension on Android |
-| 3. Release | R10, R11 | audit; signed APK verified (id, version, certificate); updater sees the release; a watch on upstream releases |
+| 1. App changes and tests | R1 to R9; R10 identity, updater and workflow | unit tests with fake site and Byparr servers; format check |
+| 2. Live check | R3, R5 against a real Byparr | the client from a JVM test against a challenged site; then the signed release app on Android: set, test and remove the address, and read a challenged source |
+| 3. Release | R10, R11 | audit of the source, then the build in Actions; signed APK verified (id, version, certificate, no telemetry, installs beside Komikku); updater sees the release; a watch on upstream releases |
 
 Status is in this repository's issues.
 
 ### Design
 
 - `ByparrClient` (core/common) speaks FlareSolverr's `/v1` over its own plain `OkHttpClient`: no cookie jar, cache or Cloudflare interceptor. POST sets `replayPostOnChallenge`, because a challenged POST never reached the site.
-- `CloudflareInterceptor` keeps upstream's code as the first attempt and calls Byparr after it.
-- `ByparrChain` implements `Interceptor.Chain`. It takes the calling client from OkHttp's `RealCall`, runs the application interceptors after the Cloudflare interceptor, then the network interceptors, and ends in Byparr instead of a connection.
+- `ByparrInterceptor` sits right before `CloudflareInterceptor` in a client that only manga sources use (`NetworkHelper.sourceClient`). It lets upstream's solver try, and calls Byparr when that fails. During the 30 minutes it tags the request so that the solver returns the challenge instead of solving it.
+- It then runs the application interceptors after the solver itself, with Byparr in the place of the network. The list comes from the calling client, through OkHttp's public but internal-package `RealCall.client`; an OkHttp update that moves it breaks the build, not the app. When the call is of another type, Byparr is not used.
 
 ### Review focus
 
 1. A source that changes responses in an interceptor gets them for Byparr's answers too.
 2. Byparr unreachable (phone off the tailnet): a clear error soon, not an endless wait.
 3. A library update with many challenged requests to one host: they queue in Byparr, and the call timeout does not fail them all.
-4. A POST body that can be read only once is not sent to Byparr.
+4. A POST body that can be read only once is not sent to Byparr, and a form the site already took is not repeated.
 5. A source that parses JSON: Byparr returns the raw text, not HTML around it.
 
 ### Not included

@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.network
 
 import android.content.Context
+import eu.kanade.tachiyomi.network.interceptor.ByparrInterceptor
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.MangaDexUserAgentInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
@@ -13,7 +14,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
 import okio.IOException
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.MR
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
@@ -90,6 +93,25 @@ import kotlin.random.Random
     }
 
     // KMK -->
+    val byparr = ByparrClient { preferences.byparrAddress().get() }
+
+    /**
+     * [client] for manga sources, which can fall back to Byparr. Trackers, sync and the updater don't use it.
+     */
+    val sourceClient by lazy {
+        val base = client
+        val solver = base.interceptors.first { it is CloudflareInterceptor }
+        val failureMessage = { context.stringResource(MR.strings.information_cloudflare_bypass_failure) }
+        base.newBuilder()
+            .apply {
+                interceptors().add(
+                    interceptors().indexOf(solver),
+                    ByparrInterceptor(byparr, solver, failureMessage),
+                )
+            }
+            .build()
+    }
+
     /**
      * Timeout in unit of seconds.
      */

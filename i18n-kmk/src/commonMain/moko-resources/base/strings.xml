@@ -242,4 +242,12 @@
     <string name="pref_discord_show_download_button_summary">Displays a button to download the app</string>
     <string name="pref_discord_show_discord_button">Show Discord Button</string>
     <string name="pref_discord_show_discord_button_summary">Displays a button to join the Discord server</string>
+    <!-- Byparr -->
+    <string name="pref_byparr_address">Byparr address</string>
+    <string name="pref_byparr_address_summary">Fetches pages through your own Byparr server when Cloudflare blocks a source. Example: http://192.168.1.10:8191</string>
+    <string name="pref_byparr_test">Test Byparr</string>
+    <string name="pref_byparr_remove">Remove Byparr address</string>
+    <string name="byparr_address_invalid">Not a valid address. It has to start with http:// or https://</string>
+    <string name="byparr_ready">Byparr answers</string>
+    <string name="byparr_failed">Byparr doesn\'t answer: %1$s</string>
 </resources>

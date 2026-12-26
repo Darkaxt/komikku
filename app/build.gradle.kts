@@ -26,10 +26,11 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.komikku"
+        // The upstream version and code with this fork's own release number added: 1.14.2 (82) gives 1.14.2.1 (8201)
+        applicationId = "app.komikku.byparr"
 
-        versionCode = 82
-        versionName = "1.14.2"
+        versionCode = 8201
+        versionName = "1.14.2.1"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")

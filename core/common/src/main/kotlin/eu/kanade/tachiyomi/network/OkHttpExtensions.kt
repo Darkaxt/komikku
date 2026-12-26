@@ -129,7 +129,9 @@ fun OkHttpClient.newCachelessCallWithProgress(request: Request, listener: Progre
         }
         .build()
 
-    return progressClient.newCall(request)
+    // KMK -->
+    return progressClient.newCall(request.asImageRequest())
+    // KMK <--
 }
 
 context(_: Json)
