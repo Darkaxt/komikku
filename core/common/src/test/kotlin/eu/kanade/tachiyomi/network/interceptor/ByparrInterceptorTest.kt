@@ -47,6 +47,7 @@ class ByparrInterceptorTest {
     private var byparrAnswer: () -> MockResponse = { reply(200, solution()) }
 
     private var sitePosts = 0
+    private val received = CopyOnWriteArrayList<RecordedRequest>()
     private val site = server { request ->
         when {
             request.url.encodedPath == "/token" -> reply(200, "token")
@@ -57,7 +58,7 @@ class ByparrInterceptorTest {
             }
             challenged -> reply(403, "challenge", "cf-mitigated", "challenge", "Server", "cloudflare")
             else -> reply(200, "direct")
-        }
+        }.also { received += request }
     }
     private var readyAnswer = """{"status":"ok","version":"1","browser":{"active":false}}"""
     private val service = server { request ->
@@ -80,7 +81,7 @@ class ByparrInterceptorTest {
             challenged = false
             return@Interceptor chain.proceed(chain.request())
         }
-        throw IOException("Failed to bypass Cloudflare", CloudflareBypassException(response.firstRequest()))
+        throw IOException("Failed to bypass Cloudflare", CloudflareBypassException(response.challengedRequest()))
     }
 
     @AfterEach
@@ -238,6 +239,35 @@ class ByparrInterceptorTest {
         shouldThrow<IOException> { client.newCall(form("chapter").build()).execute() }.message shouldContain
             "this kind of request is not supported"
         asked.size shouldBe 0
+    }
+
+    @Test
+    fun `what a network interceptor signs in or replaces does not go to Byparr`() {
+        val form = FormBody.Builder().add("op", "chapter").build()
+        // The replaced body is as long as the first, which the request already announced
+        val changes = listOf<Request.Builder.() -> Request.Builder>(
+            { header("Authorization", "Bearer secret") },
+            { post(FormBody.Builder().add("op", "encoded").build()) },
+            { url(siteUrl("/api?signature=1")) },
+        )
+        val base = client()
+        base.get("/").close()
+        asked.size shouldBe 1
+
+        // From here on the solver is skipped for this host, but only for what can go to Byparr
+        changes.forEach { change ->
+            val client = base.newBuilder()
+                .addNetworkInterceptor { chain -> chain.proceed(chain.request().newBuilder().change().build()) }
+                .build()
+            val request = Request.Builder().url(siteUrl("/api")).post(form).build()
+            shouldThrow<IOException> { client.newCall(request).execute() }.message shouldBe
+                "Failed to bypass Cloudflare"
+        }
+        received.count { it.headers["Authorization"] == "Bearer secret" } shouldBe 1
+        received.count { it.body?.utf8() == "op=encoded" } shouldBe 1
+        received.count { it.url.query == "signature=1" } shouldBe 1
+        solverRuns shouldBe 4
+        asked.size shouldBe 1
     }
 
     @Test

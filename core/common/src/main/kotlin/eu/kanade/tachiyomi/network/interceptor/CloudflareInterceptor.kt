@@ -94,7 +94,7 @@ class CloudflareInterceptor(
                     response.close()
                     throw IOException(
                         context.stringResource(MR.strings.information_cloudflare_bypass_failure),
-                        CloudflareBypassException(response.firstRequest()),
+                        CloudflareBypassException(response.challengedRequest()),
                     )
                 }
                 // KMK <--
@@ -136,7 +136,7 @@ class CloudflareInterceptor(
         // we don't crash the entire app
         catch (_: CloudflareBypassException) {
             // KMK -->
-            val e = CloudflareBypassException(response.firstRequest())
+            val e = CloudflareBypassException(response.challengedRequest())
             // KMK <--
             throw IOException(context.stringResource(MR.strings.information_cloudflare_bypass_failure), e)
         } catch (e: Exception) {

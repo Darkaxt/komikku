@@ -37,8 +37,9 @@ class ByparrInterceptor(
         val challenged = try {
             val response = chain.proceed(attempt)
             if (!response.isCloudflareChallenge() || response.isAfterForm()) return response
+            val challenged = response.challengedRequest() ?: return response
             response.close()
-            response.firstRequest()
+            challenged
         } catch (e: IOException) {
             (e.cause as? CloudflareBypassException)?.challenged ?: throw e
         }
@@ -81,18 +82,28 @@ internal class ByparrAttempt(private val skipSolver: Boolean) {
     /**
      * Whether the solver should return the challenge instead of solving it and sending the request again.
      */
-    fun returnsChallenge(response: Response) = skipSolver || response.isAfterForm()
+    fun returnsChallenge(response: Response) =
+        response.isAfterForm() || (skipSolver && response.challengedRequest() != null)
 }
 
 /**
  * Whether the site took a form and answered with a redirect to this response. Sending it again would repeat the form.
  */
-private fun Response.isAfterForm() = priorResponse != null && firstRequest().method != "GET"
+private fun Response.isAfterForm() = priorResponse != null && exchanges().last().request.method != "GET"
 
 /**
- * The request that led to this response, before any redirects.
+ * The request that led to this challenge, before any redirects. Null when a network interceptor or an authenticator
+ * sent the site a login or something else than that request, as Byparr then can't take its place.
  */
-internal fun Response.firstRequest(): Request = generateSequence(this) { it.priorResponse }.last().request
+internal fun Response.challengedRequest(): Request? {
+    val sent = exchanges().map { it.networkResponse?.request ?: return null }
+    if (sent.any { it.header("Authorization") != null }) return null
+    return exchanges().last().request.takeIf {
+        it.method == sent.last().method && it.url == sent.last().url && it.body === sent.last().body
+    }
+}
+
+private fun Response.exchanges(): List<Response> = generateSequence(this) { it.priorResponse }.toList()
 
 /**
  * Runs [interceptors] like OkHttp would, with [fetch] in the place of the network.

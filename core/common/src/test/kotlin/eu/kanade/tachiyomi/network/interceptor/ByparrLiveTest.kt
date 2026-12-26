@@ -28,7 +28,7 @@ class ByparrLiveTest {
             if (!response.isCloudflareChallenge()) return@Interceptor response
             challenges++
             response.close()
-            throw IOException("Failed to bypass Cloudflare", CloudflareBypassException(response.firstRequest()))
+            throw IOException("Failed to bypass Cloudflare", CloudflareBypassException(response.challengedRequest()))
         }
         val byparr = ByparrClient { System.getenv("BYPARR_URL") }
         byparr.checkReady()
