@@ -15,7 +15,7 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 **R2 Off by default.** Without an address, network behaviour is upstream's.
 
-**R3 WebView first, then Byparr.** A challenge goes to Komikku's WebView solver first. When that fails, or the request is still challenged afterwards, Byparr fetches the page, and its status, body, content type and final URL are given to the source as if the site had answered. This covers GET, and POST with a repeatable text body, for browsing, reading, library updates and downloads. A challenge means Cloudflare stopped the request before the site saw it, so it can be sent again. A POST that the site answered with a redirect to a challenged page is not sent again, by the solver or by Byparr. When an interceptor sends several requests, only the one that was challenged may go to Byparr. JSON that the browser wrapped in a page is unwrapped.
+**R3 WebView first, then Byparr.** A challenge goes to Komikku's WebView solver first. When that fails, or the request is still challenged afterwards, Byparr fetches the page, and its status, body, content type and final URL are given to the source as if the site had answered. This covers GET, and POST with a repeatable text body, for browsing, reading, library updates and downloads. A challenge means Cloudflare stopped the request before the site saw it, so it can be sent again. A POST that the site answered with a redirect to a challenged page is not sent again, by the solver or by Byparr. When an interceptor sends several requests, Byparr gets only the one that was challenged, exactly as it was challenged, and once. JSON that the browser wrapped in a page is unwrapped.
 
 **R4 No repeated waiting.** After the WebView failed for a host, challenges from that host go straight to Byparr for 30 minutes. A request that is not challenged never goes to Byparr.
 
@@ -27,7 +27,7 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 **R8 Cancellation and time.** Cancelling a request cancels its Byparr call. The source's own call timeout (120 seconds in Komikku) still applies and covers the wait in Byparr's queue. A request that runs out of it fails with a timeout, and the next ones are not affected. Connecting to Byparr takes at most 10 seconds.
 
-**R9 Privacy.** Only challenged requests of manga sources are sent to Byparr; trackers, sync, extension downloads and the updater never use it. They go with the source's headers but without the app's cookies, and requests with an `Authorization` header are not sent at all. Redirects by the service are not followed. The address is not in errors or logs. Byparr's cookies are not stored in the app.
+**R9 Privacy.** Only challenged requests of manga sources are sent to Byparr; trackers, sync, extension downloads and the updater never use it. They go with the source's own headers and form, which Byparr, the user's own service, passes to the site they were meant for. The app's cookies are left out, and requests with an `Authorization` header are not sent at all. A source that puts a token in a header of its own is not recognized as logged in. Redirects by the service are not followed. The address is not in errors or logs. Byparr's cookies are not stored in the app.
 
 **R10 Own app.** The fork installs beside the original (own application id, name and signing key), and its updater follows this repository's releases. Releases are built and signed in GitHub Actions. Telemetry is off.
 

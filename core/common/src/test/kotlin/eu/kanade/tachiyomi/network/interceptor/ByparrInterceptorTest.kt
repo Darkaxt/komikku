@@ -50,6 +50,7 @@ class ByparrInterceptorTest {
     private val site = server { request ->
         when {
             request.url.encodedPath == "/token" -> reply(200, "token")
+            request.body?.utf8() == "op=session" -> reply(200, "session")
             request.url.encodedPath == "/submit" -> {
                 sitePosts++
                 reply(302, "", "Location", "/done")
@@ -58,7 +59,9 @@ class ByparrInterceptorTest {
             else -> reply(200, "direct")
         }
     }
+    private var readyAnswer = """{"status":"ok","version":"1","browser":{"active":false}}"""
     private val service = server { request ->
+        if (request.url.encodedPath == "/ready") return@server reply(200, readyAnswer)
         val body = request.body?.utf8().orEmpty()
         if (body.isNotEmpty()) asked += Json.parseToJsonElement(body).jsonObject
         byparrAnswer()
@@ -162,7 +165,7 @@ class ByparrInterceptorTest {
 
         val sent = asked.single()
         sent.text("cmd") shouldBe "request.post"
-        sent.text("postData") shouldBe "action=chapters&id=7%20%C3%A9"
+        sent.text("postData") shouldBe "action=chapters&id=7+%C3%A9"
         sent.text("preflightUrl") shouldBe siteUrl("/ajax")
         sent.containsKey("replayPostOnChallenge") shouldBe false
         sent.getValue("headers").jsonObject.keys shouldBe setOf("X-Requested-With", "Content-Type")
@@ -224,6 +227,36 @@ class ByparrInterceptorTest {
     }
 
     @Test
+    fun `another form to the same address does not go to Byparr`() {
+        fun form(operation: String) = Request.Builder().url(siteUrl("/api"))
+            .post(FormBody.Builder().add("op", operation).build())
+        val session = Interceptor { chain ->
+            chain.proceed(form("session").header("X-Key", "secret").build()).close()
+            chain.proceed(chain.request())
+        }
+        val client = client().newBuilder().addInterceptor(session).build()
+        shouldThrow<IOException> { client.newCall(form("chapter").build()).execute() }.message shouldContain
+            "this kind of request is not supported"
+        asked.size shouldBe 0
+    }
+
+    @Test
+    fun `the request goes to Byparr once and as it was challenged`() {
+        var tries = 0
+        val repeating = Interceptor { chain ->
+            tries++
+            val form = FormBody.Builder().add("op", "chapter").build()
+            val request = chain.request().newBuilder().header("X-Try", "$tries").post(form).build()
+            chain.proceed(request).close()
+            chain.proceed(request)
+        }
+        val client = client().newBuilder().addInterceptor(repeating).build()
+        shouldThrow<IOException> { client.get("/api") }.message shouldContain "this kind of request is not supported"
+        tries shouldBe 2
+        asked.single().getValue("headers").jsonObject.text("X-Try") shouldBe "1"
+    }
+
+    @Test
     fun `a body of unknown length is sent to the site once and never collected`() {
         challenged = false
         var writes = 0
@@ -242,13 +275,33 @@ class ByparrInterceptorTest {
     @Test
     fun `the check only accepts a working Byparr`() {
         val byparr = ByparrClient { address }
-        byparrAnswer = { reply(200, """{"status":"ok","version":"1","browser":{"active":false}}""") }
         byparr.checkReady()
 
         listOf("{}", """{"status":"error","browser":{}}""", "<html></html>").forEach { answer ->
-            byparrAnswer = { reply(200, answer) }
+            readyAnswer = answer
             shouldThrow<IOException> { byparr.checkReady() }.message shouldBe "unexpected answer"
         }
+    }
+
+    @Test
+    fun `the check does not wait for pages`() {
+        val busy = CountDownLatch(5)
+        val release = CountDownLatch(1)
+        byparrAnswer = {
+            busy.countDown()
+            release.await(30, TimeUnit.SECONDS)
+            reply(200, solution())
+        }
+        val byparr = ByparrClient { address }
+        val pages = (1..6).map {
+            executor.submit { byparr.fetch(Request.Builder().url(siteUrl("/$it")).build()) { false }.close() }
+        }
+        busy.await(10, TimeUnit.SECONDS) shouldBe true
+
+        executor.submit { byparr.checkReady() }.get(10, TimeUnit.SECONDS)
+
+        release.countDown()
+        pages.forEach { it.get(20, TimeUnit.SECONDS) }
     }
 
     @Test

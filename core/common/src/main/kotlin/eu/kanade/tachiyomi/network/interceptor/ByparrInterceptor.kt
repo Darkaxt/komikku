@@ -44,13 +44,14 @@ class ByparrInterceptor(
         }
         if (!skipSolver) solverFailures[host] = nanoTime()
 
+        var isSent = false
         return try {
             ByparrChain(chain, followingInterceptors, request) {
-                // An interceptor may send others too, like for a token, and those were not blocked
-                if (it.method != challenged.method || it.url != challenged.url) {
-                    throw ByparrException(ByparrClient.UNSUPPORTED)
-                }
-                byparr.fetch(it) { chain.call().isCanceled() }
+                // An interceptor may send others too, like for a token. Those were not blocked, so they are refused, and
+                // what goes to Byparr is the challenged request itself, once.
+                if (isSent || !byparr.isSameOperation(it, challenged)) throw ByparrException(ByparrClient.UNSUPPORTED)
+                isSent = true
+                byparr.fetch(challenged) { chain.call().isCanceled() }
             }.proceed(request)
         } catch (e: ByparrException) {
             throw IOException("${failureMessage()} (Byparr: ${e.message})", e)

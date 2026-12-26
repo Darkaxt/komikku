@@ -87,15 +87,22 @@ class ByparrClient(
                 put("preflightUrl", request.url.toString())
             }
         }
-        val answer = send(
+        val call = client.newCall(
             Request.Builder()
                 .url("${address()}/v1")
                 .post(payload.toString().toRequestBody(jsonMime))
                 .build(),
-            client,
-            isCanceled,
         )
-        return answer.toResponse(request, sentAt)
+        return answerOf { call.await(isCanceled) }.toResponse(request, sentAt)
+    }
+
+    /**
+     * Whether both would send the site the same, headers aside. The body has to be one that [supports] accepts.
+     */
+    fun isSameOperation(request: Request, other: Request): Boolean {
+        if (request.method != other.method || request.url != other.url) return false
+        return request.body === other.body ||
+            (supports(request) && supports(other) && request.body?.asText() == other.body?.asText())
     }
 
     /**
@@ -103,7 +110,9 @@ class ByparrClient(
      */
     fun checkReady() {
         val quickClient = client.newBuilder().callTimeout(READY_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
-        val answer = send(Request.Builder().url("${address()}/ready").build(), quickClient) { false }
+        val call = quickClient.newCall(Request.Builder().url("${address()}/ready").build())
+        // Not enqueued, because it would wait there for the pages being fetched
+        val answer = answerOf { call.execute().use { it.code to it.body.string() } }
         if (answer.string("status") != "ok" || answer["browser"] !is JsonObject) {
             throw ByparrException(UNEXPECTED_ANSWER)
         }
@@ -114,10 +123,30 @@ class ByparrClient(
     /**
      * Whatever the service or a proxy before it says on failure may contain its address, so it isn't passed on.
      */
-    private fun send(request: Request, client: OkHttpClient, isCanceled: () -> Boolean): JsonObject {
-        val call = client.newCall(request)
+    private fun answerOf(call: () -> Pair<Int, String>): JsonObject {
+        val (code, body) = try {
+            call()
+        } catch (e: CanceledException) {
+            throw e
+        } catch (e: IOException) {
+            val isTimeout = e is SocketTimeoutException || e.message == "timeout"
+            throw ByparrException(if (isTimeout) "no answer in time" else "service not reachable")
+        }
+        when (code) {
+            in 200..299 -> Unit
+            408 -> throw ByparrException("the challenge was not passed in time")
+            409 -> throw ByparrException("the form was challenged again")
+            502 -> throw ByparrException("the site could not be reached")
+            503 -> throw ByparrException("too many requests are waiting")
+            else -> throw ByparrException("HTTP $code")
+        }
+        return runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: throw ByparrException(UNEXPECTED_ANSWER)
+    }
+
+    private fun Call.await(isCanceled: () -> Boolean): Pair<Int, String> {
         val result = CompletableFuture<Pair<Int, String>>()
-        call.enqueue(
+        enqueue(
             object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     result.completeExceptionally(e)
@@ -132,41 +161,26 @@ class ByparrClient(
                 }
             },
         )
-
-        val (code, body) = try {
-            result.awaitUnlessCanceled(isCanceled)
-        } catch (e: ExecutionException) {
-            val isTimeout = e.cause is SocketTimeoutException || e.cause?.message == "timeout"
-            throw ByparrException(if (isTimeout) "no answer in time" else "service not reachable")
-        } finally {
-            call.cancel()
-        }
-
-        when (code) {
-            in 200..299 -> Unit
-            408 -> throw ByparrException("the challenge was not passed in time")
-            409 -> throw ByparrException("the form was challenged again")
-            502 -> throw ByparrException("the site could not be reached")
-            503 -> throw ByparrException("too many requests are waiting")
-            else -> throw ByparrException("HTTP $code")
-        }
-        return runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: throw ByparrException(UNEXPECTED_ANSWER)
-    }
-
-    private fun <T> CompletableFuture<T>.awaitUnlessCanceled(isCanceled: () -> Boolean): T {
-        while (true) {
-            if (isCanceled()) throw IOException("Canceled")
-            try {
-                return get(CANCEL_CHECK_MILLIS, TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-                // Still waiting
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IOException("Canceled", e)
+        try {
+            while (true) {
+                if (isCanceled()) throw CanceledException()
+                try {
+                    return result.get(CANCEL_CHECK_MILLIS, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    // Still waiting
+                }
             }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CanceledException()
+        } catch (e: ExecutionException) {
+            throw e.cause as? IOException ?: e
+        } finally {
+            cancel()
         }
     }
+
+    private class CanceledException : IOException("Canceled")
 
     private fun JsonObject.toResponse(request: Request, sentAt: Long): Response {
         val solution = get("solution") as? JsonObject
