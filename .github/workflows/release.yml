@@ -22,7 +22,7 @@ jobs:
       matrix:
         include:
           - name: Format
-            tasks: spotlessCheck
+            tasks: spotlessCheck --continue
           - name: App tests
             tasks: :app:testDebugUnitTest
           - name: Library tests

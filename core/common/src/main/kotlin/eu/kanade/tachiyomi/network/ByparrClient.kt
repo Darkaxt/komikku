@@ -209,7 +209,7 @@ class ByparrClient(
      */
     private fun String.jsonInHtml(): String? {
         val start = EMPTY_PAGE_START.find(this) ?: return null
-        if (getOrNull(start.range.last + 1) !in "{[") return null
+        if (!startsWith("{", start.range.last + 1) && !startsWith("[", start.range.last + 1)) return null
         val body = Jsoup.parse(this).body()
         if (body.childrenSize() > 0) return null
         return body.wholeText().takeIf { text -> runCatching { Json.parseToJsonElement(text) }.isSuccess }
@@ -254,7 +254,11 @@ class ByparrClient(
 
         // The content is already decoded, and Byparr's session is of no use to the app
         private val DROPPED_RESPONSE_HEADERS = setOf(
-            "content-encoding", "content-length", "content-type", "set-cookie", "transfer-encoding",
+            "content-encoding",
+            "content-length",
+            "content-type",
+            "set-cookie",
+            "transfer-encoding",
         )
 
         /**
