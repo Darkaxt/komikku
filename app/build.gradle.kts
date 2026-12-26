@@ -31,6 +31,8 @@ android {
 
         versionCode = 8202
         versionName = "1.14.2.2"
+        // KMK: Google Drive sync needs an OAuth client, which is not in the source
+        manifestPlaceholders["googleDriveSignIn"] = file("src/main/assets/client_secrets.json").exists()
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")

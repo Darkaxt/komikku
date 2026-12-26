@@ -6,7 +6,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 
 private const val PARTIAL_CONTENT = 206
-private val CONTENT_RANGE = Regex("""bytes (\d+)-\d+/(\d+|\*)""")
+private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+)""")
 
 /**
  * Writes this answer to [file], of which [downloaded] bytes were there when the rest was requested. A server may send
@@ -15,12 +15,20 @@ private val CONTENT_RANGE = Regex("""bytes (\d+)-\d+/(\d+|\*)""")
  * Throws an [IOException] when the file is not complete afterwards, so that the caller can request the rest again.
  */
 internal fun Response.continueFile(file: File, downloaded: Long) {
-    val range = header("Content-Range")?.let(CONTENT_RANGE::matchEntire)
     val isRest = code == PARTIAL_CONTENT
     val start = if (isRest) downloaded else 0L
-    if (isRest && range?.groupValues?.get(1)?.toLongOrNull() != start) {
-        file.delete()
-        throw IOException("Not the requested part of the file")
+    var end = body.contentLength().takeIf { it >= 0 }
+    var total = end
+    if (isRest) {
+        val range = header("Content-Range")?.let(CONTENT_RANGE::matchEntire)
+            ?.destructured?.toList()?.mapNotNull { it.toLongOrNull() }.orEmpty()
+        // Without a known total there is no telling whether the file is complete
+        if (range.size != 3 || range[0] != start || range[1] !in start..<range[2]) {
+            file.delete()
+            throw IOException("Not the requested part of the file")
+        }
+        end = range[1] + 1
+        total = range[2]
     }
 
     RandomAccessFile(file, "rw").use { output ->
@@ -36,9 +44,10 @@ internal fun Response.continueFile(file: File, downloaded: Long) {
         }
     }
 
-    val total = if (isRest) range?.groupValues?.get(2)?.toLongOrNull() else body.contentLength().takeIf { it >= 0 }
-    if (total != null && file.length() != total) {
-        if (file.length() > total) file.delete()
-        throw IOException("Incomplete download")
+    val length = file.length()
+    if (end != null && length > end) {
+        file.delete()
+        throw IOException("More than the announced part of the file")
     }
+    if (total != null && length != total) throw IOException("Incomplete download")
 }

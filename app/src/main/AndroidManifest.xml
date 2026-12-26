@@ -210,7 +210,7 @@
         <!-- KMK: off without client_secrets.json, as it would take the sign-in of a Komikku installed beside this app -->
         <activity
             android:name=".ui.setting.track.GoogleDriveLoginActivity"
-            android:enabled="false"
+            android:enabled="${googleDriveSignIn}"
             android:label="GoogleDrive"
             android:exported="true">
             <intent-filter>

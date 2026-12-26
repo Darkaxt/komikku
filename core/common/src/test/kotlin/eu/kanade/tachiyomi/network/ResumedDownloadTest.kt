@@ -34,7 +34,7 @@ class ResumedDownloadTest {
 
     @Test
     fun `another part than the requested one is not used`() {
-        listOf("bytes 2-7/8", "nonsense", null).forEach { range ->
+        listOf("bytes 2-7/8", "bytes 3-4/*", "bytes 3-8/8", "bytes 3-2/8", "nonsense", null).forEach { range ->
             file.writeText("abc")
             shouldThrow<IOException> { answer(206, "cdefgh", range).continueFile(file, 3) }
             file.exists() shouldBe false
@@ -47,7 +47,8 @@ class ResumedDownloadTest {
         shouldThrow<IOException> { answer(206, "de", "bytes 3-4/8").continueFile(file, 3) }
         file.readText() shouldBe "abcde"
 
-        shouldThrow<IOException> { answer(206, "fghijk", "bytes 5-7/8").continueFile(file, 5) }
+        // Even when the length is the whole file's, the answer has more than it announced
+        shouldThrow<IOException> { answer(206, "fgh", "bytes 5-6/8").continueFile(file, 5) }
         file.exists() shouldBe false
     }
 
