@@ -150,4 +150,36 @@ class GetApplicationReleaseTest {
         coVerify(exactly = 0) { releaseService.releaseNotes(any()) }
         result shouldBe GetApplicationRelease.Result.NoNewUpdate
     }
+
+    // KMK -->
+    @Test
+    fun `Versions with a fourth part are compared to the last part`() = runTest {
+        every { preference.get() } returns 0
+        every { preference.set(any()) }.answers { }
+
+        listOf(
+            Triple("1.14.2.1", "v1.14.2.2", true),
+            Triple("1.14.2.9", "v1.14.2.10", true),
+            Triple("1.14.2.2", "v1.14.3.1", true),
+            Triple("1.14.2.2", "v1.14.2.2", false),
+            Triple("1.14.2.2", "v1.14.2.1", false),
+            Triple("1.14.3.1", "v1.14.2.2", false),
+        ).forEach { (installed, released, isUpdate) ->
+            val releases = listOf(Release(released, "info", "http://example.com", "http://example.com/a.apk"))
+            coEvery { releaseService.releaseNotes(any()) } returns releases
+
+            val result = getApplicationRelease.await(
+                GetApplicationRelease.Arguments(
+                    isFoss = false,
+                    isPreview = false,
+                    commitCount = 0,
+                    versionName = installed,
+                    repository = "test",
+                ),
+            )
+
+            (result is GetApplicationRelease.Result.NewUpdate) shouldBe isUpdate
+        }
+    }
+    // KMK <--
 }

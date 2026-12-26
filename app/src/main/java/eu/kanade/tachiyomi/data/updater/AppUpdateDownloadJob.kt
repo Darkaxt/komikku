@@ -169,9 +169,9 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
 
         try {
             // File where the apk will be saved.
-            val apkFile = File(context.externalCacheDir, "update.apk")
-
             // KMK -->
+            val apkFile = updateFile(context.externalCacheDir, url)
+
             network.downloadFileWithResume(url, apkFile, progressListener)
             if (isStopped) {
                 cancel()
@@ -275,6 +275,19 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
 
         // KMK -->
         private var instance: WeakReference<AppUpdateDownloadJob>? = null
+        // KMK <--
+
+        // KMK -->
+        /**
+         * The file for the update at [url]. A download goes on where its file ends, so each update needs a file of
+         * its own, and those of earlier updates are deleted.
+         */
+        internal fun updateFile(folder: File?, url: String): File {
+            val file = File(folder, "update-${url.hashCode().toUInt()}.apk")
+            folder?.listFiles { other -> other.name.startsWith("update") && other.extension == "apk" && other != file }
+                ?.forEach { it.delete() }
+            return file
+        }
         // KMK <--
 
         fun start(

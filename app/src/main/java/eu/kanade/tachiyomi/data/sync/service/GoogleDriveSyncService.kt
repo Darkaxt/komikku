@@ -246,6 +246,11 @@ class GoogleDriveService(private val context: Context) {
     var driveService: Drive? = null
     companion object {
         const val REDIRECT_URI = "eu.kanade.google.oauth:/oauth2redirect"
+
+        // KMK -->
+        /** Google only signs in to builds that carry their own client secrets, and those are not in the source. */
+        fun isAvailable(context: Context) = "client_secrets.json" in context.assets.list("").orEmpty()
+        // KMK <--
     }
     private val syncPreferences = Injekt.get<SyncPreferences>()
 

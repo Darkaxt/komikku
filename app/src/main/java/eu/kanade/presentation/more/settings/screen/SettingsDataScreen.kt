@@ -552,6 +552,12 @@ object SettingsDataScreen : SearchableSettings {
     @Composable
     private fun getSyncPreferences(syncPreferences: SyncPreferences, syncService: Int): List<Preference> {
         val context = LocalContext.current
+        // KMK -->
+        val googleDriveAvailable = remember { GoogleDriveService.isAvailable(context) }
+        val availableService = syncService.takeIf {
+            googleDriveAvailable || it != SyncManager.SyncService.GOOGLE_DRIVE.value
+        } ?: SyncManager.SyncService.NONE.value
+        // KMK <--
         return listOf(
             Preference.PreferenceGroup(
                 title = stringResource(SYMR.strings.pref_sync_service_category),
@@ -564,8 +570,13 @@ object SettingsDataScreen : SearchableSettings {
                             SyncManager.SyncService.GOOGLE_DRIVE.value to stringResource(SYMR.strings.google_drive),
                             // KMK -->
                             SyncManager.SyncService.WEB_DAV.value to stringResource(KMR.strings.web_dav),
-                            // KMK <--
-                        ),
+                        ).let {
+                            if (googleDriveAvailable) it else it.remove(SyncManager.SyncService.GOOGLE_DRIVE.value)
+                        },
+                        subtitleProvider = { value, entries ->
+                            entries[value] ?: stringResource(KMR.strings.google_drive_unavailable)
+                        },
+                        // KMK <--
                         title = stringResource(SYMR.strings.pref_sync_service),
                         onValueChanged = {
                             // KMK -->
@@ -580,7 +591,7 @@ object SettingsDataScreen : SearchableSettings {
                     ),
                 ),
             ),
-        ) + getSyncServicePreferences(syncPreferences, syncService)
+        ) + getSyncServicePreferences(syncPreferences, /* KMK --> */ availableService /* KMK <-- */)
     }
 
     @Composable

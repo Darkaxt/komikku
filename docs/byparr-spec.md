@@ -29,7 +29,7 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 **R9 Privacy.** Only challenged requests of manga sources are sent to Byparr; trackers, sync, extension downloads and the updater never use it. They go with the source's own headers and form, which Byparr, the user's own service, passes to the site they were meant for. The app's cookies are left out, and requests with an `Authorization` header are not sent at all, nor are requests that a network interceptor changed on their way to the site (method, address, body or a login). A source that puts a token in a header of its own is not recognized as logged in. Redirects by the service are not followed. The address is not in errors or logs. Byparr's cookies are not stored in the app.
 
-**R10 Own app.** The fork installs beside the original (own application id, name and signing key), and its updater follows this repository's releases. Releases are built and signed in GitHub Actions. Telemetry is off.
+**R10 Own app.** The fork installs beside the original (own application id, name and signing key), and its updater follows this repository's releases. Each update is downloaded to a file of its own. Releases are built and signed in GitHub Actions. Telemetry is off.
 
 **R11 Maintainable.** Changes stay small and marked, so upstream releases merge easily. The branch `byparr` starts at a stable upstream tag.
 
@@ -60,4 +60,5 @@ Status is in this repository's issues.
 ### Not included
 
 - Fetching images through Byparr, and handing its clearance to the app, for the reasons above. A site whose image host is itself challenged works only when the WebView solver or a manual solve in the app's WebView succeeds.
+- Google Drive sync: Google only accepts builds with an OAuth client of their own, and this fork has none. The app says so instead of offering it; WebDAV and SyncYomi work.
 - Logged-in sessions through Byparr: it starts a fresh browser for each call.

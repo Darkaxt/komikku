@@ -29,8 +29,8 @@ android {
         // The upstream version and code with this fork's own release number added: 1.14.2 (82) gives 1.14.2.1 (8201)
         applicationId = "app.komikku.byparr"
 
-        versionCode = 8201
-        versionName = "1.14.2.1"
+        versionCode = 8202
+        versionName = "1.14.2.2"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
         buildConfigField("String", "COMMIT_SHA", "\"${getGitSha()}\"")
