@@ -11,6 +11,7 @@ This fork is Komikku's stable release plus Byparr support ([specification](docs/
    - `CloudflareInterceptor`: it honours `ByparrAttempt`, and each of its failures carries the challenged request (`CloudflareBypassException`).
    - `ByparrInterceptor` uses OkHttp's internal `RealCall.client`. An OkHttp update that moves it fails the build.
    - Page and cover requests are still marked with `asImageRequest`.
+   - Google Drive: `GoogleDriveService.REDIRECT_URI` and the scheme of `GoogleDriveLoginActivity` in the manifest are both `app.komikku.byparr`, not upstream's.
    - `app/build.gradle.kts`: application id `app.komikku.byparr`, and the updater follows this repository.
 4. Take upstream's Gradle, Android Gradle plugin and Kotlin versions with the merge. When upstream's plugins support the newest stable Gradle, set the wrapper to that (`distributionUrl` and `distributionSha256Sum`) in the same change. Don't move the toolchain between merges.
 5. Set the version in `app/build.gradle.kts`: `versionName` is upstream's with a fourth part (`1.14.2` becomes `1.14.2.1`), `versionCode` is upstream's times 100 plus that part.
@@ -25,5 +26,11 @@ A push to `byparr` runs the format check, the app tests and the library tests. `
 2. Tag that commit `v<versionName>` and push the tag. The workflow refuses a tag that differs from `versionName`. It builds and signs the APKs and creates a draft release.
 3. Verify the draft's APKs: application id, version, and the signing certificate, SHA-256 `B5:C8:41:3D:3F:CE:FF:81:96:E6:BE:5F:ED:ED:C2:3B:FA:07:D4:2B:CA:E9:F8:EC:0B:F9:46:63:32:6C:AD:E0`. An APK with another certificate can't update an installed app.
 4. Write the notes and publish. The app's updater only sees published releases.
+
+## Google sign-in
+
+Google Drive sync uses the OAuth client "Komikkur Android" in the Google Cloud project `komikkur`: type Android, package `app.komikku.byparr`, SHA-1 of the signing certificate `9D:26:5D:2C:50:45:B1:62:71:53:C3:A7:FF:0C:91:26:C3:A5:14:D8`, custom URI scheme on. The consent screen is in production, asks only for `drive.appdata` and `drive.file`, and links to [the privacy policy](docs/privacy.md), so that file has to stay where it is. The client's JSON is the Actions secret `GOOGLE_CLIENT_SECRETS`, which the workflow writes to `app/src/main/assets/client_secrets.json`; it can be downloaded again from the project. A client of this type has no password.
+
+## Signing key
 
 The signing key is in the repository's Actions secrets `SIGNING_KEY`, `ALIAS`, `KEY_STORE_PASSWORD` and `KEY_PASSWORD`. The maintainer keeps the original; the secrets can't be read back.

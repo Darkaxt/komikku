@@ -56,6 +56,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - name: Check that the tag is the app's version
         run: grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
+      - name: Add the Google sign-in client
+        env:
+          GOOGLE_CLIENT_SECRETS: ${{ secrets.GOOGLE_CLIENT_SECRETS }}
+        run: |
+          set -euo pipefail
+          file=app/src/main/assets/client_secrets.json
+          printf '%s' "$GOOGLE_CLIENT_SECRETS" > "$file"
+          jq -e '.installed.client_id | endswith(".apps.googleusercontent.com")' "$file" > /dev/null
       - run: ./gradlew assembleRelease -Penable-updater
       - name: Sign
         env:

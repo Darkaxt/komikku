@@ -29,8 +29,8 @@ android {
         // The upstream version and code with this fork's own release number added: 1.14.2 (82) gives 1.14.2.1 (8201)
         applicationId = "app.komikku.byparr"
 
-        versionCode = 8202
-        versionName = "1.14.2.2"
+        versionCode = 8203
+        versionName = "1.14.2.3"
         // KMK: Google Drive sync needs an OAuth client, which is not in the source
         manifestPlaceholders["googleDriveSignIn"] = file("src/main/assets/client_secrets.json").exists()
 

@@ -207,7 +207,7 @@
                 <data android:host="shikimori-auth" />
             </intent-filter>
         </activity>
-        <!-- KMK: off without client_secrets.json, as it would take the sign-in of a Komikku installed beside this app -->
+        <!-- KMK: off without client_secrets.json; the scheme is that of GoogleDriveService.REDIRECT_URI -->
         <activity
             android:name=".ui.setting.track.GoogleDriveLoginActivity"
             android:enabled="${googleDriveSignIn}"
@@ -220,7 +220,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data
-                    android:scheme="eu.kanade.google.oauth" />
+                    android:scheme="app.komikku.byparr" />
             </intent-filter>
         </activity>
 

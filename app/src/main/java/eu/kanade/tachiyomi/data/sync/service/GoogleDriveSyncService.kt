@@ -245,9 +245,13 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
 class GoogleDriveService(private val context: Context) {
     var driveService: Drive? = null
     companion object {
-        const val REDIRECT_URI = "eu.kanade.google.oauth:/oauth2redirect"
-
         // KMK -->
+        /**
+         * The scheme is the package name of the OAuth client, as Google requires, and that of GoogleDriveLoginActivity in
+         * the manifest. It differs from upstream's, so a Komikku installed beside this app doesn't take the sign-in.
+         */
+        const val REDIRECT_URI = "app.komikku.byparr:/oauth2redirect"
+
         /** Google only signs in to builds that carry their own client secrets, and those are not in the source. */
         fun isAvailable(context: Context) = "client_secrets.json" in context.assets.list("").orEmpty()
         // KMK <--
@@ -408,22 +412,23 @@ class GoogleDriveService(private val context: Context) {
         onSuccess: () -> Unit,
         onFailure: (String) -> Unit,
     ) {
-        val jsonFactory: GsonFactory = GsonFactory.getDefaultInstance()
-        val secrets = GoogleClientSecrets.load(
-            jsonFactory,
-            context.assets.open("client_secrets.json").reader(),
-        )
-
-        val tokenResponse: GoogleTokenResponse = GoogleAuthorizationCodeTokenRequest(
-            NetHttpTransport(),
-            jsonFactory,
-            secrets.installed.clientId,
-            secrets.installed.clientSecret,
-            authorizationCode,
-            REDIRECT_URI,
-        ).setGrantType("authorization_code").execute()
-
+        // KMK: the request is inside the try, as an answer such as "invalid_grant" or no network would crash the app
         try {
+            val jsonFactory: GsonFactory = GsonFactory.getDefaultInstance()
+            val secrets = GoogleClientSecrets.load(
+                jsonFactory,
+                context.assets.open("client_secrets.json").reader(),
+            )
+
+            val tokenResponse: GoogleTokenResponse = GoogleAuthorizationCodeTokenRequest(
+                NetHttpTransport(),
+                jsonFactory,
+                secrets.installed.clientId,
+                secrets.installed.clientSecret,
+                authorizationCode,
+                REDIRECT_URI,
+            ).setGrantType("authorization_code").execute()
+
             // Save the access token and refresh token
             val accessToken = tokenResponse.accessToken
             val refreshToken = tokenResponse.refreshToken
