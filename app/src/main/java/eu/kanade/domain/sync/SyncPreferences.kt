@@ -36,6 +36,26 @@ class SyncPreferences(
         "",
     )
 
+    // KMK -->
+    /** What this device had besides the library when it last synced */
+    fun googleDriveKnownItems() = preferenceStore.getStringSet(
+        Preference.appStateKey("google_drive_known_items"),
+        emptySet(),
+    )
+
+    /** Not empty while the sync file may have data that this device hasn't restored */
+    fun googleDrivePendingRestore() = preferenceStore.getString(
+        Preference.appStateKey("google_drive_pending_restore"),
+        "",
+    )
+
+    /** The last restore of synced data that ran to its end */
+    fun googleDriveLastRestore() = preferenceStore.getString(
+        Preference.appStateKey("google_drive_last_restore"),
+        "",
+    )
+    // KMK <--
+
     fun uniqueDeviceID(): String {
         val uniqueIDPreference = preferenceStore.getString(Preference.appStateKey("unique_device_id"), "")
 

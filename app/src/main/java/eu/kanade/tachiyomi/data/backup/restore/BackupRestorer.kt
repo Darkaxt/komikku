@@ -57,7 +57,8 @@ class BackupRestorer(
      */
     private var sourceMapping: Map<Long, String> = emptyMap()
 
-    suspend fun restore(uri: Uri, options: RestoreOptions) {
+    /** @return whether everything was restored */
+    suspend fun restore(uri: Uri, options: RestoreOptions): /* KMK --> */ Boolean /* KMK <-- */ {
         val startTime = System.currentTimeMillis()
 
         restoreFromFile(uri, options)
@@ -73,6 +74,9 @@ class BackupRestorer(
             logFile.name,
             isSync,
         )
+        // KMK -->
+        return errors.isEmpty()
+        // KMK <--
     }
 
     private suspend fun restoreFromFile(uri: Uri, options: RestoreOptions) {

@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.data.sync.service
 
 import android.content.Context
 import eu.kanade.domain.sync.SyncPreferences
-import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
@@ -15,7 +14,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import logcat.logcat
-import tachiyomi.core.common.preference.Preference
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 
@@ -37,24 +35,22 @@ abstract class SyncService(
      *
      * @param localSyncData The SData containing the local sync data.
      * @param remoteSyncData The SData containing the remote sync data.
-     * @param ownRemoteSettings what this device syncs, when it wrote the remote data itself. What it syncs and is no
-     * longer here was then removed here, except for library entries, which carry their removal. Null when another
-     * device wrote the remote data, or it isn't known which.
+     * @param isRemoteKnownHere whether this device wrote the remote data itself and has all of it, so that it is
+     * right about what differs, except for library entries, which carry their own version and removal.
      * @return The merged sync data.
      */
     protected fun mergeSyncData(
         localSyncData: SyncData,
         remoteSyncData: SyncData,
         // KMK -->
-        ownRemoteSettings: SyncSettings? = null,
+        isRemoteKnownHere: Boolean = false,
         // KMK <--
     ): SyncData {
         // KMK -->
         val local = localSyncData.backup ?: Backup(backupManga = emptyList())
         val remote = remoteSyncData.backup ?: Backup(backupManga = emptyList())
-        val remoteToMerge = if (ownRemoteSettings != null) remote.withoutRemovedHere(ownRemoteSettings) else remote
 
-        val mergedCategoriesList = mergeCategoriesLists(local.backupCategories, remoteToMerge.backupCategories)
+        val mergedCategoriesList = mergeCategoriesLists(local.backupCategories, remote.backupCategories)
             .withDistinctNumbers(local.backupCategories)
 
         val mergedBackup = Backup(
@@ -64,25 +60,25 @@ abstract class SyncService(
                 local.backupCategories,
                 remote.backupCategories,
                 mergedCategoriesList,
-                keepLocalChapters = ownRemoteSettings?.chapters == true,
+                keepLocalChapters = isRemoteKnownHere && syncPreferences.getSyncSettings().chapters,
             ),
             backupCategories = mergedCategoriesList,
             backupSources = (local.backupSources + remote.backupSources).distinctBy { it.sourceId },
             // Nothing tells which device changed a setting last, so each one keeps its own
             backupPreferences = (
                 local.backupPreferences +
-                    remoteToMerge.backupPreferences.withCategoryIds(remote.backupCategories, mergedCategoriesList)
+                    remote.backupPreferences.withCategoryIds(remote.backupCategories, mergedCategoriesList)
                 ).distinctBy { it.key },
             backupSourcePreferences = mergeSourcePreferencesLists(
                 local.backupSourcePreferences,
-                remoteToMerge.backupSourcePreferences,
-                keepLocal = ownRemoteSettings != null,
+                remote.backupSourcePreferences,
+                keepLocal = isRemoteKnownHere,
             ),
-            backupExtensionStores = (local.backupExtensionStores + remoteToMerge.backupExtensionStores)
+            backupExtensionStores = (local.backupExtensionStores + remote.backupExtensionStores)
                 .distinctBy { it.indexUrl },
-            backupSavedSearches = (local.backupSavedSearches + remoteToMerge.backupSavedSearches)
+            backupSavedSearches = (local.backupSavedSearches + remote.backupSavedSearches)
                 .distinctBy { it.name to it.source },
-            backupFeeds = (local.backupFeeds + remoteToMerge.backupFeeds).distinct(),
+            backupFeeds = (local.backupFeeds + remote.backupFeeds).distinct(),
         )
         // KMK <--
 
@@ -94,20 +90,6 @@ abstract class SyncService(
     }
 
     // KMK -->
-    private fun Backup.withoutRemovedHere(settings: SyncSettings): Backup {
-        fun List<BackupPreference>.withoutPrivate() =
-            filter { settings.privateSettings || !Preference.isPrivate(it.key) }
-
-        return copy(
-            backupCategories = backupCategories.takeUnless { settings.categories }.orEmpty(),
-            backupPreferences = backupPreferences.withoutPrivate(),
-            backupSourcePreferences = backupSourcePreferences.map { it.copy(prefs = it.prefs.withoutPrivate()) },
-            backupExtensionStores = backupExtensionStores.takeUnless { settings.extensionStores }.orEmpty(),
-            backupSavedSearches = backupSavedSearches.takeUnless { settings.savedSearchesFeeds }.orEmpty(),
-            backupFeeds = backupFeeds.takeUnless { settings.savedSearchesFeeds }.orEmpty(),
-        )
-    }
-
     /**
      * Devices number their categories on their own. Entries refer to a category by its order and settings by its id,
      * so two categories with the same number would be mixed up. Local ids are kept, as local settings use them.

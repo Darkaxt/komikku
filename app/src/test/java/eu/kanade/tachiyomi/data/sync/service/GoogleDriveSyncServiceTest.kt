@@ -12,6 +12,7 @@ import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
+import eu.kanade.tachiyomi.data.backup.models.BackupFeed
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
@@ -22,6 +23,7 @@ import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.InMemoryPreferenceStore.InMemoryPreference
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URLDecoder
@@ -34,12 +36,23 @@ class GoogleDriveSyncServiceTest {
         ProtoBuf,
     )
 
-    private fun sync(device: String, backup: Backup): Backup {
-        val syncPreferences = mockk<SyncPreferences> {
-            every { uniqueDeviceID() } returns device
-            every { getSyncSettings() } returns SyncSettings()
+    private val devices = mutableMapOf<String, SyncPreferences>()
+
+    private fun device(name: String, settings: SyncSettings = SyncSettings()): SyncPreferences {
+        val syncPreferences = devices.getOrPut(name) {
+            mockk {
+                every { uniqueDeviceID() } returns name
+                every { googleDriveKnownItems() } returns InMemoryPreference("known", null, emptySet())
+                every { googleDrivePendingRestore() } returns InMemoryPreference("pending", null, "")
+            }
         }
-        return GoogleDriveSyncService(mockk(), Json, syncPreferences).sync(syncFile, SyncData(device, backup))!!
+        every { syncPreferences.getSyncSettings() } returns settings
+        return syncPreferences
+    }
+
+    private fun sync(device: String, backup: Backup, settings: SyncSettings = SyncSettings()): Backup {
+        return GoogleDriveSyncService(mockk(), Json, device(device, settings))
+            .sync(syncFile, SyncData(device, backup))!!
     }
 
     private fun library(vararg urls: String, category: String? = null) = Backup(
@@ -76,6 +89,51 @@ class GoogleDriveSyncServiceTest {
 
         stored().backupCategories shouldBe emptyList()
         stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1")
+    }
+
+    @Test
+    fun `what another device added stays until it was here`() {
+        val feed = BackupFeed(source = 7)
+        sync("A", library("/a", category = "Reading").copy(backupFeeds = listOf(feed)))
+
+        // B has the same library, and what is only on A doesn't reach it
+        repeat(2) { sync("B", library("/a")) }
+        stored().backupCategories.map { it.name } shouldContainExactly listOf("Reading")
+        stored().backupFeeds shouldContainExactly listOf(feed)
+
+        // It reaches B, which removes the category later
+        sync("B", library("/a", category = "Reading").copy(backupFeeds = listOf(feed)))
+        sync("B", library("/a").copy(backupFeeds = listOf(feed)))
+        stored().backupCategories shouldBe emptyList()
+        stored().backupFeeds shouldContainExactly listOf(feed)
+    }
+
+    @Test
+    fun `chapters of another device stay while they are not restored`() {
+        fun library(vararg chapters: String) = Backup(
+            backupManga = listOf(
+                BackupManga(source = 1, url = "/a", title = "A", chapters = chapters.map { BackupChapter(it, it) }),
+            ),
+        )
+        sync("A", library("1", "2"))
+        sync("B", library("1"))
+
+        device("B").googleDrivePendingRestore().set("pending")
+        sync("B", library("1"))
+        stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1", "2")
+
+        device("B").googleDrivePendingRestore().set("")
+        sync("B", library("1"))
+        stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1")
+    }
+
+    @Test
+    fun `no longer syncing something doesn't remove it for the others`() {
+        sync("A", library("/a", category = "Reading"))
+
+        sync("A", library("/a"), SyncSettings(categories = false))
+
+        stored().backupCategories.map { it.name } shouldContainExactly listOf("Reading")
     }
 
     @Test

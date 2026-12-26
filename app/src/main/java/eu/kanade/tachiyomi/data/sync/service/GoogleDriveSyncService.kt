@@ -16,6 +16,9 @@ import com.google.api.services.drive.Drive
 import com.google.api.services.drive.DriveScopes
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.data.sync.removableItems
+import eu.kanade.tachiyomi.data.sync.removedItems
+import eu.kanade.tachiyomi.data.sync.withoutItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -65,14 +68,19 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
             syncData
         } else {
             val remoteData = syncFile.read(remoteFile)
-            val isOwn = remoteData.deviceId == syncData.deviceId
+            val removed = syncData.backup
+                ?.removedItems(syncPreferences.googleDriveKnownItems().get(), syncPreferences.getSyncSettings())
+                .orEmpty()
             mergeSyncData(
                 syncData,
-                remoteData,
-                ownRemoteSettings = if (isOwn) syncPreferences.getSyncSettings() else null,
+                remoteData.copy(backup = remoteData.backup?.withoutItems(removed)),
+                // Not while a restore is missing: the file then has data of other devices that this one hasn't
+                isRemoteKnownHere = remoteData.deviceId == syncData.deviceId &&
+                    syncPreferences.googleDrivePendingRestore().get().isEmpty(),
             )
         }
         syncFile.write(newData, remoteFile)
+        syncPreferences.googleDriveKnownItems().set(syncData.backup?.removableItems().orEmpty())
         return newData.backup
     }
 

@@ -11,6 +11,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -53,7 +54,10 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
         setForegroundSafely()
 
         return try {
-            BackupRestorer(context, notifier, isSync).restore(uri, options)
+            // KMK -->
+            val isComplete = BackupRestorer(context, notifier, isSync).restore(uri, options)
+            inputData.getString(PENDING_RESTORE_KEY)?.let { onSyncRestored(it, isComplete) }
+            // KMK <--
             Result.success()
         } catch (e: Exception) {
             if (e is CancellationException) {
@@ -71,6 +75,16 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
             // KMK <--
         }
     }
+
+    // KMK -->
+    private fun onSyncRestored(restore: String, isComplete: Boolean) {
+        val syncPreferences = Injekt.get<SyncPreferences>()
+        syncPreferences.googleDriveLastRestore().set(restore.substringAfter(':'))
+        // Another sync may have brought more in the meantime
+        val pendingRestore = syncPreferences.googleDrivePendingRestore()
+        if (isComplete && pendingRestore.get() == restore) pendingRestore.delete()
+    }
+    // KMK <--
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         return ForegroundInfo(
@@ -94,11 +108,17 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
             uri: Uri,
             options: RestoreOptions,
             sync: Boolean = false,
+            // KMK -->
+            pendingRestore: String? = null,
+            // KMK <--
         ) {
             val inputData = workDataOf(
                 LOCATION_URI_KEY to uri.toString(),
                 SYNC_KEY to sync,
                 OPTIONS_KEY to options.asBooleanArray(),
+                // KMK -->
+                PENDING_RESTORE_KEY to pendingRestore,
+                // KMK <--
             )
             val request = OneTimeWorkRequestBuilder<BackupRestoreJob>()
                 .addTag(TAG)
@@ -122,3 +142,7 @@ private const val TAG = "BackupRestore"
 private const val LOCATION_URI_KEY = "location_uri" // String
 private const val SYNC_KEY = "sync" // Boolean
 private const val OPTIONS_KEY = "options" // BooleanArray
+
+// KMK -->
+private const val PENDING_RESTORE_KEY = "pending_restore" // String
+// KMK <--

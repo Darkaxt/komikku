@@ -233,8 +233,23 @@ class SyncManager(
             // KMK <--
         )
 
+        // KMK -->
+        // Google Drive also brings the other things when the library is the same. Settings that can't be restored
+        // here would be missing again at each sync, so the same ones are not restored twice in a row.
+        val missingItems = if (syncService is GoogleDriveSyncService) {
+            newSyncData.itemsMissingIn(backup, syncOptions)
+        } else {
+            emptySet()
+        }
+        val restoreId = missingItems.hashCode().toString()
+        val isRestored = missingItems.isEmpty() || syncPreferences.googleDriveLastRestore().get() == restoreId
+        // KMK <--
+
         // It's local sync no need to restore data. (just update remote data)
-        if (filteredFavorites.isEmpty()) {
+        if (filteredFavorites.isEmpty() && /* KMK --> */ isRestored /* KMK <-- */) {
+            // KMK -->
+            if (syncService is GoogleDriveSyncService) setPendingRestore("", syncOptions)
+            // KMK <--
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp().set(Date().time)
             notifier.showSyncSuccess("Sync completed successfully")
@@ -244,10 +259,17 @@ class SyncManager(
         val backupUri = writeSyncDataToCache(context, newSyncData)
         logcat(LogPriority.DEBUG) { "Got Backup Uri: $backupUri" }
         if (backupUri != null) {
+            // KMK -->
+            val pendingRestore = if (syncService is GoogleDriveSyncService) "${Date().time}:$restoreId" else null
+            pendingRestore?.let { setPendingRestore(it, syncOptions) }
+            // KMK <--
             BackupRestoreJob.start(
                 context,
                 backupUri,
                 sync = true,
+                // KMK -->
+                pendingRestore = pendingRestore,
+                // KMK <--
                 options = RestoreOptions(
                     // KMK -->
                     libraryEntries = syncOptions.libraryEntries,
@@ -268,6 +290,12 @@ class SyncManager(
     }
 
     // KMK -->
+    /** What this device doesn't sync is never restored here, so it stays pending until it is synced again. */
+    private fun setPendingRestore(restore: String, syncOptions: SyncSettings) {
+        val syncsAll = syncOptions.libraryEntries && syncOptions.chapters && syncOptions.sourceSettings
+        syncPreferences.googleDrivePendingRestore().set(if (syncsAll) restore else "not synced")
+    }
+
     private fun List<BackupPreference>.withoutPrivate(syncOptions: SyncSettings): List<BackupPreference> {
         return if (syncOptions.privateSettings) this else filterNot { Preference.isPrivate(it.key) }
     }
