@@ -16,6 +16,7 @@ import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -55,13 +56,14 @@ class ByparrClient(
 
     /**
      * Whether [request] may go to Byparr: it returns text, so no images, takes a body only as text, and gets nothing
-     * that carries a login.
+     * that carries a login. Only looks at the request, without reading its body.
      */
     fun supports(request: Request): Boolean {
-        if (request.header("Authorization") != null) return false
+        if (request.header("Authorization") != null || request.isForImage()) return false
         return when (request.method) {
-            "GET" -> !request.isForImage()
-            "POST" -> request.textBody() != null
+            "GET" -> true
+            "POST" -> request.body?.let { !it.isOneShot() && !it.isDuplex() && it.contentLength() in 0..MAX_BODY_BYTES }
+                ?: false
             else -> false
         }
     }
@@ -70,18 +72,19 @@ class ByparrClient(
      * Returns the site's answer to [request], or throws a [ByparrException].
      */
     fun fetch(request: Request, isCanceled: () -> Boolean): Response {
-        if (!supports(request)) throw ByparrException("this kind of request is not supported")
+        if (!supports(request)) throw ByparrException(UNSUPPORTED)
 
+        val postData = request.body?.asText()
         val sentAt = System.currentTimeMillis()
         val payload = buildJsonObject {
             put("cmd", "request.${request.method.lowercase()}")
             put("url", request.url.toString())
             put("maxTimeout", PAGE_TIMEOUT_SECONDS * 1000)
             put("headers", request.forwardedHeaders())
-            if (request.method == "POST") {
-                put("postData", request.textBody())
-                // A challenged POST never reached the site, so it's sent once more after the challenge
-                put("replayPostOnChallenge", true)
+            if (postData != null) {
+                put("postData", postData)
+                // Passes the challenge with a GET, so that the POST itself is only ever sent once
+                put("preflightUrl", request.url.toString())
             }
         }
         val answer = send(
@@ -89,21 +92,29 @@ class ByparrClient(
                 .url("${address()}/v1")
                 .post(payload.toString().toRequestBody(jsonMime))
                 .build(),
+            client,
             isCanceled,
         )
         return answer.toResponse(request, sentAt)
     }
 
     /**
-     * Throws a [ByparrException] when the service doesn't answer. Doesn't make it open a page.
+     * Throws a [ByparrException] when there's no working Byparr at the address. Doesn't make it open a page.
      */
     fun checkReady() {
-        send(Request.Builder().url("${address()}/ready").build()) { false }
+        val quickClient = client.newBuilder().callTimeout(READY_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+        val answer = send(Request.Builder().url("${address()}/ready").build(), quickClient) { false }
+        if (answer.string("status") != "ok" || answer["browser"] !is JsonObject) {
+            throw ByparrException(UNEXPECTED_ANSWER)
+        }
     }
 
     private fun address() = normalizeAddress(addressProvider()) ?: throw ByparrException("no valid address set")
 
-    private fun send(request: Request, isCanceled: () -> Boolean): JsonObject {
+    /**
+     * Whatever the service or a proxy before it says on failure may contain its address, so it isn't passed on.
+     */
+    private fun send(request: Request, client: OkHttpClient, isCanceled: () -> Boolean): JsonObject {
         val call = client.newCall(request)
         val result = CompletableFuture<Pair<Int, String>>()
         call.enqueue(
@@ -125,18 +136,22 @@ class ByparrClient(
         val (code, body) = try {
             result.awaitUnlessCanceled(isCanceled)
         } catch (e: ExecutionException) {
-            // The original message has the service's address, which should not end up in logs
             val isTimeout = e.cause is SocketTimeoutException || e.cause?.message == "timeout"
             throw ByparrException(if (isTimeout) "no answer in time" else "service not reachable")
         } finally {
             call.cancel()
         }
 
-        val json = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
-        if (code !in 200..299) {
-            throw ByparrException(json?.string("detail") ?: json?.string("message") ?: "HTTP $code")
+        when (code) {
+            in 200..299 -> Unit
+            408 -> throw ByparrException("the challenge was not passed in time")
+            409 -> throw ByparrException("the form was challenged again")
+            502 -> throw ByparrException("the site could not be reached")
+            503 -> throw ByparrException("too many requests are waiting")
+            else -> throw ByparrException("HTTP $code")
         }
-        return json ?: throw ByparrException("unexpected answer")
+        return runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: throw ByparrException(UNEXPECTED_ANSWER)
     }
 
     private fun <T> CompletableFuture<T>.awaitUnlessCanceled(isCanceled: () -> Boolean): T {
@@ -158,7 +173,7 @@ class ByparrClient(
         val status = (solution?.get("status") as? JsonPrimitive)?.intOrNull
         val content = solution?.string("response")
         if (string("status") != "ok" || status == null || content == null) {
-            throw ByparrException(string("message") ?: "unexpected answer")
+            throw ByparrException(UNEXPECTED_ANSWER)
         }
 
         val siteHeaders = solution["headers"] as? JsonObject
@@ -177,7 +192,7 @@ class ByparrClient(
             ?: "text/html"
         val json = if (siteType == "text/html") content.jsonInHtml() else null
         val contentType = if (json != null) "application/json" else siteType
-        if (contentType.startsWith("image/")) throw ByparrException("this kind of request is not supported")
+        if (contentType.startsWith("image/")) throw ByparrException(UNSUPPORTED)
         val mediaType = "$contentType; charset=utf-8"
         headers["Content-Type"] = mediaType
 
@@ -221,14 +236,9 @@ class ByparrClient(
         return header("Accept").orEmpty().startsWith("image/") || extension in IMAGE_EXTENSIONS
     }
 
-    /**
-     * The body, or null when there is none, it can be read only once, or it isn't text.
-     */
-    private fun Request.textBody(): String? {
-        val body = body ?: return null
-        if (body.isOneShot() || body.isDuplex() || body.contentLength() > MAX_BODY_BYTES) return null
-        val bytes = Buffer().also(body::writeTo).readByteString()
-        return bytes.utf8().takeIf { bytes.size <= MAX_BODY_BYTES && it.encodeUtf8() == bytes }
+    private fun RequestBody.asText(): String {
+        val bytes = Buffer().also { writeTo(it) }.readByteString()
+        return bytes.utf8().takeIf { it.encodeUtf8() == bytes } ?: throw ByparrException(UNSUPPORTED)
     }
 
     private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
@@ -239,8 +249,11 @@ class ByparrClient(
 
         // Byparr opens one page at a time, so a request may first wait for others
         private const val CALL_TIMEOUT_SECONDS = 115L
+        private const val READY_TIMEOUT_SECONDS = 15L
         private const val CANCEL_CHECK_MILLIS = 200L
         private const val MAX_BODY_BYTES = 1024L * 1024
+        private const val UNEXPECTED_ANSWER = "unexpected answer"
+        internal const val UNSUPPORTED = "this kind of request is not supported"
 
         private val EMPTY_PAGE_START = Regex("""^\s*<html[^>]*><head></head><body>\s*""")
 

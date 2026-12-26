@@ -75,7 +75,7 @@ class CloudflareInterceptor(
         val (response, clearance, attempt) = lock.read {
             val response = chain.proceed(request)
             if (!shouldIntercept(response)) return response
-            if (request.tag(SkipChallengeSolver::class) != null) return response
+            if (request.tag(ByparrAttempt::class)?.returnsChallenge(response) == true) return response
             Triple(response, clearance(request.url), solveAttempts[host])
         }
         // KMK <--
@@ -94,7 +94,7 @@ class CloudflareInterceptor(
                     response.close()
                     throw IOException(
                         context.stringResource(MR.strings.information_cloudflare_bypass_failure),
-                        CloudflareBypassException(response.priorResponse != null),
+                        CloudflareBypassException(response.firstRequest()),
                     )
                 }
                 // KMK <--
@@ -136,7 +136,7 @@ class CloudflareInterceptor(
         // we don't crash the entire app
         catch (_: CloudflareBypassException) {
             // KMK -->
-            val e = CloudflareBypassException(response.priorResponse != null)
+            val e = CloudflareBypassException(response.firstRequest())
             // KMK <--
             throw IOException(context.stringResource(MR.strings.information_cloudflare_bypass_failure), e)
         } catch (e: Exception) {
@@ -318,7 +318,6 @@ private val COOKIE_NAMES = listOf("cf_clearance")
 
 /* KMK --> */ internal /* KMK <-- */ class CloudflareBypassException(
     // KMK -->
-    /** The challenge came after a redirect, so the site already took the request. */
-    val afterRedirect: Boolean = false,
+    val challenged: Request? = null,
     // KMK <--
 ) : Exception()

@@ -32,26 +32,24 @@ class ByparrInterceptor(
 
         val host = request.url.host
         val skipSolver = solverFailures[host]?.let { nanoTime() - it < SKIP_SOLVER_NANOS } == true
-        val attempt = if (skipSolver) {
-            request.newBuilder().tag(SkipChallengeSolver::class, SkipChallengeSolver).build()
-        } else {
-            request
-        }
+        val attempt = request.newBuilder().tag(ByparrAttempt::class, ByparrAttempt(skipSolver)).build()
 
-        try {
+        val challenged = try {
             val response = chain.proceed(attempt)
-            if (!response.isCloudflareChallenge()) return response
-            if (request.method != "GET" && response.priorResponse != null) return response
+            if (!response.isCloudflareChallenge() || response.isAfterForm()) return response
             response.close()
+            response.firstRequest()
         } catch (e: IOException) {
-            val failure = e.cause as? CloudflareBypassException ?: throw e
-            // The site took the POST and redirected to a page with a challenge, so sending it again would repeat it
-            if (request.method != "GET" && failure.afterRedirect) throw e
+            (e.cause as? CloudflareBypassException)?.challenged ?: throw e
         }
         if (!skipSolver) solverFailures[host] = nanoTime()
 
         return try {
             ByparrChain(chain, followingInterceptors, request) {
+                // An interceptor may send others too, like for a token, and those were not blocked
+                if (it.method != challenged.method || it.url != challenged.url) {
+                    throw ByparrException(ByparrClient.UNSUPPORTED)
+                }
                 byparr.fetch(it) { chain.call().isCanceled() }
             }.proceed(request)
         } catch (e: ByparrException) {
@@ -75,9 +73,25 @@ class ByparrInterceptor(
 }
 
 /**
- * Tag of a request whose challenge should be returned rather than solved.
+ * Tag of a request that goes to Byparr when its challenge can't be solved.
  */
-internal object SkipChallengeSolver
+internal class ByparrAttempt(private val skipSolver: Boolean) {
+
+    /**
+     * Whether the solver should return the challenge instead of solving it and sending the request again.
+     */
+    fun returnsChallenge(response: Response) = skipSolver || response.isAfterForm()
+}
+
+/**
+ * Whether the site took a form and answered with a redirect to this response. Sending it again would repeat the form.
+ */
+private fun Response.isAfterForm() = priorResponse != null && firstRequest().method != "GET"
+
+/**
+ * The request that led to this response, before any redirects.
+ */
+internal fun Response.firstRequest(): Request = generateSequence(this) { it.priorResponse }.last().request
 
 /**
  * Runs [interceptors] like OkHttp would, with [fetch] in the place of the network.

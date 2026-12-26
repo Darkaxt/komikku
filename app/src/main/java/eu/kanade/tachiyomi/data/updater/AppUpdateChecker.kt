@@ -97,7 +97,7 @@ val GITHUB_REPO: String by lazy { getGithubRepo() }
 
 fun getGithubRepo(peekIntoPreview: Boolean = false): String =
     if (isPreviewBuildType || peekIntoPreview) {
-        "Darkaxt/komikku"
+        "komikku-app/komikku-preview"
     } else {
         "Darkaxt/komikku"
     }

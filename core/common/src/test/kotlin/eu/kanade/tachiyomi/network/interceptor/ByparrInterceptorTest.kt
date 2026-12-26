@@ -1,7 +1,5 @@
 package eu.kanade.tachiyomi.network.interceptor
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import eu.kanade.tachiyomi.network.ByparrClient
 import eu.kanade.tachiyomi.network.asImageRequest
 import io.kotest.assertions.throwables.shouldThrow
@@ -16,7 +14,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import okhttp3.FormBody
+import okhttp3.Headers.Companion.headersOf
 import okhttp3.Interceptor
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
@@ -28,8 +31,6 @@ import okio.BufferedSink
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -43,46 +44,46 @@ class ByparrInterceptorTest {
     private var now = 0L
     private var solverRuns = 0
     private val asked = CopyOnWriteArrayList<JsonObject>()
-    private var byparrAnswer: (HttpExchange) -> Unit = { it.answer(200, solution()) }
+    private var byparrAnswer: () -> MockResponse = { reply(200, solution()) }
 
     private var sitePosts = 0
-    private val site = server { exchange ->
-        if (exchange.requestURI.path == "/submit") {
-            sitePosts++
-            exchange.responseHeaders["Location"] = "/done"
-            exchange.answer(302, "")
-            return@server
-        }
-        if (challenged) {
-            exchange.responseHeaders["cf-mitigated"] = "challenge"
-            exchange.responseHeaders["Server"] = "cloudflare"
-            exchange.answer(403, "challenge")
-        } else {
-            exchange.answer(200, "direct")
+    private val site = server { request ->
+        when {
+            request.url.encodedPath == "/token" -> reply(200, "token")
+            request.url.encodedPath == "/submit" -> {
+                sitePosts++
+                reply(302, "", "Location", "/done")
+            }
+            challenged -> reply(403, "challenge", "cf-mitigated", "challenge", "Server", "cloudflare")
+            else -> reply(200, "direct")
         }
     }
-    private val service = server { exchange ->
-        val body = exchange.requestBody.readBytes().decodeToString()
+    private val service = server { request ->
+        val body = request.body?.utf8().orEmpty()
         if (body.isNotEmpty()) asked += Json.parseToJsonElement(body).jsonObject
-        byparrAnswer(exchange)
+        byparrAnswer()
     }
-    private var address = "http://127.0.0.1:${service.address.port}"
+    private var address = "http://127.0.0.1:${service.port}"
 
-    // Fails like CloudflareInterceptor does when its WebView can't pass the challenge
+    // Like CloudflareInterceptor: sends the request again when its WebView passes the challenge, fails when it can't
+    private var solverWorks = false
     private val solver = Interceptor { chain ->
         val response = chain.proceed(chain.request())
         if (!response.isCloudflareChallenge()) return@Interceptor response
-        if (chain.request().tag(SkipChallengeSolver::class) != null) return@Interceptor response
+        if (chain.request().tag(ByparrAttempt::class)?.returnsChallenge(response) == true) return@Interceptor response
         solverRuns++
         response.close()
-        val failure = CloudflareBypassException(afterRedirect = response.priorResponse != null)
-        throw IOException("Failed to bypass Cloudflare", failure)
+        if (solverWorks) {
+            challenged = false
+            return@Interceptor chain.proceed(chain.request())
+        }
+        throw IOException("Failed to bypass Cloudflare", CloudflareBypassException(response.firstRequest()))
     }
 
     @AfterEach
     fun tearDown() {
-        site.stop(0)
-        service.stop(0)
+        site.close()
+        service.close()
         executor.shutdownNow()
     }
 
@@ -162,7 +163,8 @@ class ByparrInterceptorTest {
         val sent = asked.single()
         sent.text("cmd") shouldBe "request.post"
         sent.text("postData") shouldBe "action=chapters&id=7%20%C3%A9"
-        sent.text("replayPostOnChallenge") shouldBe "true"
+        sent.text("preflightUrl") shouldBe siteUrl("/ajax")
+        sent.containsKey("replayPostOnChallenge") shouldBe false
         sent.getValue("headers").jsonObject.keys shouldBe setOf("X-Requested-With", "Content-Type")
     }
 
@@ -180,6 +182,7 @@ class ByparrInterceptorTest {
             Request.Builder().url(siteUrl("/page/01.WEBP")).build(),
             Request.Builder().url(siteUrl("/image")).header("Accept", "image/avif,image/webp,*/*").build(),
             Request.Builder().url(siteUrl("/image")).build().asImageRequest(),
+            Request.Builder().url(siteUrl("/image")).post(FormBody.Builder().build()).build().asImageRequest(),
             Request.Builder().url(siteUrl("/upload")).post(oneShot).build(),
             Request.Builder().url(siteUrl("/me")).header("Authorization", "Bearer secret").build(),
         ).forEach { request ->
@@ -191,29 +194,71 @@ class ByparrInterceptorTest {
     @Test
     fun `a form the site already took is not sent again`() {
         val client = client()
-        // The second time the solver is skipped and the challenge itself comes back
+        fun submit() {
+            val form = FormBody.Builder().add("x", "1").build()
+            val request = Request.Builder().url(siteUrl("/submit")).post(form).build()
+            client.newCall(request).execute().use { it.code shouldBe 403 }
+        }
+        // Neither when the solver could pass the challenge, nor when it's skipped
+        solverWorks = true
+        submit()
+        sitePosts shouldBe 1
+
+        solverWorks = false
         client.get("/").close()
-        listOf("a", "b").forEach {
-            val request = Request.Builder().url(siteUrl("/submit")).post(FormBody.Builder().add("x", it).build())
-            client.newCall(request.build()).execute().use { response -> response.code shouldBe 403 }
-        }
-        now += TimeUnit.MINUTES.toNanos(31)
-        shouldThrow<IOException> {
-            val form = FormBody.Builder().add("x", "c").build()
-            client.newCall(Request.Builder().url(siteUrl("/submit")).post(form).build()).execute()
-        }
-        sitePosts shouldBe 3
+        submit()
+        sitePosts shouldBe 2
         asked.size shouldBe 1
+    }
+
+    @Test
+    fun `only the request that was challenged goes to Byparr`() {
+        val token = Interceptor { chain ->
+            chain.proceed(Request.Builder().url(siteUrl("/token")).header("X-Key", "secret").build()).close()
+            chain.proceed(chain.request())
+        }
+        val client = client().newBuilder().addInterceptor(token).build()
+        shouldThrow<IOException> { client.get("/chapter") }.message shouldBe
+            "Failed to bypass Cloudflare (Byparr: this kind of request is not supported)"
+        asked.size shouldBe 0
+    }
+
+    @Test
+    fun `a body of unknown length is sent to the site once and never collected`() {
+        challenged = false
+        var writes = 0
+        val streamed = object : RequestBody() {
+            override fun contentType(): MediaType? = null
+            override fun writeTo(sink: BufferedSink) {
+                writes++
+                sink.writeUtf8("part")
+            }
+        }
+        val request = Request.Builder().url(siteUrl("/upload")).post(streamed).build()
+        client().newCall(request).execute().close()
+        writes shouldBe 1
+    }
+
+    @Test
+    fun `the check only accepts a working Byparr`() {
+        val byparr = ByparrClient { address }
+        byparrAnswer = { reply(200, """{"status":"ok","version":"1","browser":{"active":false}}""") }
+        byparr.checkReady()
+
+        listOf("{}", """{"status":"error","browser":{}}""", "<html></html>").forEach { answer ->
+            byparrAnswer = { reply(200, answer) }
+            shouldThrow<IOException> { byparr.checkReady() }.message shouldBe "unexpected answer"
+        }
     }
 
     @Test
     fun `JSON that the browser wrapped in a page is unwrapped`() {
         val wrapped = """<html><head></head><body>{"title":"A &amp; B","n":[1]}</body></html>"""
-        byparrAnswer = { it.answer(200, solution(content = wrapped)) }
+        byparrAnswer = { reply(200, solution(content = wrapped)) }
         client().get("/ajax").body.string() shouldBe """{"title":"A & B","n":[1]}"""
 
         val page = "<html><head></head><body>[note] <b>a page</b></body></html>"
-        byparrAnswer = { it.answer(200, solution(content = page)) }
+        byparrAnswer = { reply(200, solution(content = page)) }
         client().get("/page").body.string() shouldBe page
     }
 
@@ -229,7 +274,7 @@ class ByparrInterceptorTest {
 
     @Test
     fun `JSON stays JSON and the site's own error is passed on`() {
-        byparrAnswer = { it.answer(200, solution(status = 404, type = "application/json", content = """{"a":1}""")) }
+        byparrAnswer = { reply(200, solution(status = 404, type = "application/json", content = """{"a":1}""")) }
         val response = client().get("/api")
         response.code shouldBe 404
         response.body.contentType().toString() shouldBe "application/json; charset=utf-8"
@@ -238,15 +283,23 @@ class ByparrInterceptorTest {
 
     @Test
     fun `the error names Byparr's reason but not its address`() {
-        byparrAnswer = { it.answer(408, """{"detail":"Timed out while solving"}""") }
+        val port = service.port.toString()
         val client = client()
-        shouldThrow<IOException> { client.get("/") }.message shouldBe
-            "Failed to bypass Cloudflare (Byparr: Timed out while solving)"
+        fun reason(): String {
+            val error = shouldThrow<IOException> { client.get("/") }
+            error.stackTraceToString() shouldNotContain port
+            error.message shouldContain "Failed to bypass Cloudflare (Byparr: "
+            return error.message!!.substringAfter("Byparr: ").removeSuffix(")")
+        }
+        byparrAnswer = { reply(408, """{"detail":"Timed out at $address"}""") }
+        reason() shouldBe "the challenge was not passed in time"
+        byparrAnswer = { reply(404, """{"message":"No route to $address"}""") }
+        reason() shouldBe "HTTP 404"
+        byparrAnswer = { reply(200, """{"status":"error","message":"Failed at $address"}""") }
+        reason() shouldBe "unexpected answer"
 
-        service.stop(0)
-        val error = shouldThrow<IOException> { client.get("/") }
-        error.message shouldContain "service not reachable"
-        error.stackTraceToString() shouldNotContain service.address.port.toString()
+        service.close()
+        reason() shouldBe "service not reachable"
     }
 
     @Test
@@ -256,6 +309,7 @@ class ByparrInterceptorTest {
         byparrAnswer = {
             reached.countDown()
             release.await(20, TimeUnit.SECONDS)
+            reply(200, solution())
         }
         val call = client().newCall(Request.Builder().url(siteUrl("/")).build())
         thread {
@@ -289,7 +343,7 @@ class ByparrInterceptorTest {
     private fun OkHttpClient.get(path: String): Response =
         newCall(Request.Builder().url(siteUrl(path)).build()).execute()
 
-    private fun siteUrl(path: String) = "http://127.0.0.1:${site.address.port}$path"
+    private fun siteUrl(path: String) = "http://127.0.0.1:${site.port}$path"
 
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
@@ -313,17 +367,12 @@ class ByparrInterceptorTest {
         }
     }.toString()
 
-    private fun server(handler: (HttpExchange) -> Unit): HttpServer {
-        return HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
-            executor = this@ByparrInterceptorTest.executor
-            createContext("/") { exchange -> exchange.use(handler) }
-            start()
+    private fun server(handler: (RecordedRequest) -> MockResponse) = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = handler(request)
         }
+        start()
     }
 
-    private fun HttpExchange.answer(code: Int, body: String) {
-        val bytes = body.toByteArray()
-        sendResponseHeaders(code, bytes.size.toLong())
-        responseBody.write(bytes)
-    }
+    private fun reply(code: Int, body: String, vararg headers: String) = MockResponse(code, headersOf(*headers), body)
 }
