@@ -1,3 +1,5 @@
+> **Komikku Byparr** is an unofficial fork of [Komikku](https://github.com/komikku-app/komikku). When a source is blocked by a Cloudflare challenge that the app can't pass, it gets the page from your own [Byparr](https://github.com/Darkaxt/Byparr) (Settings > Advanced > Networking). It installs beside Komikku; its APKs are in [this repository's releases](https://github.com/Darkaxt/komikku/releases). What it does and doesn't do is in the [specification](docs/byparr-spec.md). The rest of this page is Komikku's own.
+
 <div align="center">
 
 <a href="https://komikku-app.github.io">
