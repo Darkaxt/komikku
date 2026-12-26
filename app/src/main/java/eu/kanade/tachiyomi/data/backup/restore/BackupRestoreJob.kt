@@ -56,7 +56,7 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
         return try {
             // KMK -->
             val isComplete = BackupRestorer(context, notifier, isSync).restore(uri, options)
-            inputData.getString(PENDING_RESTORE_KEY)?.let { onSyncRestored(it, isComplete) }
+            if (isComplete) inputData.getString(PENDING_RESTORE_KEY)?.let(::onSyncRestored)
             // KMK <--
             Result.success()
         } catch (e: Exception) {
@@ -77,12 +77,16 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
     }
 
     // KMK -->
-    private fun onSyncRestored(restore: String, isComplete: Boolean) {
+    private fun onSyncRestored(restore: String) {
         val syncPreferences = Injekt.get<SyncPreferences>()
-        syncPreferences.googleDriveLastRestore().set(restore.substringAfter(':'))
         // Another sync may have brought more in the meantime
         val pendingRestore = syncPreferences.googleDrivePendingRestore()
-        if (isComplete && pendingRestore.get() == restore) pendingRestore.delete()
+        if (pendingRestore.get() != restore) return
+        pendingRestore.delete()
+
+        val (_, hasChapters, restoreId) = restore.split(':')
+        syncPreferences.googleDriveHasChapters().set(hasChapters.toBoolean())
+        syncPreferences.googleDriveLastRestore().set(restoreId)
     }
     // KMK <--
 

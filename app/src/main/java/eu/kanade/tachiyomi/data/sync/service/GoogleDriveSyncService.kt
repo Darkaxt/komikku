@@ -64,22 +64,30 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
 
     internal fun sync(syncFile: GoogleDriveSyncFile, syncData: SyncData): Backup? {
         val remoteFile = syncFile.list().firstOrNull()
+        val settings = syncPreferences.getSyncSettings()
+        val syncsChapters = settings.libraryEntries && settings.chapters
         val newData = if (remoteFile == null) {
             syncData
         } else {
             val remoteData = syncFile.read(remoteFile)
             val removed = syncData.backup
-                ?.removedItems(syncPreferences.googleDriveKnownItems().get(), syncPreferences.getSyncSettings())
+                ?.removedItems(syncPreferences.googleDriveKnownItems().get(), settings)
                 .orEmpty()
+            val hasChapters = syncPreferences.googleDriveHasChapters()
             mergeSyncData(
                 syncData,
                 remoteData.copy(backup = remoteData.backup?.withoutItems(removed)),
-                // Not while a restore is missing: the file then has data of other devices that this one hasn't
-                isRemoteKnownHere = remoteData.deviceId == syncData.deviceId &&
-                    syncPreferences.googleDrivePendingRestore().get().isEmpty(),
-            )
+                keepLocalChapters = syncsChapters && hasChapters.get() && remoteData.deviceId == syncData.deviceId,
+                keepLocalSettings = true,
+            ).also {
+                // From here on the file can have more than this device, until SyncManager or the restore it starts
+                // confirms that it hasn't. A restore from an earlier sync can't.
+                hasChapters.set(false)
+                syncPreferences.googleDrivePendingRestore().delete()
+            }
         }
         syncFile.write(newData, remoteFile)
+        if (remoteFile == null) syncPreferences.googleDriveHasChapters().set(syncsChapters)
         syncPreferences.googleDriveKnownItems().set(syncData.backup?.removableItems().orEmpty())
         return newData.backup
     }

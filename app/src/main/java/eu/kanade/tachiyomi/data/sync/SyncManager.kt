@@ -242,14 +242,18 @@ class SyncManager(
             emptySet()
         }
         val restoreId = missingItems.hashCode().toString()
-        val isRestored = missingItems.isEmpty() || syncPreferences.googleDriveLastRestore().get() == restoreId
+        val lastRestore = syncPreferences.googleDriveLastRestore()
+        if (missingItems.isEmpty()) lastRestore.delete()
+        val isRestored = missingItems.isEmpty() || lastRestore.get() == restoreId
+
+        val syncsChapters = syncOptions.libraryEntries && syncOptions.chapters
+        if (syncService is GoogleDriveSyncService && filteredFavorites.isEmpty()) {
+            syncPreferences.googleDriveHasChapters().set(syncsChapters)
+        }
         // KMK <--
 
         // It's local sync no need to restore data. (just update remote data)
         if (filteredFavorites.isEmpty() && /* KMK --> */ isRestored /* KMK <-- */) {
-            // KMK -->
-            if (syncService is GoogleDriveSyncService) setPendingRestore("", syncOptions)
-            // KMK <--
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp().set(Date().time)
             notifier.showSyncSuccess("Sync completed successfully")
@@ -260,8 +264,9 @@ class SyncManager(
         logcat(LogPriority.DEBUG) { "Got Backup Uri: $backupUri" }
         if (backupUri != null) {
             // KMK -->
-            val pendingRestore = if (syncService is GoogleDriveSyncService) "${Date().time}:$restoreId" else null
-            pendingRestore?.let { setPendingRestore(it, syncOptions) }
+            val pendingRestore = "${Date().time}:$syncsChapters:$restoreId"
+                .takeIf { syncService is GoogleDriveSyncService }
+            pendingRestore?.let { syncPreferences.googleDrivePendingRestore().set(it) }
             // KMK <--
             BackupRestoreJob.start(
                 context,
@@ -285,17 +290,13 @@ class SyncManager(
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp().set(Date().time)
         } else {
-            logcat(LogPriority.ERROR) { "Failed to write sync data to file" }
+            // KMK -->
+            throw IOException("Failed to write sync data to file")
+            // KMK <--
         }
     }
 
     // KMK -->
-    /** What this device doesn't sync is never restored here, so it stays pending until it is synced again. */
-    private fun setPendingRestore(restore: String, syncOptions: SyncSettings) {
-        val syncsAll = syncOptions.libraryEntries && syncOptions.chapters && syncOptions.sourceSettings
-        syncPreferences.googleDrivePendingRestore().set(if (syncsAll) restore else "not synced")
-    }
-
     private fun List<BackupPreference>.withoutPrivate(syncOptions: SyncSettings): List<BackupPreference> {
         return if (syncOptions.privateSettings) this else filterNot { Preference.isPrivate(it.key) }
     }

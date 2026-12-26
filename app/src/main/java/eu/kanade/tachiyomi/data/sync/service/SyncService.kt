@@ -35,15 +35,16 @@ abstract class SyncService(
      *
      * @param localSyncData The SData containing the local sync data.
      * @param remoteSyncData The SData containing the remote sync data.
-     * @param isRemoteKnownHere whether this device wrote the remote data itself and has all of it, so that it is
-     * right about what differs, except for library entries, which carry their own version and removal.
+     * @param keepLocalChapters whether a chapter that only the remote data has was removed on this device.
+     * @param keepLocalSettings whether this device keeps its own value of a source setting that differs.
      * @return The merged sync data.
      */
     protected fun mergeSyncData(
         localSyncData: SyncData,
         remoteSyncData: SyncData,
         // KMK -->
-        isRemoteKnownHere: Boolean = false,
+        keepLocalChapters: Boolean = false,
+        keepLocalSettings: Boolean = false,
         // KMK <--
     ): SyncData {
         // KMK -->
@@ -60,7 +61,7 @@ abstract class SyncService(
                 local.backupCategories,
                 remote.backupCategories,
                 mergedCategoriesList,
-                keepLocalChapters = isRemoteKnownHere && syncPreferences.getSyncSettings().chapters,
+                keepLocalChapters = keepLocalChapters,
             ),
             backupCategories = mergedCategoriesList,
             backupSources = (local.backupSources + remote.backupSources).distinctBy { it.sourceId },
@@ -72,7 +73,7 @@ abstract class SyncService(
             backupSourcePreferences = mergeSourcePreferencesLists(
                 local.backupSourcePreferences,
                 remote.backupSourcePreferences,
-                keepLocal = isRemoteKnownHere,
+                keepLocal = keepLocalSettings,
             ),
             backupExtensionStores = (local.backupExtensionStores + remote.backupExtensionStores)
                 .distinctBy { it.indexUrl },

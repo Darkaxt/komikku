@@ -43,13 +43,19 @@ class SyncPreferences(
         emptySet(),
     )
 
-    /** Not empty while the sync file may have data that this device hasn't restored */
+    /** Whether this device has all chapters of the file it wrote last. Only then is one that it lacks removed. */
+    fun googleDriveHasChapters() = preferenceStore.getBoolean(
+        Preference.appStateKey("google_drive_has_chapters"),
+        false,
+    )
+
+    /** The restore of synced data that was started last, until it is complete */
     fun googleDrivePendingRestore() = preferenceStore.getString(
         Preference.appStateKey("google_drive_pending_restore"),
         "",
     )
 
-    /** The last restore of synced data that ran to its end */
+    /** What the last complete restore of synced data brought besides the library */
     fun googleDriveLastRestore() = preferenceStore.getString(
         Preference.appStateKey("google_drive_last_restore"),
         "",

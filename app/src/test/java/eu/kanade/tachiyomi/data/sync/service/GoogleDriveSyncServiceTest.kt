@@ -14,6 +14,9 @@ import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupFeed
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import eu.kanade.tachiyomi.data.backup.models.BackupPreference
+import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -44,6 +47,7 @@ class GoogleDriveSyncServiceTest {
                 every { uniqueDeviceID() } returns name
                 every { googleDriveKnownItems() } returns InMemoryPreference("known", null, emptySet())
                 every { googleDrivePendingRestore() } returns InMemoryPreference("pending", null, "")
+                every { googleDriveHasChapters() } returns InMemoryPreference("chapters", null, false)
             }
         }
         every { syncPreferences.getSyncSettings() } returns settings
@@ -116,15 +120,27 @@ class GoogleDriveSyncServiceTest {
             ),
         )
         sync("A", library("1", "2"))
-        sync("B", library("1"))
-
-        device("B").googleDrivePendingRestore().set("pending")
-        sync("B", library("1"))
+        repeat(2) { sync("B", library("1")) }
         stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1", "2")
 
-        device("B").googleDrivePendingRestore().set("")
+        device("B").googleDriveHasChapters().set(true)
         sync("B", library("1"))
         stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1")
+    }
+
+    @Test
+    fun `a device keeps its own source settings`() {
+        fun library(quality: Int) = library("/a").copy(
+            backupSourcePreferences = listOf(
+                BackupSourcePreferences("source_1", listOf(BackupPreference("quality", IntPreferenceValue(quality)))),
+            ),
+        )
+        val withoutChapters = SyncSettings(chapters = false)
+        sync("A", library(1), withoutChapters)
+
+        val merged = sync("A", library(2), withoutChapters)
+
+        merged.backupSourcePreferences.single().prefs.single().value shouldBe IntPreferenceValue(2)
     }
 
     @Test
