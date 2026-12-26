@@ -73,6 +73,7 @@ import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -561,7 +562,7 @@ object SettingsDataScreen : SearchableSettings {
         return listOf(
             Preference.PreferenceGroup(
                 title = stringResource(SYMR.strings.pref_sync_service_category),
-                preferenceItems = persistentListOf(
+                preferenceItems = listOfNotNull(
                     Preference.PreferenceItem.ListPreference(
                         preference = syncPreferences.syncService(),
                         entries = persistentMapOf(
@@ -574,7 +575,7 @@ object SettingsDataScreen : SearchableSettings {
                             if (googleDriveAvailable) it else it.remove(SyncManager.SyncService.GOOGLE_DRIVE.value)
                         },
                         subtitleProvider = { value, entries ->
-                            entries[value] ?: stringResource(KMR.strings.google_drive_unavailable)
+                            entries[value] ?: stringResource(SYMR.strings.google_drive)
                         },
                         // KMK <--
                         title = stringResource(SYMR.strings.pref_sync_service),
@@ -589,7 +590,11 @@ object SettingsDataScreen : SearchableSettings {
                             true
                         },
                     ),
-                ),
+                    // KMK -->
+                    Preference.PreferenceItem.InfoPreference(stringResource(KMR.strings.google_drive_unavailable))
+                        .takeIf { !googleDriveAvailable },
+                    // KMK <--
+                ).toImmutableList(),
             ),
         ) + getSyncServicePreferences(syncPreferences, /* KMK --> */ availableService /* KMK <-- */)
     }

@@ -11,14 +11,12 @@ import logcat.LogPriority
 import okhttp3.Cache
 import okhttp3.Headers
 import okhttp3.OkHttpClient
-import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
 import okio.IOException
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import java.io.File
-import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 import kotlin.random.Random
@@ -153,7 +151,7 @@ import kotlin.random.Random
                 var failed = false
                 client.newCachelessCallWithProgress(request, progressListener).execute().use { response ->
                     if (response.isSuccessful || response.code == 206) { // 206 indicates partial content
-                        saveResponseToFile(response, outputFile, downloadedBytes)
+                        response.continueFile(outputFile, downloadedBytes)
                         if (response.isSuccessful) {
                             return
                         }
@@ -176,23 +174,6 @@ import kotlin.random.Random
             }
         }
         throw IOException("Max retry attempts reached.")
-    }
-
-    // Helper function to save data incrementally
-    private fun saveResponseToFile(response: Response, outputFile: File, startPosition: Long) {
-        val body = response.body
-
-        // Use RandomAccessFile to write from specific position
-        RandomAccessFile(outputFile, "rw").use { file ->
-            file.seek(startPosition)
-            body.byteStream().use { input ->
-                val buffer = ByteArray(8 * 1024)
-                var bytesRead: Int
-                while (input.read(buffer).also { bytesRead = it } != -1) {
-                    file.write(buffer, 0, bytesRead)
-                }
-            }
-        }
     }
 
     // Increment attempt and apply exponential backoff

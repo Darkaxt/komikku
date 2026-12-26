@@ -60,5 +60,5 @@ Status is in this repository's issues.
 ### Not included
 
 - Fetching images through Byparr, and handing its clearance to the app, for the reasons above. A site whose image host is itself challenged works only when the WebView solver or a manual solve in the app's WebView succeeds.
-- Google Drive sync: Google only accepts builds with an OAuth client of their own, and this fork has none. The app says so instead of offering it; WebDAV and SyncYomi work.
+- Google Drive sync: Google only accepts builds with an OAuth client of their own, and this fork has none. The app says so instead of offering it, and leaves WebDAV and SyncYomi as they are upstream. A build with a client also has to enable `GoogleDriveLoginActivity` in the manifest.
 - Logged-in sessions through Byparr: it starts a fresh browser for each call.
