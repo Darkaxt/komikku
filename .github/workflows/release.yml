@@ -62,6 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           file=app/src/main/assets/client_secrets.json
+          mkdir -p "$(dirname "$file")"
           printf '%s' "$GOOGLE_CLIENT_SECRETS" > "$file"
           jq -e '.installed.client_id | endswith(".apps.googleusercontent.com")' "$file" > /dev/null
       - run: ./gradlew assembleRelease -Penable-updater

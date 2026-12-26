@@ -182,13 +182,18 @@ class SyncManager(
         }
 
         // Stop the sync early if the remote backup is null or empty
-        if (remoteBackup.backupManga.isEmpty()) {
+        if (remoteBackup.backupManga.isEmpty() && /* KMK --> */ syncService !is GoogleDriveSyncService /* KMK <-- */) {
             notifier.showSyncError("No data found on remote server.")
             return
         }
 
         // Check if it's first sync based on lastSyncTimestamp
-        if (syncPreferences.lastSyncTimestamp().get() == 0L && databaseManga.isNotEmpty()) {
+        // KMK -->
+        // Google Drive goes on: its file now counts as written by this device, so this device has to have it all
+        if (syncService !is GoogleDriveSyncService &&
+            // KMK <--
+            syncPreferences.lastSyncTimestamp().get() == 0L && databaseManga.isNotEmpty()
+        ) {
             // It's first sync no need to restore data. (just update remote data)
             syncPreferences.lastSyncTimestamp().set(Date().time)
             notifier.showSyncSuccess("Updated remote data successfully")
@@ -211,7 +216,8 @@ class SyncManager(
             backupSources = remoteBackup.backupSources,
             // KMK -->
             // The remote device may sync private settings even when this one doesn't
-            backupPreferences = remoteBackup.backupPreferences.withoutPrivate(syncOptions),
+            backupPreferences = remoteBackup.backupPreferences.withoutPrivate(syncOptions) -
+                backup.backupPreferences.toSet(),
             backupSourcePreferences = remoteBackup.backupSourcePreferences.map {
                 it.copy(prefs = it.prefs.withoutPrivate(syncOptions))
             },
@@ -312,7 +318,13 @@ class SyncManager(
         return handler.awaitList { mangasQueries.getMangasWithFavoriteTimestamp(::mapManga) }
     }
 
-    private suspend fun isMangaDifferent(localManga: Manga, remoteManga: BackupManga): Boolean {
+    private suspend fun isMangaDifferent(
+        localManga: Manga,
+        remoteManga: BackupManga,
+        // KMK -->
+        remoteCategoryNames: Map<Long, String>,
+        // KMK <--
+    ): Boolean {
         val localChapters = handler.await {
             chaptersQueries.getChaptersByMangaId(
                 localManga.id,
@@ -323,7 +335,9 @@ class SyncManager(
                 // KMK <--
             ).executeAsList()
         }
-        val localCategories = getCategories.await(localManga.id).map { it.order }
+        // KMK -->
+        val localCategories = getCategories.await(localManga.id).map { it.name }
+        // KMK <--
 
         if (areChaptersDifferent(localChapters, remoteManga.chapters)) {
             return true
@@ -340,7 +354,10 @@ class SyncManager(
         }
         // KMK <--
 
-        if (localCategories.toSet() != remoteManga.categories.toSet()) {
+        // KMK -->
+        // By name, as devices can have the same categories in another order
+        if (localCategories.toSet() != remoteManga.categories.mapNotNull { remoteCategoryNames[it] }.toSet()) {
+            // KMK <--
             return true
         }
 
@@ -378,6 +395,9 @@ class SyncManager(
         val favorites = mutableListOf<BackupManga>()
         val nonFavorites = mutableListOf<BackupManga>()
         val logTag = "filterFavoritesAndNonFavorites"
+        // KMK -->
+        val remoteCategoryNames = backup.backupCategories.associate { it.order to it.name }
+        // KMK <--
 
         val elapsedTimeMillis = measureTimeMillis {
             val databaseManga = getAllMangaFromDB()
@@ -393,7 +413,7 @@ class SyncManager(
                 when {
                     // Checks if the manga is in favorites and needs updating or adding
                     remoteManga.favorite -> {
-                        if (localManga == null || isMangaDifferent(localManga, remoteManga)) {
+                        if (localManga == null || isMangaDifferent(localManga, remoteManga, remoteCategoryNames)) {
                             logcat(LogPriority.DEBUG, logTag) { "Adding to favorites: ${remoteManga.title}" }
                             favorites.add(remoteManga)
                         } else {

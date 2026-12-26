@@ -1,0 +1,162 @@
+package eu.kanade.tachiyomi.data.sync.service
+
+import com.google.api.client.http.LowLevelHttpRequest
+import com.google.api.client.http.LowLevelHttpResponse
+import com.google.api.client.json.gson.GsonFactory
+import com.google.api.client.testing.http.MockHttpTransport
+import com.google.api.client.testing.http.MockLowLevelHttpRequest
+import com.google.api.client.testing.http.MockLowLevelHttpResponse
+import com.google.api.services.drive.Drive
+import eu.kanade.domain.sync.SyncPreferences
+import eu.kanade.domain.sync.models.SyncSettings
+import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.data.backup.models.BackupCategory
+import eu.kanade.tachiyomi.data.backup.models.BackupChapter
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
+import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.URLDecoder
+
+class GoogleDriveSyncServiceTest {
+
+    private val drive = FakeDrive()
+    private val syncFile = GoogleDriveSyncFile(
+        Drive.Builder(drive, GsonFactory.getDefaultInstance(), null).setApplicationName("test").build(),
+        ProtoBuf,
+    )
+
+    private fun sync(device: String, backup: Backup): Backup {
+        val syncPreferences = mockk<SyncPreferences> {
+            every { uniqueDeviceID() } returns device
+            every { getSyncSettings() } returns SyncSettings()
+        }
+        return GoogleDriveSyncService(mockk(), Json, syncPreferences).sync(syncFile, SyncData(device, backup))!!
+    }
+
+    private fun library(vararg urls: String, category: String? = null) = Backup(
+        backupManga = urls.map { BackupManga(source = 1, url = it, title = it, favorite = true) },
+        backupCategories = listOfNotNull(category?.let { BackupCategory(name = it) }),
+    )
+
+    private fun stored() = syncFile.read(syncFile.list().single()).backup!!
+
+    @Test
+    fun `a second device that syncs twice keeps the first one's entries`() {
+        sync("A", library("/a"))
+
+        sync("B", library("/b")).backupManga.map { it.url } shouldContainExactlyInAnyOrder listOf("/a", "/b")
+        // Nothing of A has reached B yet
+        sync("B", library("/b"))
+
+        stored().backupManga.map { it.url } shouldContainExactlyInAnyOrder listOf("/a", "/b")
+        drive.creations shouldBe 1
+    }
+
+    @Test
+    fun `what a device removed itself doesn't come back from its own file`() {
+        fun manga(vararg chapters: String) = BackupManga(
+            source = 1,
+            url = "/a",
+            title = "A",
+            favorite = true,
+            chapters = chapters.map { BackupChapter(url = it, name = it) },
+        )
+        sync("A", library(category = "Old").copy(backupManga = listOf(manga("1", "2"))))
+
+        sync("A", Backup(backupManga = listOf(manga("1"))))
+
+        stored().backupCategories shouldBe emptyList()
+        stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1")
+    }
+
+    @Test
+    fun `nothing is written when the listing or the download fails`() {
+        sync("A", library("/a"))
+        val before = drive.content
+
+        for (failing in listOf("list", "download")) {
+            drive.failing = failing
+            shouldThrow<IOException> { sync("B", library("/b")) }
+        }
+
+        drive.content shouldBe before
+        drive.creations shouldBe 1
+    }
+
+    @Test
+    fun `an upload that is refused fails instead of hanging`() {
+        drive.failing = "upload"
+        val large = List(20_000) { "/manga/$it/${it.hashCode() * 31}" }.toTypedArray()
+
+        shouldThrow<IOException> { sync("A", library(*large)) }
+    }
+
+    @Test
+    fun `deleting removes the file that syncing wrote`() {
+        sync("A", library("/a"))
+
+        syncFile.list().forEach(syncFile::delete)
+
+        syncFile.list() shouldBe emptyList()
+    }
+
+    /** One file in the app folder, stored with the type that was uploaded and found only by a query that fits it. */
+    private class FakeDrive : MockHttpTransport() {
+        var content: ByteArray? = null
+        var creations = 0
+        var failing: String? = null
+        private var metadata = ""
+
+        override fun buildRequest(method: String, url: String): LowLevelHttpRequest {
+            return object : MockLowLevelHttpRequest(url) {
+                override fun execute(): LowLevelHttpResponse {
+                    val body = ByteArrayOutputStream().also { streamingContent?.writeTo(it) }.toByteArray()
+                    return respond(method, URLDecoder.decode(url, "UTF-8"), body)
+                }
+            }
+        }
+
+        private fun respond(method: String, url: String, body: ByteArray): LowLevelHttpResponse {
+            val response = MockLowLevelHttpResponse().setContentType("application/json")
+            val operation = when {
+                "/upload/" in url -> "upload"
+                "alt=media" in url -> "download"
+                method == "GET" -> "list"
+                else -> method
+            }
+            if (operation == failing) return response.setStatusCode(403).setContent("{}")
+            return when (operation) {
+                "list" -> {
+                    val found = content != null && ("mimeType" !in url || "application/octet-stream" in url)
+                    response.setContent("""{"files":[${if (found) metadata else ""}]}""")
+                }
+                "download" -> response.setContent(content)
+                "DELETE" -> response.setStatusCode(204).also { content = null }
+                else -> if ("session" in url) {
+                    content = body
+                    response.setContent(metadata)
+                } else {
+                    val device = Regex("\"deviceId\":\"(\\w+)\"").find(gunzip(body))!!.groupValues[1]
+                    metadata = """{"id":"1","appProperties":{"deviceId":"$device"}}"""
+                    if (method == "POST" && "/files/1" !in url) creations++
+                    response.addHeader("Location", "https://www.googleapis.com/upload/session").setContent("")
+                }
+            }
+        }
+
+        private fun gunzip(body: ByteArray): String {
+            val zipped = body.size > 1 && body[0] == 0x1f.toByte() && body[1] == 0x8b.toByte()
+            val stream = if (zipped) java.util.zip.GZIPInputStream(body.inputStream()) else body.inputStream()
+            return stream.readBytes().decodeToString()
+        }
+    }
+}

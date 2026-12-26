@@ -27,7 +27,7 @@ interface Preference<T> {
          * A preference that should not be exposed in places like backups without user consent.
          */
         fun isPrivate(key: String): Boolean {
-            return key.startsWith(PRIVATE_PREFIX)
+            return key.startsWith(PRIVATE_PREFIX) || /* KMK --> */ key in unprefixedPrivateKeys /* KMK <-- */
         }
         fun privateKey(key: String): String {
             return "$PRIVATE_PREFIX$key"
@@ -46,6 +46,11 @@ interface Preference<T> {
 
         private const val APP_STATE_PREFIX = "__APP_STATE_"
         private const val PRIVATE_PREFIX = "__PRIVATE_"
+
+        // KMK -->
+        /** Credentials of sync services, stored without the prefix since before it existed for them. */
+        private val unprefixedPrivateKeys = setOf("connection_sync_client_api_key", "connection_webdav_password")
+        // KMK <--
     }
 }
 

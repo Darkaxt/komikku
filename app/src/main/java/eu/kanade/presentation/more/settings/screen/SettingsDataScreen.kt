@@ -661,8 +661,17 @@ object SettingsDataScreen : SearchableSettings {
             Preference.PreferenceItem.TextPreference(
                 title = stringResource(SYMR.strings.pref_google_drive_sign_in),
                 onClick = {
-                    val intent = googleDriveSync.getSignInIntent()
-                    context.startActivity(intent)
+                    // KMK -->
+                    try {
+                        context.startActivity(googleDriveSync.getSignInIntent())
+                    } catch (e: Exception) {
+                        // Such as a device without a browser
+                        context.toast(
+                            context.stringResource(SYMR.strings.google_drive_login_failed, e.message.orEmpty()),
+                            duration = 5000,
+                        )
+                    }
+                    // KMK <--
                 },
             ),
             getGoogleDrivePurge(),
