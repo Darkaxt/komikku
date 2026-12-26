@@ -479,5 +479,4 @@ abstract class SyncService(
         val mergedPrefsMap = (prefs + laterPrefs).associateBy { it.key }
         return mergedPrefsMap.values.toList()
     }
-
 }
