@@ -61,11 +61,16 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
             Result.success()
         } catch (e: Exception) {
             if (e is CancellationException) {
-                notifier.showRestoreError(context.stringResource(MR.strings.restoring_backup_canceled))
+                notifier.showRestoreError(
+                    context.stringResource(MR.strings.restoring_backup_canceled),
+                    // KMK -->
+                    sync = isSync,
+                    // KMK <--
+                )
                 Result.success()
             } else {
                 logcat(LogPriority.ERROR, e)
-                notifier.showRestoreError(e.message)
+                notifier.showRestoreError(e.message, /* KMK --> */ sync = isSync /* KMK <-- */)
                 Result.failure()
             }
         } finally {

@@ -52,6 +52,13 @@ class BackupNotifier(private val context: Context) {
         setAutoCancel(false)
     }
 
+    // KMK -->
+    /** Syncs run by themselves, also while reading, so their result doesn't pop up on the screen. */
+    private fun NotificationCompat.Builder.setResultChannel(sync: Boolean) = setChannelId(
+        if (sync) Notifications.CHANNEL_SYNC_LIBRARY else Notifications.CHANNEL_BACKUP_RESTORE_COMPLETE,
+    )
+    // KMK <--
+
     internal fun NotificationCompat.Builder.show(id: Int) {
         context.notify(id, build())
     }
@@ -142,10 +149,13 @@ class BackupNotifier(private val context: Context) {
         return builder
     }
 
-    fun showRestoreError(error: String?) {
+    fun showRestoreError(error: String?, /* KMK --> */ sync: Boolean = false /* KMK <-- */) {
         context.cancelNotification(Notifications.ID_RESTORE_PROGRESS)
 
         with(completeNotificationBuilder) {
+            // KMK -->
+            setResultChannel(sync)
+            // KMK <--
             setContentTitle(context.stringResource(MR.strings.restoring_backup_error))
             setContentText(error)
 
@@ -177,6 +187,9 @@ class BackupNotifier(private val context: Context) {
         )
 
         with(completeNotificationBuilder) {
+            // KMK -->
+            setResultChannel(sync)
+            // KMK <--
             setContentTitle(contentTitle)
             setContentText(
                 context.pluralStringResource(

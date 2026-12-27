@@ -35,13 +35,15 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 **R12 Google Drive sync.** The released app signs in to Google with this fork's own OAuth client, which is published, so a sign-in doesn't expire after a week. It uses a return address of its own, so it and an original Komikku never take each other's sign-in. A sign-in that fails shows a message and doesn't crash the app. A build without the client says so and doesn't offer Google Drive. The sync data is separate from the original Komikku's.
 
+**R13 Syncing while reading.** A sync in the background, whatever the service, shows its result only in the notification list, not over the page. It restores only what it brought from elsewhere, and progress made on this device while it runs is kept.
+
 ## Plan
 
 | Stage | Covers | Verification |
 | --- | --- | --- |
 | 1. App changes and tests | R1 to R9; R10 identity, updater and workflow | unit tests with fake site and Byparr servers; format check |
 | 2. Live check | R3, R5 against a real Byparr | the client from a JVM test against a challenged site; then the signed release app on Android: set, test and remove the address, and read a challenged source |
-| 3. Release | R10, R11, R12 | audit of the source, then the build in Actions; signed APK verified (id, version, certificate, no telemetry, installs beside Komikku); updater sees the release; a watch on upstream releases; Google accepts the client and return address, and a sign-in and sync on a device |
+| 3. Release | R10 to R13 | audit of the source, then the build in Actions; signed APK verified (id, version, certificate, no telemetry, installs beside Komikku); updater sees the release; a watch on upstream releases; Google accepts the client and return address, and a sign-in and sync on a device; unit tests of what a sync restores |
 
 Status is in this repository's issues.
 

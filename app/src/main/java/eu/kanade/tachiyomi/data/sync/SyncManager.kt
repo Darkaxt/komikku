@@ -165,6 +165,9 @@ class SyncManager(
             }
         }
 
+        // KMK -->
+        val sentLibrary = SentLibrary(backup)
+        // KMK <--
         val remoteBackup = syncService?.doSync(syncData)
 
         if (remoteBackup == null) {
@@ -200,7 +203,7 @@ class SyncManager(
             return
         }
 
-        val (filteredFavorites, nonFavorites) = filterFavoritesAndNonFavorites(remoteBackup)
+        val (filteredFavorites, nonFavorites) = filterFavoritesAndNonFavorites(remoteBackup, /* KMK --> */ sentLibrary /* KMK <-- */)
         // KMK -->
         // Removals from the library are library entries too, which this device may not sync
         if (syncOptions.libraryEntries) {
@@ -417,15 +420,21 @@ class SyncManager(
      * Filters the favorite and non-favorite manga from the backup and checks
      * if the favorite manga is different from the local database.
      * @param backup the Backup object containing the backup data.
+     * @param sentLibrary what this device sent; entries that are still the same have nothing new for it.
      * @return a Pair of lists, where the first list contains different favorite manga
      * and the second list contains non-favorite manga.
      */
-    private suspend fun filterFavoritesAndNonFavorites(backup: Backup): Pair<List<BackupManga>, List<BackupManga>> {
+    private suspend fun filterFavoritesAndNonFavorites(
+        backup: Backup,
+        // KMK -->
+        sentLibrary: SentLibrary,
+        // KMK <--
+    ): Pair<List<BackupManga>, List<BackupManga>> {
         val favorites = mutableListOf<BackupManga>()
         val nonFavorites = mutableListOf<BackupManga>()
         val logTag = "filterFavoritesAndNonFavorites"
         // KMK -->
-        val remoteCategoryNames = backup.backupCategories.associate { it.order to it.name }
+        val remoteCategoryNames = backup.backupCategories.namesByOrder()
         // KMK <--
 
         val elapsedTimeMillis = measureTimeMillis {
@@ -440,6 +449,10 @@ class SyncManager(
                 val compositeKey = Pair(remoteManga.source, remoteManga.url)
                 val localManga = localMangaMap[compositeKey]
                 when {
+                    // KMK -->
+                    // Any difference was made here while the sync ran, and goes out with the next one
+                    sentLibrary.hasSame(remoteManga, remoteCategoryNames) -> Unit
+                    // KMK <--
                     // Checks if the manga is in favorites and needs updating or adding
                     remoteManga.favorite -> {
                         if (localManga == null || isMangaDifferent(localManga, remoteManga, remoteCategoryNames)) {

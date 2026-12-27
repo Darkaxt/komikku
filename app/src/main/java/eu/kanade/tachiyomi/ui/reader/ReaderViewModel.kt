@@ -824,19 +824,14 @@ class ReaderViewModel @JvmOverloads constructor(
         if (!incognitoMode && page.status !is Page.State.Error) {
             readerChapter.chapter.last_page_read = pageIndex
 
-            if (readerChapter.pages?.lastIndex == pageIndex ||
+            // KMK -->
+            val isComplete = readerChapter.pages?.lastIndex == pageIndex ||
+                // KMK <--
                 // SY -->
                 (hasExtraPage && readerChapter.pages?.lastIndex?.minus(1) == page.index)
-                // SY <--
-            ) {
+            // SY <--
+            if (isComplete) {
                 updateChapterProgressOnComplete(readerChapter)
-
-                // SY -->
-                // Check if syncing is enabled for chapter read:
-                if (isSyncEnabled && syncTriggerOpt.syncOnChapterRead) {
-                    SyncDataJob.startNow(Injekt.get<Application>())
-                }
-                // SY <--
             }
 
             updateChapter.await(
@@ -848,6 +843,11 @@ class ReaderViewModel @JvmOverloads constructor(
             )
 
             // SY -->
+            // Check if syncing is enabled for chapter read, once the chapter is saved as read:
+            if (isSyncEnabled && syncTriggerOpt.syncOnChapterRead && isComplete) {
+                SyncDataJob.startNow(Injekt.get<Application>())
+            }
+
             // Check if syncing is enabled for chapter open:
             if (isSyncEnabled && syncTriggerOpt.syncOnChapterOpen && readerChapter.chapter.last_page_read == 0) {
                 SyncDataJob.startNow(Injekt.get<Application>())

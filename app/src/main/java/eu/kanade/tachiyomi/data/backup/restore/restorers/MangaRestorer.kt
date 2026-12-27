@@ -212,6 +212,10 @@ class MangaRestorer(
 
                 when {
                     dbChapter == null -> chapter // New chapter
+                    // KMK -->
+                    // Read on here while the sync ran
+                    isSync && dbChapter.version > chapter.version -> null
+                    // KMK <--
                     chapter.forComparison() == dbChapter.forComparison() -> {
                         if (isSync && chapter.version != dbChapter.version) {
                             chapter.copy(id = dbChapter.id)
