@@ -156,6 +156,15 @@ class ByparrInterceptorTest {
         solverRuns shouldBe 13
         shouldThrow<IOException> { client.get("/") }
         solverRuns shouldBe 14
+
+        // Once the site opened by itself, the first pause is short again
+        byparrAnswer = { reply(200, solution()) }
+        now += TimeUnit.DAYS.toNanos(2)
+        challenged = false
+        client.get("/").close()
+        challenged = true
+        runsAfter(0) shouldBe 15
+        runsAfter(31) shouldBe 16
     }
 
     @Test

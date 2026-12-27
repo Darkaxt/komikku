@@ -75,6 +75,7 @@ internal class GoogleDriveSyncFile(
             existing.md5Checksum == Hash.md5(bytes) &&
             existing.appProperties?.get(DEVICE_ID) == syncData.deviceId
         ) {
+            keepCopy(bytes)
             return
         }
 

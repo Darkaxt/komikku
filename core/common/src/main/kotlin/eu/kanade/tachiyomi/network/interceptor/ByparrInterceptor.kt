@@ -38,7 +38,12 @@ class ByparrInterceptor(
 
         val challenged = try {
             val response = chain.proceed(attempt)
-            if (!response.isCloudflareChallenge() || response.isAfterForm()) return response
+            if (!response.isCloudflareChallenge()) {
+                // The site opens again without Byparr
+                if (!skipSolver) solverPauses.remove(host)
+                return response
+            }
+            if (response.isAfterForm()) return response
             val challenged = response.challengedRequest() ?: return response
             response.close()
             challenged

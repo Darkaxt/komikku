@@ -466,6 +466,8 @@ class SyncManager(
                 nonFavorite.favoriteModifiedAt?.let {
                     handler.await { mangasQueries.setFavoriteModifiedAt(it, localManga.id) }
                 }
+                // Later changes to the entry count again
+                handler.await { mangasQueries.resetIsSyncingById(localManga.id) }
                 // KMK <--
             }
         }
