@@ -156,7 +156,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 else -> LogPriority.INFO
             }
             LogcatLogger.install()
-            LogcatLogger.loggers += XLogLogcatLogger() // SY Redirect Logcat to XLog
+            // KMK -->
+            val minXLogPriority = if (EHLogLevel.isExtraLogging()) LogPriority.VERBOSE else LogPriority.WARN
+            // KMK <--
+            LogcatLogger.loggers += XLogLogcatLogger(minXLogPriority) // SY Redirect Logcat to XLog
             LogcatLogger.loggers += AndroidLogcatLogger(minLogPriority)
         }
 

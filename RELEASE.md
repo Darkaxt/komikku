@@ -12,6 +12,7 @@ This fork is Komikku's stable release plus Byparr support ([specification](docs/
    - `ByparrInterceptor` uses OkHttp's internal `RealCall.client`. An OkHttp update that moves it fails the build.
    - Page and cover requests are still marked with `asImageRequest`.
    - Google Drive: `GoogleDriveService.REDIRECT_URI` and the scheme of `GoogleDriveLoginActivity` in the manifest are both `app.komikku.byparr`, not upstream's.
+   - `MangaRestorer.restoreChapters`: in a sync, a chapter that `hasProgressSince` the synced copy is skipped before anything else is compared.
    - `app/build.gradle.kts`: application id `app.komikku.byparr`, and the updater follows this repository.
 4. Take upstream's Gradle, Android Gradle plugin and Kotlin versions with the merge. When upstream's plugins support the newest stable Gradle, set the wrapper to that (`distributionUrl` and `distributionSha256Sum`) in the same change. Don't move the toolchain between merges.
 5. Set the version in `app/build.gradle.kts`: `versionName` is upstream's with a fourth part (`1.14.2` becomes `1.14.2.1`), `versionCode` is upstream's times 100 plus that part.

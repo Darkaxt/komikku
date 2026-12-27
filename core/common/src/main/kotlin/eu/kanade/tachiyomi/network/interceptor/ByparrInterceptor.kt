@@ -20,8 +20,10 @@ class ByparrInterceptor(
     private val nanoTime: () -> Long = System::nanoTime,
 ) : Interceptor {
 
-    // When the solver last failed for a host
-    private val solverFailures = ConcurrentHashMap<String, Long>()
+    private class SolverPause(val since: Long, val nanos: Long)
+
+    // The hosts the solver failed for
+    private val solverPauses = ConcurrentHashMap<String, SolverPause>()
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -31,7 +33,7 @@ class ByparrInterceptor(
         }
 
         val host = request.url.host
-        val skipSolver = solverFailures[host]?.let { nanoTime() - it < SKIP_SOLVER_NANOS } == true
+        val skipSolver = solverPauses[host]?.isOver() == false
         val attempt = request.newBuilder().tag(ByparrAttempt::class, ByparrAttempt(skipSolver)).build()
 
         val challenged = try {
@@ -43,7 +45,7 @@ class ByparrInterceptor(
         } catch (e: IOException) {
             (e.cause as? CloudflareBypassException)?.challenged ?: throw e
         }
-        if (!skipSolver) solverFailures[host] = nanoTime()
+        if (!skipSolver) pauseSolver(host)
 
         var isSent = false
         return try {
@@ -55,7 +57,23 @@ class ByparrInterceptor(
                 byparr.fetch(challenged) { chain.call().isCanceled() }
             }.proceed(request)
         } catch (e: ByparrException) {
+            // Without Byparr the solver is all there is, so it gets its turn again soon
+            solverPauses.computeIfPresent(host) { _, pause -> SolverPause(pause.since, FIRST_PAUSE_NANOS) }
             throw IOException("${failureMessage()} (Byparr: ${e.message})", e)
+        }
+    }
+
+    private fun SolverPause.isOver() = nanoTime() - since >= nanos
+
+    /** Each time the solver fails again the next pause is longer, as trying it keeps the user waiting. */
+    private fun pauseSolver(host: String) {
+        solverPauses.compute(host) { _, last ->
+            when {
+                last == null -> SolverPause(nanoTime(), FIRST_PAUSE_NANOS)
+                // Several requests at once count as one failure
+                !last.isOver() -> last
+                else -> SolverPause(nanoTime(), minOf(last.nanos * 2, LONGEST_PAUSE_NANOS))
+            }
         }
     }
 
@@ -70,7 +88,8 @@ class ByparrInterceptor(
     }
 
     private companion object {
-        val SKIP_SOLVER_NANOS = TimeUnit.MINUTES.toNanos(30)
+        val FIRST_PAUSE_NANOS = TimeUnit.MINUTES.toNanos(30)
+        val LONGEST_PAUSE_NANOS = TimeUnit.DAYS.toNanos(1)
     }
 }
 

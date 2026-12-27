@@ -8,7 +8,6 @@ import eu.kanade.tachiyomi.data.backup.create.BackupCreator
 import eu.kanade.tachiyomi.data.backup.create.BackupOptions
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
-import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
@@ -26,7 +25,6 @@ import logcat.logcat
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.data.Chapters
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.data.manga.MangaMapper.mapManga
 import tachiyomi.domain.category.interactor.GetCategories
@@ -203,11 +201,12 @@ class SyncManager(
             return
         }
 
-        val (filteredFavorites, nonFavorites) = filterFavoritesAndNonFavorites(remoteBackup, /* KMK --> */ sentLibrary /* KMK <-- */)
         // KMK -->
+        val localMangaMap = getAllMangaFromDB().associateBy { Pair(it.source, it.url) }
+        val (filteredFavorites, nonFavorites) = filterFavoritesAndNonFavorites(remoteBackup, sentLibrary, localMangaMap)
         // Removals from the library are library entries too, which this device may not sync
         if (syncOptions.libraryEntries) {
-            updateNonFavorites(nonFavorites)
+            updateNonFavorites(nonFavorites, localMangaMap)
         }
         // KMK <--
 
@@ -368,52 +367,14 @@ class SyncManager(
             ).executeAsList()
         }
         // KMK -->
-        val localCategories = getCategories.await(localManga.id).map { it.name }
+        val localState = EntryState(
+            version = localManga.version,
+            favorite = localManga.favorite,
+            categories = getCategories.await(localManga.id).map { it.name }.toSet(),
+            chapterVersions = localChapters.associate { it.url to it.version },
+        )
+        return localState != remoteManga.state(remoteCategoryNames)
         // KMK <--
-
-        if (areChaptersDifferent(localChapters, remoteManga.chapters)) {
-            return true
-        }
-
-        if (localManga.version != remoteManga.version) {
-            return true
-        }
-
-        // KMK -->
-        // The merge can take the library state from the other side without changing the version
-        if (localManga.favorite != remoteManga.favorite) {
-            return true
-        }
-        // KMK <--
-
-        // KMK -->
-        // By name, as devices can have the same categories in another order
-        if (localCategories.toSet() != remoteManga.categories.mapNotNull { remoteCategoryNames[it] }.toSet()) {
-            // KMK <--
-            return true
-        }
-
-        return false
-    }
-
-    private fun areChaptersDifferent(localChapters: List<Chapters>, remoteChapters: List<BackupChapter>): Boolean {
-        val localChapterMap = localChapters.associateBy { it.url }
-        val remoteChapterMap = remoteChapters.associateBy { it.url }
-
-        if (localChapterMap.size != remoteChapterMap.size) {
-            return true
-        }
-
-        for ((url, localChapter) in localChapterMap) {
-            val remoteChapter = remoteChapterMap[url]
-
-            // If a matching remote chapter doesn't exist, or the version numbers are different, consider them different
-            if (remoteChapter == null || localChapter.version != remoteChapter.version) {
-                return true
-            }
-        }
-
-        return false
     }
 
     /**
@@ -421,6 +382,7 @@ class SyncManager(
      * if the favorite manga is different from the local database.
      * @param backup the Backup object containing the backup data.
      * @param sentLibrary what this device sent; entries that are still the same have nothing new for it.
+     * @param localMangaMap the entries in the database by source and url.
      * @return a Pair of lists, where the first list contains different favorite manga
      * and the second list contains non-favorite manga.
      */
@@ -428,6 +390,7 @@ class SyncManager(
         backup: Backup,
         // KMK -->
         sentLibrary: SentLibrary,
+        localMangaMap: Map<Pair<Long, String>, Manga>,
         // KMK <--
     ): Pair<List<BackupManga>, List<BackupManga>> {
         val favorites = mutableListOf<BackupManga>()
@@ -438,11 +401,6 @@ class SyncManager(
         // KMK <--
 
         val elapsedTimeMillis = measureTimeMillis {
-            val databaseManga = getAllMangaFromDB()
-            val localMangaMap = databaseManga.associateBy {
-                Pair(it.source, it.url)
-            }
-
             logcat(LogPriority.DEBUG, logTag) { "Starting to filter favorites and non-favorites from backup data." }
 
             backup.backupManga.forEach { remoteManga ->
@@ -484,25 +442,31 @@ class SyncManager(
     /**
      * Updates the non-favorite manga in the local database with their favorite status from the backup.
      * @param nonFavorites the list of non-favorite BackupManga objects from the backup.
+     * @param localMangaMap the entries in the database by source and url.
      */
-    private suspend fun updateNonFavorites(nonFavorites: List<BackupManga>) {
-        val localMangaList = getAllMangaFromDB()
-
-        val localMangaMap = localMangaList.associateBy { Pair(it.source, it.url) }
-
+    private suspend fun updateNonFavorites(
+        nonFavorites: List<BackupManga>,
+        // KMK -->
+        localMangaMap: Map<Pair<Long, String>, Manga>,
+        // KMK <--
+    ) {
         nonFavorites.forEach { nonFavorite ->
             val key = Pair(nonFavorite.source, nonFavorite.url)
-            localMangaMap[key]?.let { localManga ->
-                if (localManga.favorite != nonFavorite.favorite) {
-                    val updatedManga = localManga.copy(favorite = nonFavorite.favorite)
-                    mangaRestorer.updateManga(updatedManga)
-                    // KMK -->
-                    // Keep the synced time of the library change rather than the one the trigger stamps
-                    nonFavorite.favoriteModifiedAt?.let {
-                        handler.await { mangasQueries.setFavoriteModifiedAt(it, localManga.id) }
-                    }
-                    // KMK <--
+            // KMK -->
+            // The whole entry is written, so it is read again in case it changed meanwhile
+            val localManga = localMangaMap[key]
+                ?.takeIf { it.favorite != nonFavorite.favorite }
+                ?.let { manga -> handler.awaitOneOrNull { mangasQueries.getMangaById(manga.id, ::mapManga) } }
+            if (localManga != null && localManga.favorite != nonFavorite.favorite) {
+                // KMK <--
+                val updatedManga = localManga.copy(favorite = nonFavorite.favorite)
+                mangaRestorer.updateManga(updatedManga)
+                // KMK -->
+                // Keep the synced time of the library change rather than the one the trigger stamps
+                nonFavorite.favoriteModifiedAt?.let {
+                    handler.await { mangasQueries.setFavoriteModifiedAt(it, localManga.id) }
                 }
+                // KMK <--
             }
         }
     }

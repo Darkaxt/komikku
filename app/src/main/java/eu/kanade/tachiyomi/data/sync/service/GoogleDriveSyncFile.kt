@@ -4,8 +4,12 @@ import com.google.api.client.http.ByteArrayContent
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.model.File
 import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.util.lang.Hash
 import kotlinx.serialization.protobuf.ProtoBuf
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -16,6 +20,8 @@ import java.util.zip.GZIPOutputStream
 internal class GoogleDriveSyncFile(
     private val drive: Drive,
     private val protoBuf: ProtoBuf,
+    /** Where to keep what this device wrote last, which is used while the file in Google Drive is the same */
+    private val copy: java.io.File,
 ) {
     /** The oldest file first, so that devices which each created one at the same time settle on the same file. */
     fun list(): List<File> {
@@ -24,28 +30,54 @@ internal class GoogleDriveSyncFile(
             .setSpaces(FOLDER)
             .setQ("name = '$NAME'")
             .setOrderBy("createdTime")
-            .setFields("files(id, name, createdTime, appProperties)")
+            .setFields("files(id, name, createdTime, appProperties, md5Checksum)")
             .execute()
             .files
             .orEmpty()
     }
 
     fun read(file: File): SyncData {
-        val bytes = drive.files().get(file.id).executeMediaAsInputStream().use { input ->
-            GZIPInputStream(input).use { it.readBytes() }
-        }
+        val input = copyOf(file)?.inputStream() ?: drive.files().get(file.id).executeMediaAsInputStream()
+        val bytes = input.use { packed -> GZIPInputStream(packed).use { it.readBytes() } }
         return SyncData(
             deviceId = file.appProperties?.get(DEVICE_ID).orEmpty(),
             backup = protoBuf.decodeFromByteArray(Backup.serializer(), bytes),
         )
     }
 
-    /** Replaces the content of [existing], or creates the file when there is none. */
+    private fun copyOf(file: File): ByteArray? {
+        return try {
+            copy.takeIf { it.exists() }?.readBytes()?.takeIf { Hash.md5(it) == file.md5Checksum }
+        } catch (e: IOException) {
+            logcat(LogPriority.WARN, throwable = e) { "Failed to read the copy of the sync file" }
+            null
+        }
+    }
+
+    private fun keepCopy(bytes: ByteArray) {
+        try {
+            copy.writeBytes(bytes)
+        } catch (e: IOException) {
+            logcat(LogPriority.WARN, throwable = e) { "Failed to keep a copy of the sync file" }
+        }
+    }
+
+    /**
+     * Replaces the content of [existing], or creates the file when there is none. Nothing is sent when [existing] is
+     * already the same and from this device.
+     */
     fun write(syncData: SyncData, existing: File?) {
         val backup = syncData.backup ?: return
         val bytes = ByteArrayOutputStream().also { output ->
             GZIPOutputStream(output).use { it.write(protoBuf.encodeToByteArray(Backup.serializer(), backup)) }
         }.toByteArray()
+        if (existing != null &&
+            existing.md5Checksum == Hash.md5(bytes) &&
+            existing.appProperties?.get(DEVICE_ID) == syncData.deviceId
+        ) {
+            return
+        }
+
         val metadata = File().apply {
             name = NAME
             mimeType = MIME_TYPE
@@ -59,10 +91,12 @@ internal class GoogleDriveSyncFile(
             metadata.parents = listOf(FOLDER)
             drive.files().create(metadata, content).setFields("id").execute()
         }
+        keepCopy(bytes)
     }
 
     fun delete(file: File) {
         drive.files().delete(file.id).execute()
+        copy.delete()
     }
 
     companion object {

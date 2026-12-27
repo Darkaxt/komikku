@@ -1,0 +1,2 @@
+# Upstream's files: splitting them would conflict at every upstream merge
+exclude = ["cherrypick_log.md", "CHANGELOG.md", "i18n*/src/commonMain/moko-resources/**"]

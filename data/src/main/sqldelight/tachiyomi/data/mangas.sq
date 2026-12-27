@@ -187,6 +187,13 @@ UPDATE mangas
 SET is_syncing = 0
 WHERE is_syncing = 1;
 
+-- KMK -->
+resetIsSyncingById:
+UPDATE mangas
+SET is_syncing = 0
+WHERE _id = :mangaId AND is_syncing = 1;
+-- KMK <--
+
 getSourceIdsWithNonLibraryManga:
 SELECT source, COUNT(*) AS manga_count
 FROM mangas

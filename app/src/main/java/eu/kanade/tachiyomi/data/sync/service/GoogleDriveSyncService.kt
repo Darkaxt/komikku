@@ -31,6 +31,7 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.sy.SYMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.File
 import java.io.IOException
 
 class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: SyncPreferences) : SyncService(
@@ -97,7 +98,7 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
         googleDriveService.refreshToken()
         val drive = googleDriveService.driveService
             ?: throw IOException(context.stringResource(SYMR.strings.google_drive_not_signed_in))
-        return GoogleDriveSyncFile(drive, Injekt.get<ProtoBuf>())
+        return GoogleDriveSyncFile(drive, Injekt.get<ProtoBuf>(), File(context.cacheDir, "google_drive_sync.proto.gz"))
     }
 
     suspend fun deleteSyncDataFromGoogleDrive(): DeleteSyncDataStatus {

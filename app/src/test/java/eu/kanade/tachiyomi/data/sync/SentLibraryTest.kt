@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
 
 class SentLibraryTest {
 
@@ -58,5 +59,14 @@ class SentLibraryTest {
         entry.chapters += BackupChapter(url = "/3", name = "/3")
 
         sent.hasSame(entry, categories.namesByOrder()) shouldBe false
+    }
+
+    @Test
+    fun `only a chapter that changed here since the sync is kept`() {
+        fun chapter(version: Long) = Chapter.create().copy(version = version)
+
+        chapter(3).hasProgressSince(chapter(2)) shouldBe true
+        chapter(2).hasProgressSince(chapter(2)) shouldBe false
+        chapter(2).hasProgressSince(chapter(3)) shouldBe false
     }
 }

@@ -133,6 +133,32 @@ class ByparrInterceptorTest {
     }
 
     @Test
+    fun `the solver is skipped longer each time it fails again`() {
+        val client = client()
+        fun runsAfter(minutes: Long): Int {
+            now += TimeUnit.MINUTES.toNanos(minutes)
+            client.get("/").close()
+            return solverRuns
+        }
+        runsAfter(0) shouldBe 1
+        runsAfter(31) shouldBe 2
+        runsAfter(31) shouldBe 2
+        runsAfter(30) shouldBe 3
+
+        // Never longer than a day
+        repeat(10) { runsAfter(TimeUnit.DAYS.toMinutes(1)) }
+        solverRuns shouldBe 13
+
+        // When Byparr fails, the solver gets its turn after 30 minutes at most
+        now += TimeUnit.MINUTES.toNanos(31)
+        byparrAnswer = { reply(404, "") }
+        shouldThrow<IOException> { client.get("/") }
+        solverRuns shouldBe 13
+        shouldThrow<IOException> { client.get("/") }
+        solverRuns shouldBe 14
+    }
+
+    @Test
     fun `application interceptors added later see Byparr's answer in order`() {
         val order = mutableListOf<String>()
         fun step(name: String) = Interceptor { chain ->

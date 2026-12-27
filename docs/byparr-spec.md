@@ -17,7 +17,7 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 **R3 WebView first, then Byparr.** A challenge goes to Komikku's WebView solver first. When that fails, or the request is still challenged afterwards, Byparr fetches the page, and its status, body, content type and final URL are given to the source as if the site had answered. This covers GET, and POST with a repeatable text body, for browsing, reading, library updates and downloads. A challenge means Cloudflare stopped the request before the site saw it, so it can be sent again. A POST that the site answered with a redirect to a challenged page is not sent again, by the solver or by Byparr. When an interceptor sends several requests, Byparr gets only the one that was challenged, exactly as it was challenged, and once. JSON that the browser wrapped in a page is unwrapped.
 
-**R4 No repeated waiting.** After the WebView failed for a host, challenges from that host go straight to Byparr for 30 minutes. A request that is not challenged never goes to Byparr.
+**R4 No repeated waiting.** After the WebView failed for a host, challenges from that host go straight to Byparr for 30 minutes. The pause doubles each time the WebView fails again after one, up to a day. When Byparr fails, it is cut back to 30 minutes. A request that is not challenged never goes to Byparr.
 
 **R5 Extension interceptors run.** Application interceptors that an extension added after the Cloudflare interceptor run on Byparr's answers too, in OkHttp's order. Network interceptors do not: they may count on a connection to the site, and there is none. An extension that turns the challenge into its own error before Komikku sees it behaves as in upstream.
 
@@ -50,7 +50,7 @@ Status is in this repository's issues.
 ### Design
 
 - `ByparrClient` (core/common) speaks FlareSolverr's `/v1` over its own plain `OkHttpClient`: no cookie jar, cache or Cloudflare interceptor. For a POST it has Byparr pass the challenge with a GET of the same address first, and send the form once.
-- `ByparrInterceptor` sits right before `CloudflareInterceptor` in a client that only manga sources use (`NetworkHelper.sourceClient`). It lets upstream's solver try, and calls Byparr when that fails. During the 30 minutes it tags the request so that the solver returns the challenge instead of solving it.
+- `ByparrInterceptor` sits right before `CloudflareInterceptor` in a client that only manga sources use (`NetworkHelper.sourceClient`). It lets upstream's solver try, and calls Byparr when that fails. During the pause it tags the request so that the solver returns the challenge instead of solving it.
 - It then runs the application interceptors after the solver itself, with Byparr in the place of the network. The list comes from the calling client, through OkHttp's public but internal-package `RealCall.client`; an OkHttp update that moves it breaks the build, not the app. When the call is of another type, Byparr is not used.
 
 ### Review focus

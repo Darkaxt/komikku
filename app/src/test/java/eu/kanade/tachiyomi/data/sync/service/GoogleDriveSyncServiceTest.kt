@@ -17,6 +17,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
+import eu.kanade.tachiyomi.util.lang.Hash
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -26,17 +27,26 @@ import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import tachiyomi.core.common.preference.InMemoryPreferenceStore.InMemoryPreference
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.URLDecoder
 
 class GoogleDriveSyncServiceTest {
 
     private val drive = FakeDrive()
-    private val syncFile = GoogleDriveSyncFile(
+
+    @TempDir
+    lateinit var folder: File
+
+    private val syncFile by lazy { syncFile("test") }
+
+    private fun syncFile(device: String) = GoogleDriveSyncFile(
         Drive.Builder(drive, GsonFactory.getDefaultInstance(), null).setApplicationName("test").build(),
         ProtoBuf,
+        copy = File(folder, device),
     )
 
     private val devices = mutableMapOf<String, SyncPreferences>()
@@ -56,7 +66,7 @@ class GoogleDriveSyncServiceTest {
 
     private fun sync(device: String, backup: Backup, settings: SyncSettings = SyncSettings()): Backup {
         return GoogleDriveSyncService(mockk(), Json, device(device, settings))
-            .sync(syncFile, SyncData(device, backup))!!
+            .sync(syncFile(device), SyncData(device, backup))!!
     }
 
     private fun library(vararg urls: String, category: String? = null) = Backup(
@@ -153,6 +163,38 @@ class GoogleDriveSyncServiceTest {
     }
 
     @Test
+    fun `the file is only transferred when it changed`() {
+        sync("A", library("/a"))
+        drive.transfers.clear()
+
+        // The file is still what A wrote
+        sync("A", library("/a"))
+        drive.transfers shouldBe emptyList()
+        sync("A", library("/a", "/b"))
+        drive.transfers shouldBe listOf("upload")
+
+        // B has nothing new, but the file has to become its own
+        drive.transfers.clear()
+        sync("B", library("/a", "/b"))
+        drive.transfers shouldBe listOf("download", "upload")
+
+        drive.transfers.clear()
+        sync("B", library("/a", "/b", "/c"))
+        sync("A", library("/a", "/b")).backupManga.map { it.url } shouldContainExactlyInAnyOrder listOf("/a", "/b", "/c")
+        drive.transfers shouldBe listOf("upload", "download", "upload")
+    }
+
+    @Test
+    fun `a damaged copy is not used`() {
+        sync("A", library("/a"))
+        File(folder, "A").writeText("damaged")
+
+        sync("A", library("/a", "/b"))
+
+        stored().backupManga.map { it.url } shouldContainExactlyInAnyOrder listOf("/a", "/b")
+    }
+
+    @Test
     fun `nothing is written when the listing or the download fails`() {
         sync("A", library("/a"))
         val before = drive.content
@@ -188,6 +230,7 @@ class GoogleDriveSyncServiceTest {
         var content: ByteArray? = null
         var creations = 0
         var failing: String? = null
+        val transfers = mutableListOf<String>()
         private var metadata = ""
 
         override fun buildRequest(method: String, url: String): LowLevelHttpRequest {
@@ -211,12 +254,15 @@ class GoogleDriveSyncServiceTest {
             return when (operation) {
                 "list" -> {
                     val found = content != null && ("mimeType" !in url || "application/octet-stream" in url)
-                    response.setContent("""{"files":[${if (found) metadata else ""}]}""")
+                    val md5 = content?.let(Hash::md5)
+                    val file = metadata.replaceFirst("{", """{"md5Checksum":"$md5",""")
+                    response.setContent("""{"files":[${if (found) file else ""}]}""")
                 }
-                "download" -> response.setContent(content)
+                "download" -> response.setContent(content).also { transfers += operation }
                 "DELETE" -> response.setStatusCode(204).also { content = null }
                 else -> if ("session" in url) {
                     content = body
+                    transfers += operation
                     response.setContent(metadata)
                 } else {
                     val device = Regex("\"deviceId\":\"(\\w+)\"").find(gunzip(body))!!.groupValues[1]

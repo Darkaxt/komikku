@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupHistory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupMergedMangaReference
 import eu.kanade.tachiyomi.data.backup.models.BackupTracking
+import eu.kanade.tachiyomi.data.sync.hasProgressSince
 import exh.EXHMigrations
 import exh.source.MERGED_SOURCE_ID
 import tachiyomi.data.DatabaseHandler
@@ -117,8 +118,10 @@ class MangaRestorer(
             )
 
             if (isSync) {
-                mangasQueries.resetIsSyncing()
-                chaptersQueries.resetIsSyncing()
+                // KMK -->
+                mangasQueries.resetIsSyncingById(restoredManga.id)
+                chaptersQueries.resetIsSyncingByMangaId(restoredManga.id)
+                // KMK <--
             }
         }
     }
@@ -214,7 +217,7 @@ class MangaRestorer(
                     dbChapter == null -> chapter // New chapter
                     // KMK -->
                     // Read on here while the sync ran
-                    isSync && dbChapter.version > chapter.version -> null
+                    isSync && dbChapter.hasProgressSince(chapter) -> null
                     // KMK <--
                     chapter.forComparison() == dbChapter.forComparison() -> {
                         if (isSync && chapter.version != dbChapter.version) {
