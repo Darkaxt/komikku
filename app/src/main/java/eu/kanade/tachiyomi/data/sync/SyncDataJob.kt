@@ -42,10 +42,9 @@ import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.ZipException
 import kotlin.time.Duration.Companion.minutes
 
 class SyncDataJob(private val context: Context, workerParams: WorkerParameters) :
@@ -59,15 +58,24 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
     private val isAutomatic = tags.contains(TAG_AUTO)
 
     override suspend fun doWork(): Result {
-        if (isAutomatic && !context.isOnline()) return Result.retry()
+        if (isAutomatic) {
+            if (!Injekt.get<SyncPreferences>().isSyncEnabled()) return Result.success()
+            if (!context.isOnline()) return Result.retry()
+        }
 
-        val requestedAt = SystemClock.elapsedRealtimeNanos()
+        val startedAt = SystemClock.elapsedRealtimeNanos()
         // One sync at a time, from reading the library to storing it, as two would overwrite each other's result
         return syncMutex.withLock {
-            // A sync that began after this one was asked for has already covered it
-            if (isAutomatic && lastSyncBegan > requestedAt) return@withLock Result.success()
+            // Another sync may have done this one's work while it waited
+            val isCovered = when {
+                WORK_NAME_TRIGGERED in tags -> triggersCovered > 0 && triggersCovered == triggers.get()
+                isAutomatic -> lastSyncBegan > startedAt
+                else -> false
+            }
+            if (isCovered) return@withLock Result.success()
             // The restore reads the file that a sync writes, and marks entries that a sync resets
             withTimeoutOrNull(RESTORE_TIMEOUT) { BackupRestoreJob.awaitFinished(context) }
+                ?: return@withLock Result.retry()
             sync()
         }
     }
@@ -78,7 +86,12 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
             setForegroundSafely()
 
             val began = SystemClock.elapsedRealtimeNanos()
-            if (SyncManager(context).syncData()) lastSyncBegan = began
+            val triggersBefore = triggers.get()
+            if (SyncManager(context).syncData()) {
+                lastSyncBegan = began
+                triggersCovered = triggersBefore
+            }
+            failedConnections = 0
             Result.success()
         } catch (e: CancellationException) {
             // The network went away or the user stopped it, which is no error to report
@@ -87,9 +100,12 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
             // A request that was under way when the job was stopped fails in its own way
             currentCoroutineContext().ensureActive()
             logcat(LogPriority.ERROR, e)
-            if (isAutomatic && isWorthRetrying(e, context.isOnline(), runAttemptCount)) {
+            val isOnline = context.isOnline()
+            if (isAutomatic && isWorthRetrying(e, isOnline, failedConnections)) {
+                if (isOnline) failedConnections++
                 Result.retry()
             } else {
+                failedConnections = 0
                 notifier.showSyncError(e.message)
                 Result.success() // try again next time
             }
@@ -126,9 +142,22 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
 
         private val syncMutex = Mutex()
 
-        /** When the last sync that went through began to read the library */
+        // These start again with the app, after which a sync that waited is done rather than taken for covered
+
+        /** How often a sync was asked for, each time after what it is for was saved */
+        private val triggers = AtomicLong()
+
+        /** How many of [triggers] there were when the last sync that went through began to read the library */
+        @Volatile
+        private var triggersCovered = 0L
+
+        /** When that sync began */
         @Volatile
         private var lastSyncBegan = 0L
+
+        /** How often in a row the connection failed although there is a network */
+        @Volatile
+        private var failedConnections = 0
         // KMK <--
 
         fun isRunning(context: Context): Boolean {
@@ -209,19 +238,31 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
                 return
             }
 
+            triggers.incrementAndGet()
             // One that hasn't begun yet will also bring what there is to sync now. One that is running may not, so
             // another follows it.
-            val isWaiting = wm.getWorkInfosForUniqueWork(WORK_NAME_TRIGGERED).get()
-                .any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
-            if (isWaiting) return
-            val request = OneTimeWorkRequestBuilder<SyncDataJob>()
-                .addTag(TAG_JOB)
-                .addTag(TAG_AUTO)
-                .waitForNetwork()
-                .build()
-            wm.enqueueUniqueWork(WORK_NAME_TRIGGERED, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            synchronized(triggers) {
+                val isWaiting = wm.getWorkInfosForUniqueWork(WORK_NAME_TRIGGERED).get()
+                    .any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+                if (isWaiting) return
+                val request = OneTimeWorkRequestBuilder<SyncDataJob>()
+                    .addTag(TAG_JOB)
+                    .addTag(TAG_AUTO)
+                    .addTag(WORK_NAME_TRIGGERED)
+                    .waitForNetwork()
+                    .build()
+                wm.enqueueUniqueWork(WORK_NAME_TRIGGERED, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            }
             // KMK <--
         }
+
+        // KMK -->
+        /** Drops all automatic syncs, for when syncing is turned off. */
+        fun cancelAutomatic(context: Context) {
+            context.workManager.cancelUniqueWork(WORK_NAME_SCHEDULED)
+            context.workManager.cancelUniqueWork(WORK_NAME_TRIGGERED)
+        }
+        // KMK <--
 
         fun stop(context: Context) {
             // KMK -->
@@ -255,15 +296,13 @@ private const val MAX_RETRIES = 5
 
 /**
  * Whether [e] comes from the connection, so that the same sync can work later. Without a network it waits for one, so
- * only the tries with one are limited. An answer of the server, like a refused sign-in, would be the same again.
+ * only the tries with one are limited, by [failedConnections]. A transfer that breaks off is a plain [IOException].
+ * An answer of the server, like a refused sign-in, or a damaged file would be the same again.
  */
-internal fun isWorthRetrying(e: Throwable, isOnline: Boolean, previousAttempts: Int): Boolean {
+internal fun isWorthRetrying(e: Throwable, isOnline: Boolean, failedConnections: Int): Boolean {
     val causes = generateSequence(e) { it.cause }.toList()
-    return when {
-        causes.any { it is HttpResponseException } -> false
-        !isOnline -> causes.any { it is IOException }
-        previousAttempts >= MAX_RETRIES -> false
-        else -> causes.any { it is SocketException || it is SocketTimeoutException || it is UnknownHostException }
-    }
+    return causes.any { it is IOException } &&
+        causes.none { it is HttpResponseException || it is ZipException } &&
+        (!isOnline || failedConnections < MAX_RETRIES)
 }
 // KMK <--

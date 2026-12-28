@@ -584,7 +584,7 @@ object SettingsDataScreen : SearchableSettings {
                             if (it != SyncManager.SyncService.NONE.value) {
                                 SyncDataJob.setupTask(context)
                             } else {
-                                SyncDataJob.setupTask(context, prefInterval = 0)
+                                SyncDataJob.cancelAutomatic(context)
                             }
                             // KMK <--
                             true

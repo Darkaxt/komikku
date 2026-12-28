@@ -147,7 +147,7 @@ class SyncManager(
             SyncService.GOOGLE_DRIVE -> {
                 // KMK -->
                 if (!GoogleDriveService.isAvailable(context)) {
-                    throw IOException(context.stringResource(KMR.strings.google_drive_unavailable))
+                    throw IllegalStateException(context.stringResource(KMR.strings.google_drive_unavailable))
                 }
                 // KMK <--
                 GoogleDriveSyncService(context, json, syncPreferences)
@@ -290,13 +290,17 @@ class SyncManager(
                     // KMK <--
                 ),
             )
+                // KMK -->
+                // Until it is stored, the next sync wouldn't wait for it
+                .result.get()
+            // KMK <--
 
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp().set(Date().time)
             return true
         } else {
             // KMK -->
-            throw IOException("Failed to write sync data to file")
+            throw IllegalStateException("Failed to write sync data to file")
             // KMK <--
         }
     }

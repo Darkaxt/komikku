@@ -100,7 +100,7 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
     private suspend fun openSyncFile(): GoogleDriveSyncFile {
         googleDriveService.refreshToken()
         val drive = googleDriveService.driveService
-            ?: throw IOException(context.stringResource(SYMR.strings.google_drive_not_signed_in))
+            ?: throw IllegalStateException(context.stringResource(SYMR.strings.google_drive_not_signed_in))
         return GoogleDriveSyncFile(drive, Injekt.get<ProtoBuf>(), File(context.cacheDir, "google_drive_sync.proto.gz"))
     }
 

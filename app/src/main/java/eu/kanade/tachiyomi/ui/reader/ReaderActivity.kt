@@ -148,6 +148,7 @@ import tachiyomi.presentation.core.util.collectAsState
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.ByteArrayOutputStream
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import androidx.compose.ui.graphics.Color as ComposeColor
 
@@ -785,9 +786,9 @@ class ReaderActivity : BaseActivity() {
                 interval.toDouble() to enabled
             }.mapLatest { (intervalFloat, enabled) ->
                 // KMK: without a pause between them it would scroll endlessly
-                if (enabled && intervalFloat > 0) {
+                val interval = intervalFloat.seconds
+                if (enabled && interval > Duration.ZERO) {
                     repeatOnLifecycle(Lifecycle.State.STARTED) {
-                        val interval = intervalFloat.seconds
                         while (true) {
                             // KMK -->
                             viewModel.state.first { !it.menuVisible }

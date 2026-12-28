@@ -115,8 +115,9 @@ class WebDavSyncService(
                 syncData
             }
 
-            pushSyncData(finalSyncData, etag)
-            return finalSyncData.backup
+            // KMK -->
+            return if (pushSyncData(finalSyncData, etag)) finalSyncData.backup else null
+            // KMK <--
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -162,10 +163,13 @@ class WebDavSyncService(
         }
     }
 
-    private suspend fun pushSyncData(syncData: SyncData, eTag: String) {
-        val backup = syncData.backup ?: return
+    /**
+     * @return whether the server took the data
+     */
+    private suspend fun pushSyncData(syncData: SyncData, eTag: String): /* KMK --> */ Boolean /* KMK <-- */ {
+        val backup = syncData.backup ?: return true
 
-        if (!validateSettings()) return
+        if (!validateSettings()) return false
 
         val byteArray = protoBuf.encodeToByteArray(Backup.serializer(), backup)
         if (byteArray.isEmpty()) throw IllegalStateException(context.stringResource(MR.strings.empty_backup_error))
@@ -183,12 +187,14 @@ class WebDavSyncService(
                 val newETag = response.headers["ETag"]?.trim('"') ?: ""
                 if (newETag.isNotEmpty()) syncPreferences.lastSyncEtag().set(newETag)
                 xLogI("WebDAV sync completed")
+                return true
             }
             response.code == HttpStatus.SC_PRECONDITION_FAILED -> {
                 val message = "Sync conflict detected. Another device may have updated the remote backup. " +
                     "Please retry syncing or check your WebDAV folder."
                 xLogW(message)
                 notifier.showSyncError(message)
+                return false
             }
             else -> {
                 val bodyStr = response.body.string()

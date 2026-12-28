@@ -9,6 +9,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import eu.kanade.domain.sync.SyncPreferences
@@ -129,7 +130,7 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
             // KMK -->
             pendingRestore: String? = null,
             // KMK <--
-        ) {
+        ): /* KMK --> */ Operation /* KMK <-- */ {
             val inputData = workDataOf(
                 LOCATION_URI_KEY to uri.toString(),
                 SYNC_KEY to sync,
@@ -142,7 +143,7 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
                 .addTag(TAG)
                 .setInputData(inputData)
                 .build()
-            context.workManager.enqueueUniqueWork(TAG, ExistingWorkPolicy.KEEP, request)
+            return context.workManager.enqueueUniqueWork(TAG, ExistingWorkPolicy.KEEP, request)
         }
 
         fun stop(context: Context) {
