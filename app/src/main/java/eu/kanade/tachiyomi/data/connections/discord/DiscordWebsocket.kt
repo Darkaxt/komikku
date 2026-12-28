@@ -49,6 +49,11 @@ open class DiscordWebSocketImpl(
     companion object {
         private const val TAG = "DiscordWebSocket"
 
+        // KMK -->
+        private const val FIRST_RECONNECT_DELAY = 1_000L
+        private const val LONGEST_RECONNECT_DELAY = 60_000L
+        // KMK <--
+
         private val client = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
@@ -59,6 +64,14 @@ open class DiscordWebSocketImpl(
     private val request = Request.Builder()
         .url("wss://gateway.discord.gg/?encoding=json&v=10")
         .build()
+
+    // KMK -->
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var reconnectDelay = FIRST_RECONNECT_DELAY
+    // KMK <--
 
     private var webSocket: WebSocket? = client.newWebSocket(request, Listener())
 
@@ -89,6 +102,9 @@ open class DiscordWebSocketImpl(
     @Suppress("MagicNumber")
     override fun close() {
         Timber.tag(TAG).i("Closing Discord WebSocket, sending offline status")
+        // KMK -->
+        closed = true
+        // KMK <--
         webSocket?.send(
             json.encodeToString(
                 Presence.Response(
@@ -156,6 +172,9 @@ open class DiscordWebSocketImpl(
                 OpCode.DISPATCH.value -> if (map.t == "READY") {
                     connected = true
                     connectionState.value = true
+                    // KMK -->
+                    reconnectDelay = FIRST_RECONNECT_DELAY
+                    // KMK <--
                 }
                 OpCode.HEARTBEAT.value -> {
                     if (scope.isActive) scope.cancel()
@@ -178,9 +197,17 @@ open class DiscordWebSocketImpl(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             Timber.tag(TAG).e("Failure : ${t.message}")
-            if (t.message != "Interrupt") {
-                this@DiscordWebSocketImpl.webSocket = client.newWebSocket(request, Listener())
+            // KMK -->
+            scope.cancel()
+            if (closed) return
+            // Without a network this fails at once, so trying again right away would never let the device rest
+            val pause = reconnectDelay
+            reconnectDelay = minOf(pause * 2, LONGEST_RECONNECT_DELAY)
+            launch {
+                delay(pause)
+                if (!closed) this@DiscordWebSocketImpl.webSocket = client.newWebSocket(request, Listener())
             }
+            // KMK <--
         }
     }
 }

@@ -740,6 +740,10 @@ class Downloader(
 
     fun removeFromQueue(manga: Manga) {
         removeFromQueueIf { it.manga.id == manga.id }
+        // KMK -->
+        // No download is left that would stop it when done
+        if (isRunning && areAllDownloadsFinished()) stop()
+        // KMK <--
     }
 
     private fun internalClearQueue() {

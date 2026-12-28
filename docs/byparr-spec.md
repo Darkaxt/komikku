@@ -37,13 +37,15 @@ A fork of [Komikku](https://github.com/komikku-app/komikku) in which sources blo
 
 **R13 Syncing while reading.** A sync in the background, whatever the service, shows its result only in the notification list, not over the page. It restores only what it brought from elsewhere, and progress made on this device while it runs is kept.
 
+**R14 Rest when there is nothing to do.** No background job, connection or retry loop goes on without work to do: downloads end their job when they stop for any reason, and an automatic sync without a network waits for one instead of trying on a timer. This saves battery only where nothing is lost: syncs come as soon as before or sooner, and loading and downloading stay as fast.
+
 ## Plan
 
 | Stage | Covers | Verification |
 | --- | --- | --- |
 | 1. App changes and tests | R1 to R9; R10 identity, updater and workflow | unit tests with fake site and Byparr servers; format check |
 | 2. Live check | R3, R5 against a real Byparr | the client from a JVM test against a challenged site; then the signed release app on Android: set, test and remove the address, and read a challenged source |
-| 3. Release | R10 to R13 | audit of the source, then the build in Actions; signed APK verified (id, version, certificate, no telemetry, installs beside Komikku); updater sees the release; a watch on upstream releases; Google accepts the client and return address, and a sign-in and sync on a device; unit tests of what a sync restores |
+| 3. Release | R10 to R14 | audit of the source, then the build in Actions; signed APK verified (id, version, certificate, no telemetry, installs beside Komikku); updater sees the release; a watch on upstream releases; Google accepts the client and return address, and a sign-in and sync on a device; unit tests of what a sync restores |
 
 Status is in this repository's issues.
 

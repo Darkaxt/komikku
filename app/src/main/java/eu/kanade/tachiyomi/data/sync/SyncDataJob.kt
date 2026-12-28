@@ -2,11 +2,15 @@ package eu.kanade.tachiyomi.data.sync
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -19,6 +23,7 @@ import eu.kanade.tachiyomi.util.system.isOnline
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -55,6 +60,11 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         return try {
             SyncManager(context).syncData()
             Result.success()
+            // KMK -->
+        } catch (e: CancellationException) {
+            // The network went away or the user stopped it, which is no error to report
+            throw e
+            // KMK <--
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e)
             notifier.showSyncError(e.message)
@@ -87,6 +97,22 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
             return context.workManager.isRunning(TAG_JOB)
         }
 
+        // KMK -->
+        /**
+         * Lets an automatic sync wait for a network. Retrying without one would wake the device each time, and the
+         * growing pauses between the tries would hold back the sync once there is a network again.
+         */
+        private fun networkConstraints(): Constraints {
+            val networkRequest = NetworkRequest.Builder()
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            return Constraints.Builder()
+                // 'networkRequest' only applies to Android 9+, otherwise 'networkType' is used
+                .setRequiredNetworkRequest(networkRequest, NetworkType.CONNECTED)
+                .build()
+        }
+        // KMK <--
+
         fun setupTask(context: Context, prefInterval: Int? = null) {
             val syncPreferences = Injekt.get<SyncPreferences>()
             val interval = prefInterval ?: syncPreferences.syncInterval().get()
@@ -100,6 +126,9 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
                 )
                     .addTag(TAG_JOB)
                     .addTag(TAG_AUTO)
+                    // KMK -->
+                    .setConstraints(networkConstraints())
+                    // KMK <--
                     .build()
 
                 context.workManager.enqueueUniquePeriodicWork(TAG_AUTO, ExistingPeriodicWorkPolicy.UPDATE, request)
@@ -118,6 +147,10 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
             val request = OneTimeWorkRequestBuilder<SyncDataJob>()
                 .addTag(TAG_JOB)
                 .addTag(tag)
+                // KMK -->
+                // A manual sync reports right away that there is no network
+                .apply { if (!manual) setConstraints(networkConstraints()) }
+                // KMK <--
                 .build()
             context.workManager.enqueueUniqueWork(tag, ExistingWorkPolicy.KEEP, request)
         }

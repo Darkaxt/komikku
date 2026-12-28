@@ -261,7 +261,6 @@ class DiscordRPCService : Service() {
             sinceTime: Long = since,
         ) {
             rpc ?: return
-            handler.removeCallbacksAndMessages(null)
 
             lastUsedScreen = discordScreen
 
