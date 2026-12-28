@@ -184,7 +184,9 @@ class MdList(id: Long) : BaseTracker(id, "MDList") {
     override suspend fun getMangaMetadata(track: DomainTrack): TrackMangaMetadata {
         return withIOContext {
             val mdex = mdex ?: throw MangaDexNotFoundException()
-            val manga = /* KMK --> */ withoutByparr { /* KMK <-- */ mdex.getMangaMetadata(track.toDbTrack()) }
+            // KMK -->
+            val manga = withoutByparr { mdex.getMangaMetadata(track.toDbTrack()) }
+            // KMK <--
             TrackMangaMetadata(
                 remoteId = 0,
                 title = manga.title,
