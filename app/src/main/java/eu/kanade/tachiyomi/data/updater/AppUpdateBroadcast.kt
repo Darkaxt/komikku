@@ -8,6 +8,7 @@ import androidx.core.net.toUri
 import eu.kanade.tachiyomi.util.system.getParcelableExtraCompat
 import eu.kanade.tachiyomi.util.system.toast
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.i18n.kmk.KMR
 
 class AppUpdateBroadcast : BroadcastReceiver() {
@@ -54,12 +55,14 @@ class AppUpdateBroadcast : BroadcastReceiver() {
                         // another release by now, which is then left alone.
                         val url = intent.getStringExtra(AppUpdateDownloadJob.EXTRA_DOWNLOAD_URL)
                         if (status == PackageInstaller.STATUS_FAILURE_INVALID && url != null) {
-                            AppUpdateDownloadJob.rejectUpdateApk(context, url)
-                            appUpdateNotifier.cancelInstallNotification()
-                            appUpdateNotifier.onDownloadError(
-                                url,
-                                context.stringResource(KMR.strings.could_not_install_update),
-                            )
+                            finishLater {
+                                AppUpdateDownloadJob.rejectUpdateApk(context, url)
+                                appUpdateNotifier.cancelInstallNotification()
+                                appUpdateNotifier.onDownloadError(
+                                    url,
+                                    context.stringResource(KMR.strings.could_not_install_update),
+                                )
+                            }
                             return
                         }
                         val uri = intent.getStringExtra(AppUpdateDownloadJob.EXTRA_FILE_URI) ?: return
@@ -80,8 +83,20 @@ class AppUpdateBroadcast : BroadcastReceiver() {
             // The installed version changed, so the downloaded APK was chosen for the version before and
             // is likely the one now installed. Deleting it frees the space and keeps a scheduled download
             // from counting it as already downloaded; the next update check decides what to download.
-            AppUpdateDownloadJob.deleteUpdateApk(context)
+            finishLater { AppUpdateDownloadJob.deleteUpdateApk(context) }
             appUpdateNotifier.onInstallFinished()
+        }
+    }
+
+    /** Runs [block], which may wait for a download to stop, without blocking the main thread. */
+    private fun finishLater(block: suspend () -> Unit) {
+        val pending = goAsync()
+        launchIO {
+            try {
+                block()
+            } finally {
+                pending.finish()
+            }
         }
     }
 }

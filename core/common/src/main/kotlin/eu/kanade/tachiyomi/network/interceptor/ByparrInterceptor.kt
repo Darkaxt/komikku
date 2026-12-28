@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.network.interceptor
 import eu.kanade.tachiyomi.network.ByparrClient
 import eu.kanade.tachiyomi.network.ByparrException
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.internal.connection.RealCall
@@ -97,6 +98,12 @@ class ByparrInterceptor(
         val LONGEST_PAUSE_NANOS = TimeUnit.DAYS.toNanos(1)
     }
 }
+
+/**
+ * This client of a source for calls that Byparr must never get, like a tracker's. The source's login stays.
+ */
+fun OkHttpClient.withoutByparr(): OkHttpClient =
+    newBuilder().apply { interceptors().removeAll { it is ByparrInterceptor } }.build()
 
 /**
  * Tag of a request that goes to Byparr when its challenge can't be solved.

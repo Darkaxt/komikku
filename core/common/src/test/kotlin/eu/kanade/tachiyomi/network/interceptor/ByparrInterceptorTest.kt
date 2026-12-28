@@ -118,6 +118,16 @@ class ByparrInterceptorTest {
     }
 
     @Test
+    fun `a tracker with a source's client never asks Byparr and keeps the source's login`() {
+        val login = Interceptor { it.proceed(it.request().newBuilder().header("X-Login", "source").build()) }
+        val tracker = client().newBuilder().addInterceptor(login).build().withoutByparr()
+
+        shouldThrow<IOException> { tracker.get("/api/v1/series/1") }.message shouldBe "Failed to bypass Cloudflare"
+        asked.size shouldBe 0
+        received.single().headers["X-Login"] shouldBe "source"
+    }
+
+    @Test
     fun `after a failure the solver is skipped for 30 minutes`() {
         val client = client()
         repeat(3) { client.get("/").close() }

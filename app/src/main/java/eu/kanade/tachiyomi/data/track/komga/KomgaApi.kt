@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
+import eu.kanade.tachiyomi.network.interceptor.withoutByparr
 import eu.kanade.tachiyomi.network.parseAs
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.serialization.json.Json
@@ -31,7 +32,7 @@ class KomgaApi(
 
     suspend fun getTrackSearch(source: HttpSource, storedUrl: String): TrackSearch =
         withIOContext {
-            val client = source.client
+            val client = source.client.withoutByparr()
             val headers = source.trackerHeaders()
             try {
                 val url = source.komgaUrl(storedUrl)
@@ -88,7 +89,7 @@ class KomgaApi(
             } else {
                 json.encodeToString(ReadProgressUpdateDto(track.last_chapter_read.toInt()))
             }
-            source.client.newCall(
+            source.client.withoutByparr().newCall(
                 Request.Builder()
                     .url("${url.replace("/api/v1/series/", "/api/v2/series/")}/read-progress/tachiyomi")
                     .headers(source.trackerHeaders())

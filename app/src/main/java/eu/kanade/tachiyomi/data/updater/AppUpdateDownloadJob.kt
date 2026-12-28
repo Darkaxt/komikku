@@ -37,7 +37,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.internal.http2.ErrorCode
 import okhttp3.internal.http2.StreamResetException
 import tachiyomi.core.common.i18n.stringResource
@@ -52,6 +55,7 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
 
 class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -105,7 +109,12 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
         // KMK <--
 
         withIOContext {
-            downloadApk(title, url)
+            // KMK -->
+            // A replaced download may still be stopping, and both use the same file
+            updateApkLock.withLock {
+                // KMK <--
+                downloadApk(title, url)
+            }
         }
 
         // KMK -->
@@ -364,14 +373,27 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
         }
 
         // KMK -->
+        /** Held by whoever changes the update APK: a download until its install is handed over, or a deletion. */
+        private val updateApkLock = Mutex()
+
+        /**
+         * Changes the update APK once no download uses it. One that goes on longer is a new download, which
+         * replaces the file and its record itself, so the change is left out.
+         */
+        private suspend fun changeUpdateApk(context: Context, change: UpdateApkFile.() -> Unit) {
+            withTimeoutOrNull(5.seconds) {
+                updateApkLock.withLock { updateApk(context).change() }
+            }
+        }
+
         /** The file the update APK is downloaded to, see [downloadApk]. */
         private fun updateApk(context: Context) = UpdateApkFile(context.externalCacheDir) { apk ->
             context.packageManager.getPackageArchiveInfo(apk.path, 0) != null
         }
 
         /** Deletes the downloaded APK and the record of its URL. */
-        fun deleteUpdateApk(context: Context) {
-            updateApk(context).delete()
+        suspend fun deleteUpdateApk(context: Context) {
+            changeUpdateApk(context) { delete() }
             // Up to 1.14.2.6 each update had a file of its own
             context.externalCacheDir
                 ?.listFiles { file -> file.name.startsWith("update-") && file.extension == "apk" }
@@ -379,8 +401,8 @@ class AppUpdateDownloadJob(private val context: Context, workerParams: WorkerPar
         }
 
         /** Deletes the APK of [url] that the system found invalid, see [UpdateApkFile.reject]. */
-        fun rejectUpdateApk(context: Context, url: String) {
-            updateApk(context).reject(url)
+        suspend fun rejectUpdateApk(context: Context, url: String) {
+            changeUpdateApk(context) { reject(url) }
         }
 
         /**

@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.network.interceptor.MangaDexUserAgentInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import exh.log.EHLogLevel
+import kotlinx.coroutines.delay
 import logcat.LogPriority
 import okhttp3.Cache
 import okhttp3.Headers
@@ -125,9 +126,9 @@ import kotlin.random.Random
 
     /**
      * Allow to download a big file with retry & resume capability because
-     * normally it would get a Timeout exception.
+     * normally it would get a Timeout exception. Stops writing and retrying when the coroutine is canceled.
      */
-    fun downloadFileWithResume(url: String, outputFile: File, progressListener: ProgressListener) {
+    suspend fun downloadFileWithResume(url: String, outputFile: File, progressListener: ProgressListener) {
         val client = clientWithTimeOut(
             callTimeout = 120,
         )
@@ -148,13 +149,10 @@ import kotlin.random.Random
                         .build(),
                 )
 
-                var failed = false
-                client.newCachelessCallWithProgress(request, progressListener).execute().use { response ->
-                    if (response.isSuccessful || response.code == 206) { // 206 indicates partial content
+                val failed = client.newCachelessCallWithProgress(request, progressListener).useResponse { response ->
+                    if (response.isSuccessful) { // 206 indicates partial content
                         response.continueFile(outputFile, downloadedBytes)
-                        if (response.isSuccessful) {
-                            return
-                        }
+                        false
                     } else {
                         attempt++
                         logcat(LogPriority.ERROR) { "Unexpected response code: ${response.code}. Retrying..." }
@@ -162,10 +160,11 @@ import kotlin.random.Random
                             // 416: Range Not Satisfiable
                             outputFile.delete()
                         }
-                        failed = true
+                        true
                     }
                 }
-                if (failed) exponentialBackoff(attempt - 1)
+                if (!failed) return
+                exponentialBackoff(attempt - 1)
             } catch (e: IOException) {
                 logcat(LogPriority.ERROR) { "Download interrupted: ${e.message}. Retrying..." }
                 // Wait or handle as needed before retrying
@@ -177,9 +176,9 @@ import kotlin.random.Random
     }
 
     // Increment attempt and apply exponential backoff
-    private fun exponentialBackoff(attempt: Int) {
+    private suspend fun exponentialBackoff(attempt: Int) {
         val backoffDelay = calculateExponentialBackoff(attempt)
-        Thread.sleep(backoffDelay)
+        delay(backoffDelay)
     }
 
     // Helper function to calculate exponential backoff with jitter

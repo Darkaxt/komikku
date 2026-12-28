@@ -1,5 +1,12 @@
 package eu.kanade.tachiyomi.network
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.Response
 import java.io.File
 import java.io.IOException
@@ -7,6 +14,30 @@ import java.io.RandomAccessFile
 
 private const val PARTIAL_CONTENT = 206
 private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+)""")
+
+/**
+ * Runs this call and [block] on the current thread. Canceling the coroutine cancels the transfer too, which makes a
+ * blocked read return, so when this returns or throws nothing uses the response anymore.
+ */
+internal suspend fun <T> Call.useResponse(block: (Response) -> T): T = coroutineScope {
+    val call = this@useResponse
+    val canceler = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            call.cancel()
+        }
+    }
+    try {
+        call.execute().use(block)
+    } catch (e: IOException) {
+        // A canceled transfer fails like a broken connection, but must not be tried again
+        ensureActive()
+        throw e
+    } finally {
+        canceler.cancel()
+    }
+}
 
 /**
  * Writes this answer to [file], of which [downloaded] bytes were there when the rest was requested. A server may send

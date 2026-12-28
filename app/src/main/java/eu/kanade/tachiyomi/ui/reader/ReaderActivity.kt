@@ -816,32 +816,23 @@ class ReaderActivity : BaseActivity() {
     private fun exhRetryAll() {
         var retried = 0
 
+        // KMK -->
+        val currentPage = exhCurrentpage()?.index
+        // KMK <--
         viewModel.state.value.viewerChapters
             ?.currChapter
             ?.pages
-            ?.forEachIndexed { _, page ->
-                var shouldQueuePage = false
-                if (page.status is Page.State.Error) {
-                    shouldQueuePage = true
-                } /*else if (page.status == Page.State.LoadPage ||
-                                    page.status == Page.State.DownloadImage) {
-                                // Do nothing
-                            }*/
-
-                if (shouldQueuePage) {
-                    // KMK -->
-                    // HttpPageLoader.retryPage marks the page as loading itself, so only the boosted current page
-                    // needs Queue. Setting it before retryPage would let a queue worker take a leftover entry for the
-                    // page in between and download it once more before the retry does.
-                    if (page.chapter.pageLoader !is HttpPageLoader || page.index == exhCurrentpage()?.index) {
-                        // KMK <--
-                        page.status = Page.State.Queue
-                        // KMK -->
-                    }
-                    // KMK <--
-                } else {
-                    return@forEachIndexed
-                }
+            // KMK -->
+            ?.filter { it.status is Page.State.Error }
+            // The page being read comes first
+            ?.sortedByDescending { it.index == currentPage }
+            ?.forEach { page ->
+                val loader = page.chapter.pageLoader
+                // HttpPageLoader.retryPage marks the page as loading itself and skips the cached image. Setting Queue
+                // before it would let a queue worker take a leftover entry for the page in between, which loads the
+                // same broken image again.
+                if (loader !is HttpPageLoader) page.status = Page.State.Queue
+                // KMK <--
 
                 // If we are using EHentai/ExHentai, get a new image URL
                 viewModel.manga?.let { m ->
@@ -851,12 +842,7 @@ class ReaderActivity : BaseActivity() {
                     }
                 }
 
-                val loader = page.chapter.pageLoader
-                if (page.index == exhCurrentpage()?.index && loader is HttpPageLoader) {
-                    loader.boostPage(page)
-                } else {
-                    loader?.retryPage(page)
-                }
+                loader?.retryPage(page)
 
                 retried++
             }
