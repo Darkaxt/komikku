@@ -8,16 +8,11 @@ package eu.kanade.tachiyomi.data.connections.discord
 import exh.log.xLogE
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -66,21 +61,31 @@ open class DiscordWebSocketImpl(
         .build()
 
     // KMK -->
-    @Volatile
+    override val coroutineContext: CoroutineContext = SupervisorJob() + Dispatchers.IO
+
+    // Guards everything below, as the socket calls back on its own threads
+    private val lock = Any()
+    private var webSocket: WebSocket? = null
+    private var ready = false
     private var closed = false
-
-    @Volatile
     private var reconnectDelay = FIRST_RECONNECT_DELAY
-    // KMK <--
+    private var heartbeat: Job? = null
 
-    private var webSocket: WebSocket? = client.newWebSocket(request, Listener())
+    /** What to show, which has to be sent again after each reconnect */
+    private var latestPresence: Presence? = null
 
-    private var connected = false
+    init {
+        connect()
+    }
 
-    private val connectionState = MutableStateFlow(false)
+    private fun connect() = synchronized(lock) {
+        if (!closed) webSocket = client.newWebSocket(request, Listener())
+    }
 
-    override val coroutineContext: CoroutineContext
-        get() = SupervisorJob() + Dispatchers.IO
+    private fun disconnected() {
+        ready = false
+        heartbeat?.cancel()
+    }
 
     private fun sendIdentify() {
         val response = Identity.Response(
@@ -100,11 +105,11 @@ open class DiscordWebSocketImpl(
     }
 
     @Suppress("MagicNumber")
-    override fun close() {
+    override fun close() = synchronized(lock) {
         Timber.tag(TAG).i("Closing Discord WebSocket, sending offline status")
-        // KMK -->
         closed = true
-        // KMK <--
+        latestPresence = null
+        disconnected()
         webSocket?.send(
             json.encodeToString(
                 Presence.Response(
@@ -114,50 +119,47 @@ open class DiscordWebSocketImpl(
             ),
         )
         webSocket?.close(4000, "Interrupt")
-        connected = false
-        connectionState.value = false
+        cancel()
     }
 
-    override suspend fun sendActivity(presence: Presence) {
-        try {
-            // Wait for connection with a 30-second timeout
-            withTimeout(30_000) {
-                connectionState.filter { it }.first()
-            }
-            Timber.tag(TAG).i("Sending ${OpCode.PRESENCE_UPDATE}")
-            val response = Presence.Response(
-                op = OpCode.PRESENCE_UPDATE.value.toLong(),
-                d = presence,
-            )
-            val message = json.encodeToString(response)
-            Timber.tag(TAG).d("Sending message: $message")
-            val rtn = webSocket?.send(message)
-            if (rtn != true) xLogE("Failed to send ${OpCode.PRESENCE_UPDATE}")
-        } catch (e: TimeoutCancellationException) {
-            Timber.tag(TAG).e("Timeout waiting for Discord connection - skipping activity update: ${e.message}")
-        } catch (e: Exception) {
-            Timber.tag(TAG).e("Error sending Discord activity: ${e.message}")
-        }
+    override suspend fun sendActivity(presence: Presence) = synchronized(lock) {
+        if (closed) return@synchronized
+        latestPresence = presence
+        if (ready) sendLatestPresence()
+    }
+
+    private fun sendLatestPresence() {
+        val presence = latestPresence ?: return
+        Timber.tag(TAG).i("Sending ${OpCode.PRESENCE_UPDATE}")
+        val response = Presence.Response(
+            op = OpCode.PRESENCE_UPDATE.value.toLong(),
+            d = presence,
+        )
+        val message = json.encodeToString(response)
+        Timber.tag(TAG).d("Sending message: $message")
+        val rtn = webSocket?.send(message)
+        if (rtn != true) xLogE("Failed to send ${OpCode.PRESENCE_UPDATE}")
     }
 
     inner class Listener : WebSocketListener() {
         private var seq: Int? = null
         private var heartbeatInterval: Long? = null
 
-        var scope = CoroutineScope(coroutineContext)
+        /** Whether [socket] is the one in use. An older one may still have something to say. */
+        private fun isCurrent(socket: WebSocket) = !closed && socket === webSocket
 
-        private fun sendHeartBeat(sendIdentify: Boolean) {
-            scope.cancel()
-            scope = CoroutineScope(coroutineContext)
-            scope.launch {
+        private fun sendHeartBeat(socket: WebSocket, sendIdentify: Boolean) {
+            heartbeat?.cancel()
+            heartbeat = launch {
                 delay(heartbeatInterval!!)
-                webSocket?.send("{\"op\":1, \"d\":$seq}")
+                socket.send("{\"op\":1, \"d\":$seq}")
             }
             if (sendIdentify) sendIdentify()
         }
 
         @Suppress("MagicNumber")
-        override fun onMessage(webSocket: WebSocket, text: String) {
+        override fun onMessage(webSocket: WebSocket, text: String) = synchronized(lock) {
+            if (!isCurrent(webSocket)) return@synchronized
             Timber.tag(TAG).d("Message received : $text")
 
             val map = json.decodeFromString<Res>(text)
@@ -165,50 +167,47 @@ open class DiscordWebSocketImpl(
 
             when (map.op) {
                 OpCode.HELLO.value -> {
-                    map.d
                     heartbeatInterval = map.d.jsonObject["heartbeat_interval"]!!.jsonPrimitive.long
-                    sendHeartBeat(true)
+                    sendHeartBeat(webSocket, true)
                 }
                 OpCode.DISPATCH.value -> if (map.t == "READY") {
-                    connected = true
-                    connectionState.value = true
-                    // KMK -->
+                    ready = true
                     reconnectDelay = FIRST_RECONNECT_DELAY
-                    // KMK <--
+                    sendLatestPresence()
                 }
                 OpCode.HEARTBEAT.value -> {
-                    if (scope.isActive) scope.cancel()
+                    heartbeat?.cancel()
                     webSocket.send("{\"op\":1, \"d\":$seq}")
                 }
 
-                OpCode.HEARTBEAT_ACK.value -> sendHeartBeat(false)
+                OpCode.HEARTBEAT_ACK.value -> sendHeartBeat(webSocket, false)
                 OpCode.RECONNECT.value -> webSocket.close(400, "Reconnect")
-                OpCode.INVALID_SESSION.value -> sendHeartBeat(true)
+                OpCode.INVALID_SESSION.value -> sendHeartBeat(webSocket, true)
             }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = synchronized(lock) {
+            if (isCurrent(webSocket)) disconnected()
         }
 
         @Suppress("MagicNumber")
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             Timber.tag(TAG).i("Server Closed : $code $reason")
-            if (code == 4000) {
-                scope.cancel()
-            }
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = synchronized(lock) {
             Timber.tag(TAG).e("Failure : ${t.message}")
-            // KMK -->
-            scope.cancel()
-            if (closed) return
+            if (!isCurrent(webSocket)) return@synchronized
+            disconnected()
             // Without a network this fails at once, so trying again right away would never let the device rest
             val pause = reconnectDelay
             reconnectDelay = minOf(pause * 2, LONGEST_RECONNECT_DELAY)
             launch {
                 delay(pause)
-                if (!closed) this@DiscordWebSocketImpl.webSocket = client.newWebSocket(request, Listener())
+                connect()
             }
-            // KMK <--
         }
     }
+    // KMK <--
 }
 // <-- AM (DISCORD)

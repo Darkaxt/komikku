@@ -76,8 +76,10 @@ class SyncManager(
      *
      * This function retrieves local data (favorites, manga, extensions, and categories)
      * from the database using the BackupManager, then synchronizes the data with a sync service.
+     *
+     * @return whether what is on this device was synced
      */
-    suspend fun syncData() {
+    suspend fun syncData(): /* KMK --> */ Boolean /* KMK <-- */ {
         // Reset isSyncing in case it was left over or failed syncing during restore.
         handler.await(inTransaction = true) {
             mangasQueries.resetIsSyncing()
@@ -171,7 +173,7 @@ class SyncManager(
         if (remoteBackup == null) {
             logcat(LogPriority.DEBUG) { "Skip restore due to network issues" }
             // should we call showSyncError?
-            return
+            return false
         }
 
         if (remoteBackup === syncData.backup) {
@@ -179,13 +181,13 @@ class SyncManager(
             logcat(LogPriority.DEBUG) { "Skip restore due to remote was overwrite from local" }
             syncPreferences.lastSyncTimestamp().set(Date().time)
             notifier.showSyncSuccess("Sync completed successfully")
-            return
+            return true
         }
 
         // Stop the sync early if the remote backup is null or empty
         if (remoteBackup.backupManga.isEmpty() && /* KMK --> */ syncService !is GoogleDriveSyncService /* KMK <-- */) {
             notifier.showSyncError("No data found on remote server.")
-            return
+            return false
         }
 
         // Check if it's first sync based on lastSyncTimestamp
@@ -198,7 +200,7 @@ class SyncManager(
             // It's first sync no need to restore data. (just update remote data)
             syncPreferences.lastSyncTimestamp().set(Date().time)
             notifier.showSyncSuccess("Updated remote data successfully")
-            return
+            return true
         }
 
         // KMK -->
@@ -259,7 +261,7 @@ class SyncManager(
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp().set(Date().time)
             notifier.showSyncSuccess("Sync completed successfully")
-            return
+            return true
         }
 
         val backupUri = writeSyncDataToCache(context, newSyncData)
@@ -291,6 +293,7 @@ class SyncManager(
 
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp().set(Date().time)
+            return true
         } else {
             // KMK -->
             throw IOException("Failed to write sync data to file")

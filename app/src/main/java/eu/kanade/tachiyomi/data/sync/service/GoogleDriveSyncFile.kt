@@ -23,6 +23,9 @@ internal class GoogleDriveSyncFile(
     /** Where to keep what this device wrote last, which is used while the file in Google Drive is the same */
     private val copy: java.io.File,
 ) {
+    /** The checksum that [copy] had when it was read */
+    private var copyChecksum: String? = null
+
     /** The oldest file first, so that devices which each created one at the same time settle on the same file. */
     fun list(): List<File> {
         return drive.files()
@@ -48,6 +51,7 @@ internal class GoogleDriveSyncFile(
     private fun copyOf(file: File): ByteArray? {
         return try {
             copy.takeIf { it.exists() }?.readBytes()?.takeIf { Hash.md5(it) == file.md5Checksum }
+                ?.also { copyChecksum = file.md5Checksum }
         } catch (e: IOException) {
             logcat(LogPriority.WARN, throwable = e) { "Failed to read the copy of the sync file" }
             null
@@ -75,7 +79,7 @@ internal class GoogleDriveSyncFile(
             existing.md5Checksum == Hash.md5(bytes) &&
             existing.appProperties?.get(DEVICE_ID) == syncData.deviceId
         ) {
-            keepCopy(bytes)
+            if (copyChecksum != existing.md5Checksum) keepCopy(bytes)
             return
         }
 

@@ -36,6 +36,10 @@ fun Context.networkStateFlow() = callbackFlow {
     }
 
     connectivityManager.registerDefaultNetworkCallback(networkCallback)
+    // KMK -->
+    // Without a network there is no callback
+    trySend(activeNetworkState())
+    // KMK <--
     awaitClose {
         connectivityManager.unregisterNetworkCallback(networkCallback)
     }

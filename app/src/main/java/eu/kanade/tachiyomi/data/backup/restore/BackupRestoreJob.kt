@@ -20,6 +20,7 @@ import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
@@ -113,6 +114,12 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
         fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG)
         }
+
+        // KMK -->
+        suspend fun awaitFinished(context: Context) {
+            context.workManager.getWorkInfosByTagFlow(TAG).first { work -> work.all { it.state.isFinished } }
+        }
+        // KMK <--
 
         fun start(
             context: Context,

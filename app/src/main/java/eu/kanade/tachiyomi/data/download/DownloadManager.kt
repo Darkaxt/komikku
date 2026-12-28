@@ -74,11 +74,10 @@ class DownloadManager(
     fun startDownloads() {
         if (downloader.isRunning) return
 
-        if (DownloadJob.isRunning(context)) {
-            downloader.start()
-        } else {
-            DownloadJob.start(context)
-        }
+        // KMK -->
+        // A job that still runs is about to end, as the downloader has stopped
+        DownloadJob.start(context)
+        // KMK <--
     }
 
     /**
@@ -150,7 +149,7 @@ class DownloadManager(
             addAll(0, downloads)
             reorderQueue(this)
         }
-        if (!DownloadJob.isRunning(context)) startDownloads()
+        /* KMK --> */ startDownloads() /* KMK <-- */
     }
 
     /**

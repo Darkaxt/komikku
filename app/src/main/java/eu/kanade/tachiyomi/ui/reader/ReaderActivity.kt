@@ -116,16 +116,17 @@ import exh.util.mangaType
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.Constants
@@ -133,6 +134,7 @@ import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchNonCancellable
+import tachiyomi.core.common.util.lang.throttleLatest
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.UrlUtils
 import tachiyomi.core.common.util.system.logcat
@@ -782,27 +784,27 @@ class ReaderActivity : BaseActivity() {
             .combine(viewModel.state.map { it.autoScroll }.distinctUntilChanged()) { interval, enabled ->
                 interval.toDouble() to enabled
             }.mapLatest { (intervalFloat, enabled) ->
-                if (enabled) {
+                // KMK: without a pause between them it would scroll endlessly
+                if (enabled && intervalFloat > 0) {
                     repeatOnLifecycle(Lifecycle.State.STARTED) {
                         val interval = intervalFloat.seconds
                         while (true) {
-                            if (!viewModel.state.value.menuVisible) {
-                                viewModel.state.value.viewer.let { v ->
-                                    when (v) {
-                                        is PagerViewer -> v.moveToNext()
-                                        is WebtoonViewer -> {
-                                            if (readerPreferences.smoothAutoScroll().get()) {
-                                                v.linearScroll(interval)
-                                            } else {
-                                                v.scrollDown()
-                                            }
+                            // KMK -->
+                            viewModel.state.first { !it.menuVisible }
+                            // KMK <--
+                            viewModel.state.value.viewer.let { v ->
+                                when (v) {
+                                    is PagerViewer -> v.moveToNext()
+                                    is WebtoonViewer -> {
+                                        if (readerPreferences.smoothAutoScroll().get()) {
+                                            v.linearScroll(interval)
+                                        } else {
+                                            v.scrollDown()
                                         }
                                     }
                                 }
-                                delay(interval)
-                            } else {
-                                delay(100)
                             }
+                            delay(interval)
                         }
                     }
                 }
@@ -1469,13 +1471,20 @@ class ReaderActivity : BaseActivity() {
             }
         }
 
+        // KMK -->
+        private var customBrightnessJob: Job? = null
+        // KMK <--
+
         /**
          * Sets the custom brightness overlay according to [enabled].
          */
         private fun setCustomBrightness(enabled: Boolean) {
+            // KMK -->
+            customBrightnessJob?.cancel()
+            // KMK <--
             if (enabled) {
-                readerPreferences.customBrightnessValue().changes()
-                    .sample(100)
+                /* KMK --> */ customBrightnessJob = /* KMK <-- */ readerPreferences.customBrightnessValue().changes()
+                    .throttleLatest(100)
                     .onEach(::setCustomBrightnessValue)
                     .launchIn(lifecycleScope)
             } else {

@@ -394,9 +394,11 @@ class Downloader(
             }
 
             // Delete all temporary (unfinished) files
-            tmpDir.listFiles()
-                ?.filter { it.extension == "tmp" }
-                ?.forEach { it.delete() }
+            // KMK -->
+            // Listing the folder is slow, so it isn't done again for each page
+            val (unfinishedFiles, finishedFiles) = tmpDir.listFiles().orEmpty().partition { it.extension == "tmp" }
+            unfinishedFiles.forEach { it.delete() }
+            // KMK <--
 
             download.status = Download.State.DOWNLOADING
 
@@ -413,7 +415,7 @@ class Downloader(
                         }
                     }
 
-                    withIOContext { getOrDownloadImage(page, download, tmpDir, dataSaver) }
+                    withIOContext { getOrDownloadImage(page, download, tmpDir, dataSaver, finishedFiles) }
                     emit(page)
                 }
                     .flowOn(Dispatchers.IO)
@@ -463,8 +465,17 @@ class Downloader(
      * @param page the page to download.
      * @param download the download of the page.
      * @param tmpDir the temporary directory of the download.
+     * @param finishedFiles what was in [tmpDir] when the download started.
      */
-    private suspend fun getOrDownloadImage(page: Page, download: Download, tmpDir: UniFile, dataSaver: DataSaver) {
+    private suspend fun getOrDownloadImage(
+        page: Page,
+        download: Download,
+        tmpDir: UniFile,
+        dataSaver: DataSaver,
+        // KMK -->
+        finishedFiles: List<UniFile>,
+        // KMK <--
+    ) {
         // If the image URL is empty, do nothing
         if (page.imageUrl == null) {
             return
@@ -472,15 +483,13 @@ class Downloader(
 
         val digitCount = (download.pages?.size ?: 0).toString().length.coerceAtLeast(3)
         val filename = "%0${digitCount}d".format(Locale.ENGLISH, page.number)
-        val tmpFile = tmpDir.findFile("$filename.tmp")
-
-        // Delete temp file if it exists
-        tmpFile?.delete()
 
         // Try to find the image file
-        val imageFile = tmpDir.listFiles()?.firstOrNull {
-            it.name!!.startsWith("$filename.") || it.name!!.startsWith("${filename}__001")
+        // KMK -->
+        val imageFile = finishedFiles.firstOrNull {
+            it.name.orEmpty().startsWith("$filename.") || it.name.orEmpty().startsWith("${filename}__001")
         }
+        // KMK <--
 
         try {
             // If the image is already downloaded, do nothing. Otherwise download from network
@@ -492,7 +501,7 @@ class Downloader(
             }
 
             // When the page is ready, set page path, progress (just in case) and status
-            splitTallImageIfNeeded(page, tmpDir)
+            splitTallImageIfNeeded(/* KMK --> */ file, filename, /* KMK <-- */ tmpDir)
 
             page.uri = file.uri
             page.progress = 100
@@ -584,14 +593,16 @@ class Downloader(
         return ImageUtil.getExtensionFromMimeType(mime) { file.openInputStream() }
     }
 
-    private fun splitTallImageIfNeeded(page: Page, tmpDir: UniFile) {
+    private fun splitTallImageIfNeeded(
+        // KMK -->
+        imageFile: UniFile,
+        filenamePrefix: String,
+        // KMK <--
+        tmpDir: UniFile,
+    ) {
         if (!downloadPreferences.splitTallImages().get()) return
 
         try {
-            val filenamePrefix = "%03d".format(Locale.ENGLISH, page.number)
-            val imageFile = tmpDir.listFiles()?.firstOrNull { it.name.orEmpty().startsWith(filenamePrefix) }
-                ?: error(context.stringResource(MR.strings.download_notifier_split_page_not_found, page.number))
-
             // If the original page was previously split, then skip
             if (imageFile.name.orEmpty().startsWith("${filenamePrefix}__")) return
 

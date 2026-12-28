@@ -68,7 +68,7 @@ internal class HttpPageLoader(
                         emit(runInterruptible { queue.take() }.page)
                     }
                 }
-                    .filter { it.status == Page.State.Queue }
+                    .filter(/* KMK --> */ ::claim /* KMK <-- */)
                     .collect(::internalLoadPage)
             }
             // EXH -->
@@ -202,6 +202,17 @@ internal class HttpPageLoader(
                 }
             }
     }
+
+    // KMK -->
+    /**
+     * Whether [page] is still to be loaded, which then falls to the caller. It can be in the queue more than once.
+     */
+    private fun claim(page: ReaderPage): Boolean = synchronized(page) {
+        (page.status == Page.State.Queue).also { isQueued ->
+            if (isQueued) page.status = Page.State.LoadPage
+        }
+    }
+    // KMK <--
 
     /**
      * Loads the page, retrieving the image URL and downloading the image if necessary.

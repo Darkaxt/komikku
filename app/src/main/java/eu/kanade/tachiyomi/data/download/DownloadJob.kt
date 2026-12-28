@@ -60,7 +60,10 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
             applicationContext.activeNetworkState(),
             downloadPreferences.downloadOnlyOverWifi().get(),
         )
-        val active = networkCheck && downloadManager.downloaderStart()
+        val active = networkCheck &&
+            // KMK -->
+            (downloadManager.downloaderStart() || downloadManager.isRunning)
+        // KMK <--
 
         if (!active) {
             return Result.failure()

@@ -27,6 +27,7 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.IOException
 
 class SyncYomiSyncService(
     context: Context,
@@ -100,6 +101,10 @@ class SyncYomiSyncService(
                 throw e
             }
             logcat(LogPriority.ERROR) { "Error syncing: ${e.message}" }
+            // KMK -->
+            // The connection failed, so the job tries again or shows it. Reporting it would fail as well.
+            if (e is IOException) throw e
+            // KMK <--
             notifier.showSyncError(e.message)
             reportSyncEvent(SyncEventStatus.SYNC_ERROR, e.message)
             return null

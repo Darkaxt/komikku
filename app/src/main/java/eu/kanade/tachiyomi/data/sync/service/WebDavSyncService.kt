@@ -11,6 +11,7 @@ import exh.log.xLogD
 import exh.log.xLogE
 import exh.log.xLogI
 import exh.log.xLogW
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import okhttp3.ConnectionPool
@@ -25,6 +26,7 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class WebDavSyncService(
@@ -115,6 +117,11 @@ class WebDavSyncService(
 
             pushSyncData(finalSyncData, etag)
             return finalSyncData.backup
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            // The connection failed, so the job tries again or shows it
+            throw e
         } catch (e: Exception) {
             xLogE("WebDAV sync error:", e)
             notifier.showSyncError(e.message)

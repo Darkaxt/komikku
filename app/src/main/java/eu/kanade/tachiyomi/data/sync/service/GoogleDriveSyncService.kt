@@ -20,6 +20,7 @@ import eu.kanade.tachiyomi.data.sync.removableItems
 import eu.kanade.tachiyomi.data.sync.removedItems
 import eu.kanade.tachiyomi.data.sync.withoutItems
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
@@ -60,10 +61,10 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
 
     /** Failures are thrown, so that the job shows them and nothing is written over data that could not be read. */
     override suspend fun doSync(syncData: SyncData): Backup? = withIOContext {
-        sync(openSyncFile(), syncData)
+        sync(openSyncFile(), syncData, checkActive = { ensureActive() })
     }
 
-    internal fun sync(syncFile: GoogleDriveSyncFile, syncData: SyncData): Backup? {
+    internal fun sync(syncFile: GoogleDriveSyncFile, syncData: SyncData, checkActive: () -> Unit = {}): Backup? {
         val remoteFile = syncFile.list().firstOrNull()
         val settings = syncPreferences.getSyncSettings()
         val syncsChapters = settings.libraryEntries && settings.chapters
@@ -87,6 +88,8 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
                 syncPreferences.googleDrivePendingRestore().delete()
             }
         }
+        // The requests don't notice when the job is stopped
+        checkActive()
         syncFile.write(newData, remoteFile)
         if (remoteFile == null) syncPreferences.googleDriveHasChapters().set(syncsChapters)
         syncPreferences.googleDriveKnownItems().set(syncData.backup?.removableItems().orEmpty())

@@ -16,6 +16,7 @@ class SetupSyncDataMigration : Migration {
         // KMK -->
         val syncPreferences = Injekt.get<SyncPreferences>()
         val syncEnabled = syncPreferences.isSyncEnabled()
+        SyncDataJob.replaceOldWork(context, syncEnabled)
         if (syncEnabled) {
             // KMK <--
             SyncDataJob.setupTask(context)

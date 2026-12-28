@@ -5,6 +5,8 @@ import android.content.pm.ServiceInfo
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.SystemClock
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -15,21 +17,36 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkQuery
+import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
+import com.google.api.client.http.HttpResponseException
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.SyncStatus
+import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.util.system.isOnline
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.minutes
 
 class SyncDataJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -38,43 +55,49 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
 
     // KMK -->
     private val syncStatus: SyncStatus = Injekt.get()
-    // KMK <--
+
+    private val isAutomatic = tags.contains(TAG_AUTO)
 
     override suspend fun doWork(): Result {
-        if (tags.contains(TAG_AUTO)) {
-            if (!context.isOnline()) {
-                return Result.retry()
-            }
-            // Find a running manual worker. If exists, try again later
-            if (context.workManager.isRunning(TAG_MANUAL)) {
-                return Result.retry()
-            }
+        if (isAutomatic && !context.isOnline()) return Result.retry()
+
+        val requestedAt = SystemClock.elapsedRealtimeNanos()
+        // One sync at a time, from reading the library to storing it, as two would overwrite each other's result
+        return syncMutex.withLock {
+            // A sync that began after this one was asked for has already covered it
+            if (isAutomatic && lastSyncBegan > requestedAt) return@withLock Result.success()
+            // The restore reads the file that a sync writes, and marks entries that a sync resets
+            withTimeoutOrNull(RESTORE_TIMEOUT) { BackupRestoreJob.awaitFinished(context) }
+            sync()
         }
+    }
 
-        // KMK -->
-        syncStatus.start()
-        // KMK <--
-
-        setForegroundSafely()
-
+    private suspend fun sync(): Result {
         return try {
-            SyncManager(context).syncData()
+            syncStatus.start()
+            setForegroundSafely()
+
+            val began = SystemClock.elapsedRealtimeNanos()
+            if (SyncManager(context).syncData()) lastSyncBegan = began
             Result.success()
-            // KMK -->
         } catch (e: CancellationException) {
             // The network went away or the user stopped it, which is no error to report
             throw e
-            // KMK <--
         } catch (e: Exception) {
+            // A request that was under way when the job was stopped fails in its own way
+            currentCoroutineContext().ensureActive()
             logcat(LogPriority.ERROR, e)
-            notifier.showSyncError(e.message)
-            Result.success() // try again next time
+            if (isAutomatic && isWorthRetrying(e, context.isOnline(), runAttemptCount)) {
+                Result.retry()
+            } else {
+                notifier.showSyncError(e.message)
+                Result.success() // try again next time
+            }
         } finally {
-            // KMK -->
-            syncStatus.stop()
-            // KMK <--
+            withContext(NonCancellable) { syncStatus.stop() }
         }
     }
+    // KMK <--
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         return ForegroundInfo(
@@ -89,9 +112,24 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
     }
 
     companion object {
-        private const val TAG_JOB = "SyncDataJob"
+        /* KMK --> */ const /* KMK <-- */ val TAG_JOB = "SyncDataJob"
         private const val TAG_AUTO = "$TAG_JOB:auto"
         const val TAG_MANUAL = "$TAG_JOB:manual"
+
+        // KMK -->
+        // The schedule and the syncs after a chapter or an app start need names of their own, as work that waits
+        // under a name keeps any other from being added
+        private const val WORK_NAME_SCHEDULED = "$TAG_JOB:scheduled"
+        private const val WORK_NAME_TRIGGERED = "$TAG_JOB:triggered"
+
+        private val RESTORE_TIMEOUT = 5.minutes
+
+        private val syncMutex = Mutex()
+
+        /** When the last sync that went through began to read the library */
+        @Volatile
+        private var lastSyncBegan = 0L
+        // KMK <--
 
         fun isRunning(context: Context): Boolean {
             return context.workManager.isRunning(TAG_JOB)
@@ -101,15 +139,29 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         /**
          * Lets an automatic sync wait for a network. Retrying without one would wake the device each time, and the
          * growing pauses between the tries would hold back the sync once there is a network again.
+         *
+         * Android 8 can only wait for a network with internet, which a server at home may not have, so there it retries.
          */
-        private fun networkConstraints(): Constraints {
+        private fun <B : WorkRequest.Builder<B, *>> B.waitForNetwork(): B {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return this
             val networkRequest = NetworkRequest.Builder()
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .build()
-            return Constraints.Builder()
-                // 'networkRequest' only applies to Android 9+, otherwise 'networkType' is used
-                .setRequiredNetworkRequest(networkRequest, NetworkType.CONNECTED)
-                .build()
+            return setConstraints(
+                Constraints.Builder().setRequiredNetworkRequest(networkRequest, NetworkType.CONNECTED).build(),
+            )
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
+        }
+
+        /**
+         * Moves work from before the schedule and the triggered syncs had their own names.
+         */
+        fun replaceOldWork(context: Context, syncEnabled: Boolean) {
+            val wm = context.workManager
+            val oldWork = wm.getWorkInfosForUniqueWork(TAG_AUTO).get().filterNot { it.state.isFinished }
+            if (oldWork.isEmpty()) return
+            wm.cancelUniqueWork(TAG_AUTO)
+            if (syncEnabled && oldWork.any { it.periodicityInfo == null }) startNow(context)
         }
         // KMK <--
 
@@ -127,32 +179,48 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
                     .addTag(TAG_JOB)
                     .addTag(TAG_AUTO)
                     // KMK -->
-                    .setConstraints(networkConstraints())
+                    .waitForNetwork()
                     // KMK <--
                     .build()
 
-                context.workManager.enqueueUniquePeriodicWork(TAG_AUTO, ExistingPeriodicWorkPolicy.UPDATE, request)
+                context.workManager.enqueueUniquePeriodicWork(
+                    // KMK -->
+                    WORK_NAME_SCHEDULED,
+                    // KMK <--
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    request,
+                )
             } else {
-                context.workManager.cancelUniqueWork(TAG_AUTO)
+                context.workManager.cancelUniqueWork(/* KMK --> */ WORK_NAME_SCHEDULED /* KMK <-- */)
             }
         }
 
         fun startNow(context: Context, manual: Boolean = false) {
             val wm = context.workManager
-            if (wm.isRunning(TAG_JOB)) {
+            // KMK -->
+            if (manual) {
                 // Already running either as a scheduled or manual job
+                if (wm.isRunning(TAG_JOB)) return
+                val request = OneTimeWorkRequestBuilder<SyncDataJob>()
+                    .addTag(TAG_JOB)
+                    .addTag(TAG_MANUAL)
+                    .build()
+                wm.enqueueUniqueWork(TAG_MANUAL, ExistingWorkPolicy.KEEP, request)
                 return
             }
-            val tag = if (manual) TAG_MANUAL else TAG_AUTO
+
+            // One that hasn't begun yet will also bring what there is to sync now. One that is running may not, so
+            // another follows it.
+            val isWaiting = wm.getWorkInfosForUniqueWork(WORK_NAME_TRIGGERED).get()
+                .any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+            if (isWaiting) return
             val request = OneTimeWorkRequestBuilder<SyncDataJob>()
                 .addTag(TAG_JOB)
-                .addTag(tag)
-                // KMK -->
-                // A manual sync reports right away that there is no network
-                .apply { if (!manual) setConstraints(networkConstraints()) }
-                // KMK <--
+                .addTag(TAG_AUTO)
+                .waitForNetwork()
                 .build()
-            context.workManager.enqueueUniqueWork(tag, ExistingWorkPolicy.KEEP, request)
+            wm.enqueueUniqueWork(WORK_NAME_TRIGGERED, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+            // KMK <--
         }
 
         fun stop(context: Context) {
@@ -181,3 +249,21 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         }
     }
 }
+
+// KMK -->
+private const val MAX_RETRIES = 5
+
+/**
+ * Whether [e] comes from the connection, so that the same sync can work later. Without a network it waits for one, so
+ * only the tries with one are limited. An answer of the server, like a refused sign-in, would be the same again.
+ */
+internal fun isWorthRetrying(e: Throwable, isOnline: Boolean, previousAttempts: Int): Boolean {
+    val causes = generateSequence(e) { it.cause }.toList()
+    return when {
+        causes.any { it is HttpResponseException } -> false
+        !isOnline -> causes.any { it is IOException }
+        previousAttempts >= MAX_RETRIES -> false
+        else -> causes.any { it is SocketException || it is SocketTimeoutException || it is UnknownHostException }
+    }
+}
+// KMK <--

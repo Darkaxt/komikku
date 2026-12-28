@@ -185,6 +185,17 @@ class GoogleDriveSyncServiceTest {
     }
 
     @Test
+    fun `a sync without changes doesn't write the copy again`() {
+        sync("A", library("/a"))
+        val copy = File(folder, "A").apply { setLastModified(1_000_000) }
+
+        sync("A", library("/a"))
+
+        copy.lastModified() shouldBe 1_000_000
+        drive.transfers shouldContainExactly listOf("upload")
+    }
+
+    @Test
     fun `a damaged copy is not used`() {
         sync("A", library("/a"))
         File(folder, "A").writeText("damaged")
