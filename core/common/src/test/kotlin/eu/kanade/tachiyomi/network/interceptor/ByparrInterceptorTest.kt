@@ -2,11 +2,16 @@ package eu.kanade.tachiyomi.network.interceptor
 
 import eu.kanade.tachiyomi.network.ByparrClient
 import eu.kanade.tachiyomi.network.asImageRequest
+import eu.kanade.tachiyomi.network.await
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -125,6 +130,29 @@ class ByparrInterceptorTest {
         shouldThrow<IOException> { tracker.get("/api/v1/series/1") }.message shouldBe "Failed to bypass Cloudflare"
         asked.size shouldBe 0
         received.single().headers["X-Login"] shouldBe "source"
+    }
+
+    @Test
+    fun `what a tracker asks through an extension never goes to Byparr, on any thread`() {
+        // An extension builds its own client from the source's
+        val extension = client().newBuilder().addInterceptor { it.proceed(it.request()) }.build()
+        val request = Request.Builder().url(siteUrl("/manga?title=a")).build()
+
+        runBlocking {
+            withoutByparr {
+                shouldThrow<IOException> { extension.newCall(request).await() }
+                withContext(Dispatchers.IO) {
+                    val details = async { runCatching { extension.newCall(request).await() } }
+                    details.await().isFailure shouldBe true
+                }
+            }
+            asked.size shouldBe 0
+
+            // Browsing the same source still can
+            extension.newCall(request).await().close()
+            withContext(Dispatchers.IO) { extension.newCall(request).await().close() }
+        }
+        asked.size shouldBe 2
     }
 
     @Test
@@ -465,7 +493,7 @@ class ByparrInterceptorTest {
 
     private fun client(): OkHttpClient {
         val byparr = ByparrInterceptor(ByparrClient { address }, solver, { "Failed to bypass Cloudflare" }, { now })
-        return OkHttpClient.Builder().addInterceptor(byparr).addInterceptor(solver).build()
+        return OkHttpClient.Builder().addInterceptor(byparr).addInterceptor(solver).eventListener(WithoutByparr).build()
     }
 
     private fun OkHttpClient.get(path: String): Response =

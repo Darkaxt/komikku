@@ -107,7 +107,7 @@ class MangaDex(delegate: HttpSource, val context: Context) :
         MangaDexService(client, headers)
     }
     private val mangadexAuthService by lazy {
-        MangaDexAuthService(trackerClient, headers)
+        MangaDexAuthService(baseHttpClient.withoutByparr(), headers)
     }
     private val apiMangaParser by lazy {
         ApiMangaParser(dexLang)
@@ -124,14 +124,6 @@ class MangaDex(delegate: HttpSource, val context: Context) :
     private val mangaHandler by lazy {
         MangaHandler(dexLang, mangadexService, apiMangaParser)
     }
-
-    // KMK -->
-    // What the tracker asks, which never goes through Byparr
-    private val trackerClient by lazy { baseHttpClient.withoutByparr() }
-    private val trackerService by lazy { MangaDexService(trackerClient, headers) }
-    private val trackerMangaHandler by lazy { MangaHandler(dexLang, trackerService, apiMangaParser) }
-    // KMK <--
-
     private val mangaPlusHandler by lazy {
         MangaPlusHandler(networkClient)
     }
@@ -317,41 +309,8 @@ class MangaDex(delegate: HttpSource, val context: Context) :
         return mangaHandler.fetchRandomMangaId()
     }
 
-    // KMK -->
-    /** Entries to track for [query], a title or `id:` with an ID. The extension's own search could go through Byparr. */
-    suspend fun searchForTracker(query: String): List<SManga> {
-        val ids = if (query.startsWith(SEARCH_ID_PREFIX)) {
-            listOf(query.removePrefix(SEARCH_ID_PREFIX).trim())
-        } else {
-            trackerService.searchManga(query, contentRatings()).data.map { it.id }
-        }
-        return ids.map { id ->
-            trackerMangaHandler.getMangaDetails(
-                SManga.create().apply {
-                    url = MdUtil.buildMangaUrl(id)
-                    title = ""
-                },
-                this.id,
-                coverQuality(),
-                tryUsingFirstVolumeCover(),
-                altTitlesInDesc(),
-                finalChapterInDesc(),
-                preferredTitle(),
-            )
-        }
-    }
-
-    /** The ratings the extension shows: up to a level, or the set an older extension has. Empty is MangaDex's default. */
-    private fun contentRatings(): Collection<String> {
-        val level = sourcePreferences.getString("contentRatingLevel_$dexLang", null)
-            ?: return sourcePreferences.getStringSet("contentRating_$dexLang", null).orEmpty()
-        val ratings = listOf("safe", "suggestive", "erotica", "pornographic")
-        return ratings.take(ratings.indexOf(level) + 1)
-    }
-    // KMK <--
-
     suspend fun getMangaMetadata(track: Track): SManga {
-        return trackerMangaHandler.getMangaMetadata(
+        return mangaHandler.getMangaMetadata(
             track,
             id,
             coverQuality(),
@@ -363,10 +322,6 @@ class MangaDex(delegate: HttpSource, val context: Context) :
     }
 
     companion object {
-        // KMK -->
-        private const val SEARCH_ID_PREFIX = "id:"
-        // KMK <--
-
         private const val dataSaverPref = "dataSaverV5"
         fun getDataSaverPreferenceKey(dexLang: String): String {
             return "${dataSaverPref}_$dexLang"

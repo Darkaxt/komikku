@@ -2,6 +2,10 @@ package eu.kanade.tachiyomi.network.interceptor
 
 import eu.kanade.tachiyomi.network.ByparrClient
 import eu.kanade.tachiyomi.network.ByparrException
+import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,6 +31,7 @@ class ByparrInterceptor(
     private val solverPauses = ConcurrentHashMap<String, SolverPause>()
 
     override fun intercept(chain: Interceptor.Chain): Response {
+        if (chain.call().tag(WithoutByparr::class) != null) return chain.proceed(chain.request())
         val request = chain.request()
         val followingInterceptors = followingInterceptors(chain)
         if (followingInterceptors == null || !byparr.isConfigured || !byparr.supports(request)) {
@@ -104,6 +109,25 @@ class ByparrInterceptor(
  */
 fun OkHttpClient.withoutByparr(): OkHttpClient =
     newBuilder().apply { interceptors().removeAll { it is ByparrInterceptor } }.build()
+
+/**
+ * Runs [block], whose calls Byparr never gets, also those an extension makes with its own client. That client comes
+ * from the app's source client and so has [WithoutByparr] as its listener.
+ */
+suspend fun <T> withoutByparr(block: suspend () -> T): T =
+    withContext(startsWithoutByparr.asContextElement(true)) { block() }
+
+private val startsWithoutByparr = ThreadLocal<Boolean>()
+
+/**
+ * Tags the calls that start inside [withoutByparr] with itself. A call starts on the thread of the coroutine that makes
+ * it, before any interceptor runs on another one.
+ */
+internal object WithoutByparr : EventListener() {
+    override fun callStart(call: Call) {
+        if (startsWithoutByparr.get() == true) call.tag(WithoutByparr::class) { this }
+    }
+}
 
 /**
  * Tag of a request that goes to Byparr when its challenge can't be solved.

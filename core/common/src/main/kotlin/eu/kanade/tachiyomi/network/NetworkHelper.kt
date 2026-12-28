@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.MangaDexUserAgentInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
+import eu.kanade.tachiyomi.network.interceptor.WithoutByparr
 import exh.log.EHLogLevel
 import kotlinx.coroutines.delay
 import logcat.LogPriority
@@ -107,6 +108,7 @@ import kotlin.random.Random
                     interceptors().indexOf(solver),
                     ByparrInterceptor(byparr, solver, failureMessage),
                 )
+                eventListener(WithoutByparr)
             }
             .build()
     }

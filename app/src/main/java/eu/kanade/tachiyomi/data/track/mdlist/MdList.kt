@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import eu.kanade.tachiyomi.network.interceptor.withoutByparr
 import eu.kanade.tachiyomi.source.model.SManga
 import exh.md.network.MangaDexAuthInterceptor
 import exh.md.network.MangaDexSessionNotifier
@@ -149,10 +150,15 @@ class MdList(id: Long) : BaseTracker(id, "MDList") {
         return withIOContext {
             val mdex = mdex ?: throw MangaDexNotFoundException()
             // KMK -->
-            mdex.searchForTracker(query)
-                .map(::toTrackSearch)
+            withoutByparr {
                 // KMK <--
-                .distinct()
+                mdex.getSearchManga(1, query, mdex.getFilterList())
+                    .mangas
+                    .map {
+                        toTrackSearch(mdex.getMangaDetails(it))
+                    }
+                    .distinct()
+            }
         }
     }
 
@@ -178,7 +184,7 @@ class MdList(id: Long) : BaseTracker(id, "MDList") {
     override suspend fun getMangaMetadata(track: DomainTrack): TrackMangaMetadata {
         return withIOContext {
             val mdex = mdex ?: throw MangaDexNotFoundException()
-            val manga = mdex.getMangaMetadata(track.toDbTrack())
+            val manga = /* KMK --> */ withoutByparr { /* KMK <-- */ mdex.getMangaMetadata(track.toDbTrack()) }
             TrackMangaMetadata(
                 remoteId = 0,
                 title = manga.title,
