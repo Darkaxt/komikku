@@ -42,6 +42,7 @@ import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipException
@@ -57,7 +58,18 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
 
     private val isAutomatic = tags.contains(TAG_AUTO)
 
+    // Kept with the job, as Android can end the app between two tries
+    private val failedConnections = Injekt.get<SyncPreferences>()
+        .failedConnections(if (WORK_NAME_TRIGGERED in tags) WORK_NAME_TRIGGERED else WORK_NAME_SCHEDULED)
+
     override suspend fun doWork(): Result {
+        val result = syncWhenPossible()
+        // The next run of the schedule has the same id, but its tries are its own
+        if (isAutomatic && result != Result.retry()) failedConnections.delete()
+        return result
+    }
+
+    private suspend fun syncWhenPossible(): Result {
         if (isAutomatic) {
             if (!Injekt.get<SyncPreferences>().isSyncEnabled()) return Result.success()
             if (!context.isOnline()) return Result.retry()
@@ -91,21 +103,23 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
                 lastSyncBegan = began
                 triggersCovered = triggersBefore
             }
-            failedConnections = 0
             Result.success()
         } catch (e: CancellationException) {
             // The network went away or the user stopped it, which is no error to report
             throw e
+        } catch (_: RestoreDeclinedException) {
+            // The next try waits for the other restore
+            Result.retry()
         } catch (e: Exception) {
             // A request that was under way when the job was stopped fails in its own way
             currentCoroutineContext().ensureActive()
             logcat(LogPriority.ERROR, e)
             val isOnline = context.isOnline()
-            if (isAutomatic && isWorthRetrying(e, isOnline, failedConnections)) {
-                if (isOnline) failedConnections++
+            val failures = failedConnectionsOf(id, failedConnections.get())
+            if (isAutomatic && isWorthRetrying(e, isOnline, failures)) {
+                if (isOnline) failedConnections.set("$id:${failures + 1}")
                 Result.retry()
             } else {
-                failedConnections = 0
                 notifier.showSyncError(e.message)
                 Result.success() // try again next time
             }
@@ -154,10 +168,6 @@ class SyncDataJob(private val context: Context, workerParams: WorkerParameters) 
         /** When that sync began */
         @Volatile
         private var lastSyncBegan = 0L
-
-        /** How often in a row the connection failed although there is a network */
-        @Volatile
-        private var failedConnections = 0
         // KMK <--
 
         fun isRunning(context: Context): Boolean {
@@ -304,5 +314,10 @@ internal fun isWorthRetrying(e: Throwable, isOnline: Boolean, failedConnections:
     return causes.any { it is IOException } &&
         causes.none { it is HttpResponseException || it is ZipException } &&
         (!isOnline || failedConnections < MAX_RETRIES)
+}
+
+/** The count in [stored], which is "id:count", if it is that of the sync [id]. */
+internal fun failedConnectionsOf(id: UUID, stored: String): Int {
+    return stored.substringAfter("$id:", "").toIntOrNull() ?: 0
 }
 // KMK <--

@@ -37,6 +37,12 @@ class SyncPreferences(
     )
 
     // KMK -->
+    /** Which automatic sync of [workName] couldn't connect although there is a network, and how often: "id:count" */
+    fun failedConnections(workName: String) = preferenceStore.getString(
+        Preference.appStateKey("sync_failed_connections_$workName"),
+        "",
+    )
+
     /** What this device had besides the library when it last synced */
     fun googleDriveKnownItems() = preferenceStore.getStringSet(
         Preference.appStateKey("google_drive_known_items"),

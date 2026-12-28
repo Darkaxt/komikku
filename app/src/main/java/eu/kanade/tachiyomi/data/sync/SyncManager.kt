@@ -18,6 +18,7 @@ import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
 import eu.kanade.tachiyomi.data.sync.service.SyncData
 import eu.kanade.tachiyomi.data.sync.service.SyncYomiSyncService
 import eu.kanade.tachiyomi.data.sync.service.WebDavSyncService
+import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
@@ -35,7 +36,13 @@ import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.IOException
 import java.util.Date
+import java.util.UUID
 import kotlin.system.measureTimeMillis
+
+// KMK -->
+/** The restore of what a sync brought couldn't start, as another one was under way. */
+internal class RestoreDeclinedException : Exception()
+// KMK <--
 
 /**
  * A manager to handle synchronization tasks in the app, such as updating
@@ -271,6 +278,7 @@ class SyncManager(
             val pendingRestore = "${Date().time}:$syncsChapters:$restoreId"
                 .takeIf { syncService is GoogleDriveSyncService }
             pendingRestore?.let { syncPreferences.googleDrivePendingRestore().set(it) }
+            val id = UUID.randomUUID()
             // KMK <--
             BackupRestoreJob.start(
                 context,
@@ -278,6 +286,7 @@ class SyncManager(
                 sync = true,
                 // KMK -->
                 pendingRestore = pendingRestore,
+                id = id,
                 // KMK <--
                 options = RestoreOptions(
                     // KMK -->
@@ -297,6 +306,14 @@ class SyncManager(
 
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp().set(Date().time)
+            // KMK -->
+            if (context.workManager.getWorkInfoById(id).get() == null) {
+                // A restore by the user came first, so what this sync brought is still missing here. The next one has
+                // to get it again, instead of taking the server's data for known and replacing it.
+                syncPreferences.lastSyncEtag().delete()
+                throw RestoreDeclinedException()
+            }
+            // KMK <--
             return true
         } else {
             // KMK -->

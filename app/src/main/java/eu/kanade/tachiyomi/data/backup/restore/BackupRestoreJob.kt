@@ -29,6 +29,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.UUID
 
 class BackupRestoreJob(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -129,6 +130,7 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
             sync: Boolean = false,
             // KMK -->
             pendingRestore: String? = null,
+            id: UUID = UUID.randomUUID(),
             // KMK <--
         ): /* KMK --> */ Operation /* KMK <-- */ {
             val inputData = workDataOf(
@@ -142,6 +144,9 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
             val request = OneTimeWorkRequestBuilder<BackupRestoreJob>()
                 .addTag(TAG)
                 .setInputData(inputData)
+                // KMK -->
+                .setId(id)
+                // KMK <--
                 .build()
             return context.workManager.enqueueUniqueWork(TAG, ExistingWorkPolicy.KEEP, request)
         }

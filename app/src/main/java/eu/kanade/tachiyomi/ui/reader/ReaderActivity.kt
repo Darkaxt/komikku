@@ -785,9 +785,9 @@ class ReaderActivity : BaseActivity() {
             .combine(viewModel.state.map { it.autoScroll }.distinctUntilChanged()) { interval, enabled ->
                 interval.toDouble() to enabled
             }.mapLatest { (intervalFloat, enabled) ->
-                // KMK: without a pause between them it would scroll endlessly
-                val interval = intervalFloat.seconds
-                if (enabled && interval > Duration.ZERO) {
+                // KMK: without a pause between them it would scroll endlessly, and NaN has no duration
+                val interval = if (enabled && intervalFloat > 0) intervalFloat.seconds else Duration.ZERO
+                if (interval > Duration.ZERO) {
                     repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (true) {
                             // KMK -->

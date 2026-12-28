@@ -9,6 +9,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.UUID
 import java.util.zip.ZipException
 
 class SyncRetryTest {
@@ -40,5 +41,13 @@ class SyncRetryTest {
         isWorthRetrying(EOFException(), isOnline = true, failedConnections = 0) shouldBe true
         isWorthRetrying(ZipException("Not in GZIP format"), isOnline = true, failedConnections = 0) shouldBe false
         isWorthRetrying(IllegalStateException("not signed in"), isOnline = false, failedConnections = 0) shouldBe false
+    }
+
+    @Test
+    fun `failed connections count for their own sync only`() {
+        val id = UUID.randomUUID()
+        failedConnectionsOf(id, "$id:4") shouldBe 4
+        failedConnectionsOf(id, "${UUID.randomUUID()}:4") shouldBe 0
+        failedConnectionsOf(id, "") shouldBe 0
     }
 }

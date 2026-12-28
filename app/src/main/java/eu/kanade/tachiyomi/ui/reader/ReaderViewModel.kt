@@ -374,7 +374,7 @@ class ReaderViewModel @JvmOverloads constructor(
             .onEach { text ->
                 val parsed = text.toDoubleOrNull()
 
-                if (parsed == null || parsed <= 0 || parsed > 9999) {
+                if (parsed == null || /* KMK --> */ parsed.isNaN() || /* KMK <-- */ parsed <= 0 || parsed > 9999) {
                     readerPreferences.autoscrollInterval().set(-1f)
                     mutableState.update { it.copy(isAutoScrollEnabled = false) }
                 } else {
