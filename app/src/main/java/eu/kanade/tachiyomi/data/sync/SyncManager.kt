@@ -141,7 +141,7 @@ class SyncManager(
         )
 
         // Handle sync based on the selected service
-        val syncService = when (val syncService = SyncService.fromInt(syncPreferences.syncService().get())) {
+        val syncService = when (val syncService = SyncService.fromInt(syncPreferences.syncService.get())) {
             SyncService.SYNCYOMI -> {
                 SyncYomiSyncService(
                     context,
@@ -186,7 +186,7 @@ class SyncManager(
         if (remoteBackup === syncData.backup) {
             // nothing changed
             logcat(LogPriority.DEBUG) { "Skip restore due to remote was overwrite from local" }
-            syncPreferences.lastSyncTimestamp().set(Date().time)
+            syncPreferences.lastSyncTimestamp.set(Date().time)
             notifier.showSyncSuccess("Sync completed successfully")
             return true
         }
@@ -202,10 +202,10 @@ class SyncManager(
         // Google Drive goes on: its file now counts as written by this device, so this device has to have it all
         if (syncService !is GoogleDriveSyncService &&
             // KMK <--
-            syncPreferences.lastSyncTimestamp().get() == 0L && databaseManga.isNotEmpty()
+            syncPreferences.lastSyncTimestamp.get() == 0L && databaseManga.isNotEmpty()
         ) {
             // It's first sync no need to restore data. (just update remote data)
-            syncPreferences.lastSyncTimestamp().set(Date().time)
+            syncPreferences.lastSyncTimestamp.set(Date().time)
             notifier.showSyncSuccess("Updated remote data successfully")
             return true
         }
@@ -253,20 +253,20 @@ class SyncManager(
             emptySet()
         }
         val restoreId = missingItems.hashCode().toString()
-        val lastRestore = syncPreferences.googleDriveLastRestore()
+        val lastRestore = syncPreferences.googleDriveLastRestore
         if (missingItems.isEmpty()) lastRestore.delete()
         val isRestored = missingItems.isEmpty() || lastRestore.get() == restoreId
 
         val syncsChapters = syncOptions.libraryEntries && syncOptions.chapters
         if (syncService is GoogleDriveSyncService && filteredFavorites.isEmpty()) {
-            syncPreferences.googleDriveHasChapters().set(syncsChapters)
+            syncPreferences.googleDriveHasChapters.set(syncsChapters)
         }
         // KMK <--
 
         // It's local sync no need to restore data. (just update remote data)
         if (filteredFavorites.isEmpty() && /* KMK --> */ isRestored /* KMK <-- */) {
             // update the sync timestamp
-            syncPreferences.lastSyncTimestamp().set(Date().time)
+            syncPreferences.lastSyncTimestamp.set(Date().time)
             notifier.showSyncSuccess("Sync completed successfully")
             return true
         }
@@ -277,7 +277,7 @@ class SyncManager(
             // KMK -->
             val pendingRestore = "${Date().time}:$syncsChapters:$restoreId"
                 .takeIf { syncService is GoogleDriveSyncService }
-            pendingRestore?.let { syncPreferences.googleDrivePendingRestore().set(it) }
+            pendingRestore?.let { syncPreferences.googleDrivePendingRestore.set(it) }
             val id = UUID.randomUUID()
             // KMK <--
             BackupRestoreJob.start(
@@ -305,12 +305,12 @@ class SyncManager(
             // KMK <--
 
             // update the sync timestamp
-            syncPreferences.lastSyncTimestamp().set(Date().time)
+            syncPreferences.lastSyncTimestamp.set(Date().time)
             // KMK -->
             if (context.workManager.getWorkInfoById(id).get() == null) {
                 // A restore by the user came first, so what this sync brought is still missing here. The next one has
                 // to get it again, instead of taking the server's data for known and replacing it.
-                syncPreferences.lastSyncEtag().delete()
+                syncPreferences.lastSyncEtag.delete()
                 throw RestoreDeclinedException()
             }
             // KMK <--

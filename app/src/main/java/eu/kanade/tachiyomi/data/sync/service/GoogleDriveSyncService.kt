@@ -73,9 +73,9 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
         } else {
             val remoteData = syncFile.read(remoteFile)
             val removed = syncData.backup
-                ?.removedItems(syncPreferences.googleDriveKnownItems().get(), settings)
+                ?.removedItems(syncPreferences.googleDriveKnownItems.get(), settings)
                 .orEmpty()
-            val hasChapters = syncPreferences.googleDriveHasChapters()
+            val hasChapters = syncPreferences.googleDriveHasChapters
             mergeSyncData(
                 syncData,
                 remoteData.copy(backup = remoteData.backup?.withoutItems(removed)),
@@ -85,14 +85,14 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
                 // From here on the file can have more than this device, until SyncManager or the restore it starts
                 // confirms that it hasn't. A restore from an earlier sync can't.
                 hasChapters.set(false)
-                syncPreferences.googleDrivePendingRestore().delete()
+                syncPreferences.googleDrivePendingRestore.delete()
             }
         }
         // The requests don't notice when the job is stopped
         checkActive()
         syncFile.write(newData, remoteFile)
-        if (remoteFile == null) syncPreferences.googleDriveHasChapters().set(syncsChapters)
-        syncPreferences.googleDriveKnownItems().set(syncData.backup?.removableItems().orEmpty())
+        if (remoteFile == null) syncPreferences.googleDriveHasChapters.set(syncsChapters)
+        syncPreferences.googleDriveKnownItems.set(syncData.backup?.removableItems().orEmpty())
         return newData.backup
     }
 
@@ -105,7 +105,7 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
     }
 
     suspend fun deleteSyncDataFromGoogleDrive(): DeleteSyncDataStatus {
-        if (syncPreferences.googleDriveRefreshToken().get().isEmpty()) return DeleteSyncDataStatus.NOT_INITIALIZED
+        if (syncPreferences.googleDriveRefreshToken.get().isEmpty()) return DeleteSyncDataStatus.NOT_INITIALIZED
 
         return withIOContext {
             try {
@@ -149,8 +149,8 @@ class GoogleDriveService(private val context: Context) {
      * and setting up the service using the obtained tokens.
      */
     private fun initGoogleDriveService() {
-        val accessToken = syncPreferences.googleDriveAccessToken().get()
-        val refreshToken = syncPreferences.googleDriveRefreshToken().get()
+        val accessToken = syncPreferences.googleDriveAccessToken.get()
+        val refreshToken = syncPreferences.googleDriveRefreshToken.get()
 
         if (accessToken == "" || refreshToken == "") {
             driveService = null
@@ -202,7 +202,7 @@ class GoogleDriveService(private val context: Context) {
             .build()
     }
     internal suspend fun refreshToken() = withIOContext {
-        val refreshToken = syncPreferences.googleDriveRefreshToken().get()
+        val refreshToken = syncPreferences.googleDriveRefreshToken.get()
 
         val jsonFactory: GsonFactory = GsonFactory.getDefaultInstance()
         val secrets = GoogleClientSecrets.load(
@@ -226,7 +226,7 @@ class GoogleDriveService(private val context: Context) {
             credential.refreshToken()
             val newAccessToken = credential.accessToken
             // Save the new access token
-            syncPreferences.googleDriveAccessToken().set(newAccessToken)
+            syncPreferences.googleDriveAccessToken.set(newAccessToken)
             setupGoogleDriveService(newAccessToken, credential.refreshToken)
         } catch (e: TokenResponseException) {
             if (e.details?.error == "invalid_grant") {
@@ -316,8 +316,8 @@ class GoogleDriveService(private val context: Context) {
             val refreshToken = tokenResponse.refreshToken
 
             // Save the tokens to SyncPreferences
-            syncPreferences.googleDriveAccessToken().set(accessToken)
-            syncPreferences.googleDriveRefreshToken().set(refreshToken)
+            syncPreferences.googleDriveAccessToken.set(accessToken)
+            syncPreferences.googleDriveRefreshToken.set(refreshToken)
 
             setupGoogleDriveService(accessToken, refreshToken)
             initGoogleDriveService()

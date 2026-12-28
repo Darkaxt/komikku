@@ -58,7 +58,7 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
     override suspend fun doWork(): Result {
         val networkCheck = checkNetworkState(
             applicationContext.activeNetworkState(),
-            downloadPreferences.downloadOnlyOverWifi().get(),
+            downloadPreferences.downloadOnlyOverWifi.get(),
         )
         val active = networkCheck &&
             // KMK -->
@@ -76,7 +76,7 @@ class DownloadJob(private val context: Context, workerParams: WorkerParameters) 
         // end in both cases, because a foreground worker keeps the device awake.
         combine(
             applicationContext.networkStateFlow(),
-            downloadPreferences.downloadOnlyOverWifi().changes(),
+            downloadPreferences.downloadOnlyOverWifi.changes(),
             ::checkNetworkState,
         )
             .first { canDownload -> !canDownload }

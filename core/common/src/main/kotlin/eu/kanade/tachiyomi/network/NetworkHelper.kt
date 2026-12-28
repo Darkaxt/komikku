@@ -65,7 +65,7 @@ import kotlin.random.Random
             builder.addNetworkInterceptor(httpLoggingInterceptor)
         }
 
-        when (preferences.dohProvider().get()) {
+        when (preferences.dohProvider.get()) {
             PREF_DOH_CLOUDFLARE -> builder.dohCloudflare()
             PREF_DOH_GOOGLE -> builder.dohGoogle()
             PREF_DOH_ADGUARD -> builder.dohAdGuard()
@@ -91,7 +91,7 @@ import kotlin.random.Random
     }
 
     // KMK -->
-    val byparr = ByparrClient { preferences.byparrAddress().get() }
+    val byparr = ByparrClient { preferences.byparrAddress.get() }
 
     /**
      * [client] for manga sources, which can fall back to Byparr. Trackers, sync and the updater don't use it.
@@ -201,7 +201,7 @@ import kotlin.random.Random
     open /* SY <-- */val cloudflareClient: OkHttpClient
         get() = client
 
-    fun defaultUserAgentProvider() = preferences.defaultUserAgent().get().trim()
+    fun defaultUserAgentProvider() = preferences.defaultUserAgent.get().trim()
 
     companion object {
         // KMK -->
