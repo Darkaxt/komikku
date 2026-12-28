@@ -148,11 +148,10 @@ class MdList(id: Long) : BaseTracker(id, "MDList") {
     override suspend fun search(query: String): List<TrackSearch> {
         return withIOContext {
             val mdex = mdex ?: throw MangaDexNotFoundException()
-            mdex.getSearchManga(1, query, mdex.getFilterList())
-                .mangas
-                .map {
-                    toTrackSearch(mdex.getMangaDetails(it))
-                }
+            // KMK -->
+            mdex.searchForTracker(query)
+                .map(::toTrackSearch)
+                // KMK <--
                 .distinct()
         }
     }

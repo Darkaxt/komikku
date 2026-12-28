@@ -55,9 +55,9 @@ class GoogleDriveSyncServiceTest {
         val syncPreferences = devices.getOrPut(name) {
             mockk {
                 every { uniqueDeviceID() } returns name
-                every { googleDriveKnownItems() } returns InMemoryPreference("known", null, emptySet())
-                every { googleDrivePendingRestore() } returns InMemoryPreference("pending", null, "")
-                every { googleDriveHasChapters() } returns InMemoryPreference("chapters", null, false)
+                every { googleDriveKnownItems } returns InMemoryPreference("known", null, emptySet())
+                every { googleDrivePendingRestore } returns InMemoryPreference("pending", null, "")
+                every { googleDriveHasChapters } returns InMemoryPreference("chapters", null, false)
             }
         }
         every { syncPreferences.getSyncSettings() } returns settings
@@ -133,7 +133,7 @@ class GoogleDriveSyncServiceTest {
         repeat(2) { sync("B", library("1")) }
         stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1", "2")
 
-        device("B").googleDriveHasChapters().set(true)
+        device("B").googleDriveHasChapters.set(true)
         sync("B", library("1"))
         stored().backupManga.single().chapters.map { it.url } shouldContainExactly listOf("1")
     }

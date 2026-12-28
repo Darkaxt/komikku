@@ -54,6 +54,31 @@ class MangaDexService(
         }
     }
 
+    // KMK -->
+    suspend fun searchManga(
+        title: String,
+        contentRatings: Collection<String>,
+    ): MangaListDto {
+        return with(MdUtil.jsonParser) {
+            client.newCall(
+                GET(
+                    MdApi.manga.toHttpUrl()
+                        .newBuilder()
+                        .apply {
+                            addQueryParameter("title", title.trim())
+                            addQueryParameter("limit", "20")
+                            addQueryParameter("order[relevance]", "desc")
+                            contentRatings.forEach { addQueryParameter("contentRating[]", it) }
+                        }
+                        .build(),
+                    headers = headers,
+                    cache = CacheControl.FORCE_NETWORK,
+                ),
+            ).awaitSuccess().parseAs()
+        }
+    }
+    // KMK <--
+
     suspend fun viewManga(
         id: String,
     ): MangaDto {

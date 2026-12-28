@@ -8,7 +8,7 @@ This fork is Komikku's stable release plus Byparr support ([specification](docs/
 2. Delete upstream's workflows again if the merge brings any back. `.github/workflows/release.yml` is ours.
 3. Check these by hand, because a clean merge can still break them:
    - `NetworkHelper.sourceClient`: `ByparrInterceptor` is right before `CloudflareInterceptor`, and only `HttpSource` uses this client.
-   - Trackers that call a server with its source's client (Komga, Suwayomi, MangaDex) take it through `withoutByparr()`. Look for new ones: `grep -rn "\.client\b" app/src/main/java/eu/kanade/tachiyomi/data/track`.
+   - Trackers that call a server with its source's client (Komga, Suwayomi, MangaDex) take it through `withoutByparr()`. For MangaDex that covers signing in, follows, progress, search and details, and `MdList` never calls the extension's own search. Look for new ones: `grep -rn "\.client\b" app/src/main/java/eu/kanade/tachiyomi/data/track`.
    - `CloudflareInterceptor`: it honours `ByparrAttempt`, and each of its failures carries the challenged request (`CloudflareBypassException`).
    - `ByparrInterceptor` uses OkHttp's internal `RealCall.client`. An OkHttp update that moves it fails the build.
    - Page and cover requests are still marked with `asImageRequest`.
