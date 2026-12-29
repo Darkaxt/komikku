@@ -6,13 +6,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -21,20 +20,32 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import cafe.adriel.voyager.navigator.Navigator
 import com.github.takahirom.roborazzi.captureRoboImage
+import eu.kanade.tachiyomi.data.scores.CoverPicture
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
+import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
 import eu.kanade.tachiyomi.data.scores.ScoreRating
 import eu.kanade.tachiyomi.data.scores.ScoreSearchResult
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
+import eu.kanade.tachiyomi.data.scores.ScoresClient
+import eu.kanade.tachiyomi.data.scores.ScoresDiskCache
+import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import eu.kanade.tachiyomi.data.scores.ScoresRepository
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -42,12 +53,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.addSingleton
 import java.io.File
+import java.nio.file.Files
 
-/** Draws title page rows, dialog states, and settings states into build/score-pictures. */
+/** Draws title page rows, dialog states, and real SettingsScoresScreen states into build/score-pictures. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = Application::class, sdk = [35], qualifiers = "w1000dp-h1400dp-xhdpi")
+@Config(application = Application::class, sdk = [35], qualifiers = "w1000dp-h2400dp-xhdpi")
 class ScoresPagesRenderTest {
 
     private val composeRule = createAndroidComposeRule<ComponentActivity>()
@@ -96,6 +110,7 @@ class ScoresPagesRenderTest {
         fontScale: Float = 1f,
         rtl: Boolean = false,
         widthDp: Int = 380,
+        heightDp: Int? = null,
         content: @Composable () -> Unit,
     ) {
         val density = LocalDensity.current
@@ -104,7 +119,11 @@ class ScoresPagesRenderTest {
             LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         ) {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-                Surface(modifier = Modifier.width(widthDp.dp).testTag("shot")) {
+                val baseModifier = Modifier
+                    .width(widthDp.dp)
+                    .let { if (heightDp != null) it.height(heightDp.dp) else it }
+                    .testTag("shot")
+                Surface(modifier = baseModifier) {
                     content()
                 }
             }
@@ -120,6 +139,76 @@ class ScoresPagesRenderTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("shot").captureRoboImage(File(outputDir, "$name.png"))
         }
+    }
+
+    @Test
+    fun backInSearchModeReturnsToDetail() {
+        var mode by mutableStateOf(ScoresDialogMode.SEARCH)
+        composeRule.setContent {
+            RenderWrapper(widthDp = 380) {
+                ScoresDialogContent(
+                    state = ScoresDialogUiState(
+                        mode = mode,
+                        detailState = ScoresDetailState.Matched(sampleEntry(3)),
+                        searchQuery = "Sample",
+                        searchState = ScoresSearchState.Empty,
+                    ),
+                    coverModelProvider = { _, _, _ -> null },
+                    onOpenUrl = {},
+                    onTryAgain = {},
+                    onChooseAnother = {},
+                    onNoScores = {},
+                    onBackToAutomatic = {},
+                    onSearchQueryChange = {},
+                    onSubmitSearch = {},
+                    onSelectSearchResult = {},
+                    onCloseSearch = { mode = ScoresDialogMode.DETAIL },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        mode shouldBe ScoresDialogMode.DETAIL
+    }
+
+    @Test
+    fun draggingSiteHandleChangesSavedOrder() {
+        val env = ScoreTestEnvironment()
+        val prefs = env.preferences
+        var sites by mutableStateOf(prefs.getKnownSiteConfigs())
+
+        composeRule.setContent {
+            RenderWrapper(widthDp = 380) {
+                ScoresSitesOrderSection(
+                    sites = sites,
+                    enabled = true,
+                    onToggleSite = { _, _ -> },
+                    onMoveSite = { fromIndex, toIndex ->
+                        val mutable = sites.toMutableList()
+                        val item = mutable.removeAt(fromIndex)
+                        mutable.add(toIndex, item)
+                        sites = mutable
+                        prefs.setKnownSiteConfigs(mutable)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val firstHandle = composeRule.onNodeWithTag("site-drag-myanimelist")
+        firstHandle.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 180f), delayMillis = 200)
+            up()
+        }
+        composeRule.waitForIdle()
+
+        val savedOrder = prefs.getKnownSiteConfigs().map { it.first }
+        savedOrder.first() shouldBe ScoreSite.ANILIST
+        savedOrder.take(2) shouldContainExactly listOf(ScoreSite.ANILIST, ScoreSite.MYANIMELIST)
     }
 
     @Test
@@ -205,6 +294,7 @@ class ScoresPagesRenderTest {
             ),
             "pages-dialog-suppressed" to ScoresDialogUiState(detailState = ScoresDetailState.Suppressed, hasOverride = true),
             "pages-dialog-nothing-found" to ScoresDialogUiState(detailState = ScoresDetailState.NothingFound),
+            "pages-dialog-linked-not-found" to ScoresDialogUiState(detailState = ScoresDetailState.LinkedEntryNotFound, hasOverride = true),
             "pages-dialog-unreachable" to ScoresDialogUiState(detailState = ScoresDetailState.ServerUnreachable),
             "pages-dialog-wrong-key" to ScoresDialogUiState(detailState = ScoresDetailState.WrongKey),
             "pages-dialog-search-results" to ScoresDialogUiState(
@@ -235,7 +325,7 @@ class ScoresPagesRenderTest {
                     RenderWrapper(dark = false, widthDp = 380) {
                         ScoresDialogContent(
                             state = uiState,
-                            coverModelProvider = { _, _ -> cover },
+                            coverModelProvider = { _, _, _ -> cover },
                             onOpenUrl = {},
                             onTryAgain = {},
                             onChooseAnother = {},
@@ -253,55 +343,111 @@ class ScoresPagesRenderTest {
     }
 
     @Test
-    fun renderSettingsStates() {
-        val cover = generatedCoverBitmap()
-        val sites = ScoreSite.defaultOrder.map { it to true }
-
-        captureAll(
-            listOf(
-                "pages-settings-with-server-on" to {
-                    RenderWrapper(dark = false, widthDp = 380) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                            Text("Scores (Server configured, ON)", style = MaterialTheme.typography.titleMedium)
-                            ScoresSampleCoverSection(sampleCoverModel = cover, enabled = true)
-                            ScoresSitesOrderSection(
-                                sites = sites,
-                                enabled = true,
-                                onToggleSite = { _, _ -> },
-                                onMoveSite = { _, _ -> },
-                            )
-                        }
-                    }
-                },
-                "pages-settings-with-server-off" to {
-                    RenderWrapper(dark = false, widthDp = 380) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                            Text("Scores (Server configured, OFF)", style = MaterialTheme.typography.titleMedium)
-                            ScoresSampleCoverSection(sampleCoverModel = cover, enabled = false)
-                            ScoresSitesOrderSection(
-                                sites = sites,
-                                enabled = false,
-                                onToggleSite = { _, _ -> },
-                                onMoveSite = { _, _ -> },
-                            )
-                        }
-                    }
-                },
-                "pages-settings-without-server" to {
-                    RenderWrapper(dark = false, widthDp = 380) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                            Text("Scores (No server)", style = MaterialTheme.typography.titleMedium)
-                            ScoresSampleCoverSection(sampleCoverModel = null, enabled = true)
-                            ScoresSitesOrderSection(
-                                sites = sites,
-                                enabled = true,
-                                onToggleSite = { _, _ -> },
-                                onMoveSite = { _, _ -> },
-                            )
-                        }
-                    }
-                },
-            ),
+    fun renderRealSettingsScreenStates() {
+        val env = ScoreTestEnvironment()
+        val prefs = env.preferences
+        val overrides = ScoreOverridesStore(prefs)
+        val cacheDir = Files.createTempDirectory("scores-settings-render").toFile().apply { deleteOnExit() }
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = ScoresDiskCache(cacheDir),
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
         )
+        Injekt.addSingleton<ScoresPreferences>(prefs)
+        Injekt.addSingleton<ScoresRepository>(repo)
+
+        outputDir.mkdirs()
+        var dark by mutableStateOf(false)
+        var fontScale by mutableStateOf(1f)
+        var heightDp by mutableStateOf(1900)
+        var active by mutableStateOf(true)
+
+        composeRule.setContent {
+            if (active) {
+                RenderWrapper(dark = dark, fontScale = fontScale, widthDp = 380, heightDp = heightDp) {
+                    Box {
+                        Navigator(SettingsScoresScreen)
+                    }
+                }
+            }
+        }
+
+        fun shoot(name: String, configure: () -> Unit) {
+            configure()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("shot").captureRoboImage(File(outputDir, "$name.png"))
+        }
+
+        shoot("pages-settings-server-on") {
+            dark = false
+            fontScale = 1f
+            heightDp = 1900
+            prefs.serverAddress.set("https://scores.example.org")
+            prefs.apiKey.set("key")
+            prefs.enabled.set(true)
+            prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
+        }
+
+        shoot("pages-settings-server-off") {
+            dark = false
+            fontScale = 1f
+            heightDp = 1900
+            prefs.serverAddress.set("https://scores.example.org")
+            prefs.apiKey.set("key")
+            prefs.enabled.set(false)
+            prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
+        }
+
+        shoot("pages-settings-no-server") {
+            dark = false
+            fontScale = 1f
+            heightDp = 1900
+            prefs.serverAddress.set("")
+            prefs.apiKey.set("")
+            prefs.enabled.set(true)
+            prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
+        }
+
+        shoot("pages-settings-http-warning") {
+            dark = false
+            fontScale = 1f
+            heightDp = 1900
+            prefs.serverAddress.set("http://scores.example.org")
+            prefs.apiKey.set("key")
+            prefs.enabled.set(true)
+            prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
+        }
+
+        shoot("pages-settings-source-picture") {
+            dark = false
+            fontScale = 1f
+            heightDp = 1950
+            prefs.serverAddress.set("https://scores.example.org")
+            prefs.apiKey.set("key")
+            prefs.enabled.set(true)
+            prefs.coverPicture.set(CoverPicture.SOURCE.id)
+        }
+
+        shoot("pages-settings-font15") {
+            dark = false
+            fontScale = 1.5f
+            heightDp = 2300
+            prefs.serverAddress.set("https://scores.example.org")
+            prefs.apiKey.set("key")
+            prefs.enabled.set(true)
+            prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
+        }
+
+        shoot("pages-settings-dark") {
+            dark = true
+            fontScale = 1f
+            heightDp = 1900
+            prefs.serverAddress.set("https://scores.example.org")
+            prefs.apiKey.set("key")
+            prefs.enabled.set(true)
+            prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
+        }
     }
 }
