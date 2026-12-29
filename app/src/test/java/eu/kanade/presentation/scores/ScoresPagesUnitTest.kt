@@ -40,7 +40,7 @@ class ScoresPagesUnitTest {
             id = id,
             source = source,
             url = url,
-            title = title,
+            ogTitle = title,
         )
 
     private fun createEnv(server: MockWebServer, dispatcher: kotlinx.coroutines.CoroutineDispatcher): Triple<ScoresPreferences, ScoreOverridesStore, ScoresRepository> {
