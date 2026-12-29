@@ -2,14 +2,15 @@ package eu.kanade.tachiyomi.data.scores
 
 import kotlinx.serialization.Serializable
 import java.io.IOException
+import java.util.Locale
 
-enum class ScoreSite(val id: String) {
-    MYANIMELIST("myanimelist"),
-    ANILIST("anilist"),
-    MANGAUPDATES("mangaupdates"),
-    KITSU("kitsu"),
-    ANIMEPLANET("animeplanet"),
-    ANIMENEWSNETWORK("animenewsnetwork"),
+enum class ScoreSite(val id: String, val displayName: String) {
+    MYANIMELIST("myanimelist", "MyAnimeList"),
+    ANILIST("anilist", "AniList"),
+    MANGAUPDATES("mangaupdates", "MangaUpdates"),
+    KITSU("kitsu", "Kitsu"),
+    ANIMEPLANET("animeplanet", "Anime-Planet"),
+    ANIMENEWSNETWORK("animenewsnetwork", "Anime News Network"),
     ;
 
     companion object {
@@ -83,7 +84,21 @@ data class ScoreRating(
     val value: Double,
     val score: Int,
     val url: String? = null,
-)
+) {
+    fun formatPercent(): String = "$score%"
+
+    fun formatOwnScale(locale: Locale = Locale.getDefault()): String = when (ScoreSite.fromId(source)) {
+        ScoreSite.MYANIMELIST,
+        ScoreSite.MANGAUPDATES,
+        ScoreSite.ANIMENEWSNETWORK,
+        ScoreSite.ANIMEPLANET,
+        -> String.format(locale, "%.1f", value)
+        ScoreSite.ANILIST,
+        ScoreSite.KITSU,
+        null,
+        -> formatPercent()
+    }
+}
 
 @Serializable
 data class ScoreIds(

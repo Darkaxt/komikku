@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
+import java.util.Locale
 
 class InMemoryPreferenceStore : PreferenceStore {
     private val values = LinkedHashMap<String, Any>()
@@ -166,5 +167,21 @@ class ScoresPreferencesAndOverridesTest {
 
         restoredOverrides.automatic(100L, "/series/one")
         restoredOverrides.get(100L, "/series/one") shouldBe null
+    }
+
+    @Test
+    fun `score rating formats own scale with locale decimal separator and percent`() {
+        ScoreRating("myanimelist", 8.67, 87).formatOwnScale(Locale.US) shouldBe "8.7"
+        ScoreRating("myanimelist", 8.67, 87).formatOwnScale(Locale.FRANCE) shouldBe "8,7"
+        ScoreRating("mangaupdates", 9.0, 90).formatOwnScale(Locale.US) shouldBe "9.0"
+        ScoreRating("animenewsnetwork", 7.45, 75).formatOwnScale(Locale.US) shouldBe "7.5"
+        ScoreRating("animeplanet", 4.32, 86).formatOwnScale(Locale.US) shouldBe "4.3"
+        ScoreRating("animeplanet", 4.32, 86).formatOwnScale(Locale.GERMANY) shouldBe "4,3"
+        ScoreRating("anilist", 86.0, 86).formatOwnScale(Locale.US) shouldBe "86%"
+        ScoreRating("kitsu", 82.4, 82).formatOwnScale(Locale.US) shouldBe "82%"
+        ScoreRating("myanimelist", 8.67, 87).formatPercent() shouldBe "87%"
+        ScoreSite.MYANIMELIST.displayName shouldBe "MyAnimeList"
+        ScoreSite.ANIMEPLANET.displayName shouldBe "Anime-Planet"
+        ScoreSite.ANIMENEWSNETWORK.displayName shouldBe "Anime News Network"
     }
 }
