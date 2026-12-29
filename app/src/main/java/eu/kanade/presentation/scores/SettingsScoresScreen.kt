@@ -143,9 +143,11 @@ object SettingsScoresScreen : SearchableSettings {
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(KMR.strings.scores_test_connection),
                     subtitle = testSubtitle,
-                    enabled = server != null && testResult !is ScoresTestResult.Testing,
+                    // The list hides a row that is not enabled, and a running test has to stay in sight
+                    enabled = server != null,
                     onClick = {
                         val target = server ?: return@TextPreference
+                        if (testResult is ScoresTestResult.Testing) return@TextPreference
                         testResult = ScoresTestResult.Testing
                         scope.launch {
                             testResult = runScoresConnectionTest(repository, target.address, target.apiKey)

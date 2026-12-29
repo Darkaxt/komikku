@@ -193,11 +193,7 @@ class ScoresRepositoryRaceTest {
         @TempDir tempDir: File,
     ) = runTest {
         val answersRead = AtomicInteger()
-        val matchStarted = CountDownLatch(1)
-        val releaseMatch = CountDownLatch(1)
         val serverA = startServer {
-            matchStarted.countDown()
-            releaseMatch.await(5, TimeUnit.SECONDS)
             jsonResponse(
                 """{"items":[{"ref":"0","status":"matched","id":111,"title":"FromA","ratings":[{"source":"anilist","value":50,"score":50}]}]}""",
             )
@@ -217,7 +213,11 @@ class ScoresRepositoryRaceTest {
                     ScoresClient.defaultClient().newBuilder()
                         .eventListener(
                             object : EventListener() {
+                                // The old answer was just read: the server changes in the preferences, and the
+                                // disk cache moves to B, while onServerChanged still waits for its turn
                                 override fun callEnd(call: Call) {
+                                    prefs.setServer("https://server-b.example.com", "keyB")
+                                    cache.ensureServerAddress("https://server-b.example.com")
                                     answersRead.incrementAndGet()
                                 }
                             },
@@ -238,15 +238,8 @@ class ScoresRepositoryRaceTest {
             repo.observe(ScoreQuery(key, "FromA")).collect {}
         }
         testScheduler.advanceTimeBy(30L)
-        testScheduler.runCurrent()
-        matchStarted.await(5, TimeUnit.SECONDS) shouldBe true
 
-        // Change server in preferences WITHOUT running onServerChanged yet, and move disk cache to B
-        prefs.setServer("https://server-b.example.com", "keyB")
-        cache.ensureServerAddress("https://server-b.example.com")
-        releaseMatch.countDown()
-
-        // Let the old server A response finish; it must NOT be stored into server B's cache
+        // Server A's answer must NOT be stored into server B's cache
         awaitCondition(testScheduler) { answersRead.get() == 1 }
         testScheduler.runCurrent()
         cache.get(key.serialize()) shouldBe null
