@@ -82,8 +82,7 @@ class ScoresPreferencesAndOverridesTest {
     fun `turning main switch off keeps per-place settings`() {
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store)
-        prefs.serverAddress.set("https://scores.example.com")
-        prefs.apiKey.set("secret-key")
+        prefs.setServer("https://scores.example.com", "secret-key")
         prefs.showInLibrary.set(false)
         prefs.showInBrowse.set(true)
 
@@ -129,8 +128,7 @@ class ScoresPreferencesAndOverridesTest {
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store)
         val overrides = ScoreOverridesStore(prefs)
-        prefs.serverAddress.set("https://scores.example.com")
-        prefs.apiKey.set("secret-key")
+        prefs.setServer("https://scores.example.com", "secret-key")
         prefs.enabled.set(true)
         overrides.link(sourceId = 42L, url = "/manga/abc", mangabakaId = 2060L)
 
@@ -138,12 +136,14 @@ class ScoresPreferencesAndOverridesTest {
         val publicKeys = creator.createApp(includePrivatePreferences = false).map { it.key }
         publicKeys shouldNotContain prefs.serverAddress.key()
         publicKeys shouldNotContain prefs.apiKey.key()
+        publicKeys shouldNotContain prefs.confirmedServer.key()
         publicKeys shouldContain prefs.enabled.key()
         publicKeys shouldContain prefs.overrides.key()
 
         val privateKeys = creator.createApp(includePrivatePreferences = true).map { it.key }
         privateKeys shouldContain prefs.serverAddress.key()
         privateKeys shouldContain prefs.apiKey.key()
+        privateKeys shouldContain prefs.confirmedServer.key()
         privateKeys shouldContain prefs.overrides.key()
     }
 
@@ -183,5 +183,54 @@ class ScoresPreferencesAndOverridesTest {
         ScoreSite.MYANIMELIST.displayName shouldBe "MyAnimeList"
         ScoreSite.ANIMEPLANET.displayName shouldBe "Anime-Planet"
         ScoreSite.ANIMENEWSNETWORK.displayName shouldBe "Anime News Network"
+    }
+
+    @Test
+    fun `confirmedServer binds address and key across every write order from A to B`() {
+        val pairA = ScoreServer("https://scores-a.example.com", "secret-a")
+        val pairB = ScoreServer("https://scores-b.example.com", "secret-b")
+        val confirmedB = "${pairB.address}\n${pairB.apiKey}"
+
+        // Test every permutation of writing the 3 preferences when restoring/syncing from A to B.
+        val permutations = listOf(
+            listOf("addr", "key", "confirmed"),
+            listOf("addr", "confirmed", "key"),
+            listOf("key", "addr", "confirmed"),
+            listOf("key", "confirmed", "addr"),
+            listOf("confirmed", "addr", "key"),
+            listOf("confirmed", "key", "addr"),
+        )
+        for (order in permutations) {
+            val prefs = ScoresPreferences(InMemoryPreferenceStore())
+            prefs.setServer("https://scores-a.example.com/", "secret-a")
+            val initial = prefs.server()
+            initial shouldBe pairA
+            initial.toString().contains("secret-a") shouldBe false
+
+            for (step in order) {
+                when (step) {
+                    "addr" -> prefs.serverAddress.set(pairB.address)
+                    "key" -> prefs.apiKey.set(pairB.apiKey)
+                    "confirmed" -> prefs.confirmedServer.set(confirmedB)
+                }
+                val current = prefs.server()
+                // Must NEVER be a mixed pair (e.g. A's address with B's key or B's address with A's key)
+                (current == null || current == pairA || current == pairB) shouldBe true
+                if (current == null) {
+                    prefs.isConfigured() shouldBe false
+                    prefs.isActive() shouldBe false
+                    ScoresClient(prefs).isConfigured shouldBe false
+                }
+            }
+            prefs.server() shouldBe pairB
+            prefs.isConfigured() shouldBe true
+        }
+
+        // Clearing via setServer invalidates cleanly
+        val prefs = ScoresPreferences(InMemoryPreferenceStore())
+        prefs.setServer(pairB.address, pairB.apiKey)
+        prefs.setServer(pairB.address, "")
+        prefs.server() shouldBe null
+        prefs.isConfigured() shouldBe false
     }
 }

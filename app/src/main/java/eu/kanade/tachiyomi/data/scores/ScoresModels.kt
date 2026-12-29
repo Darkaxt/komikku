@@ -143,7 +143,7 @@ data class ScoreSearchResult(
 
 data class MatchRequestItem(
     val ref: String,
-    val title: String,
+    val title: String? = null,
     val author: String? = null,
     val ids: ScoreIds? = null,
 )
