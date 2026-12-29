@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/episodes",
+    "body": {
+      "site": "toons",
+      "series": "95",
+      "edition": "en",
+      "near": 2
+    }
+  },
+  "status": 200,
+  "answer": {
+    "episodes": [
+      {
+        "id": "e1T",
+        "number": 1,
+        "name": "Ch. 1",
+        "date": 1792224000.0,
+        "release": "en · Tower Scans"
+      },
+      {
+        "id": "e1E",
+        "number": 1,
+        "name": "Ch. 1",
+        "date": 1792224000.0,
+        "release": "fr · Equipe"
+      },
+      {
+        "id": "e2T",
+        "number": 2,
+        "name": "Ch. 2",
+        "date": 1792224000.0,
+        "release": "en · Tower Scans"
+      },
+      {
+        "id": "e2E",
+        "number": 2,
+        "name": "Ch. 2",
+        "date": 1792224000.0,
+        "release": "fr · Equipe"
+      },
+      {
+        "id": "e3T",
+        "number": 3,
+        "name": "Ch. 3",
+        "date": 1792224000.0,
+        "release": "en · Tower Scans"
+      }
+    ],
+    "start": 0,
+    "total": 5,
+    "releases": [
+      {
+        "release": "en · Tower Scans",
+        "count": 3
+      },
+      {
+        "release": "fr · Equipe",
+        "count": 2
+      }
+    ]
+  }
+}
