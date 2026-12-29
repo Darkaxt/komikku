@@ -254,6 +254,8 @@ class CommentsPageTest {
         repository.observed.shouldBeEmpty()
 
         inView = true
+        // Unlike a look at the screen, a look at the repository doesn't make Compose take up the change
+        rule.waitForIdle()
         rule.waitUntil(5_000) { repository.observed.size == 1 }
         repository.comments.value = done(group("toons:en", listOf(comment("1"))))
         rule.waitUntil(5_000) { has("Comments (40)") }

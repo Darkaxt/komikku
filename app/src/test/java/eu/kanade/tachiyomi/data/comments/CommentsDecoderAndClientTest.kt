@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.comments
 
 import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
@@ -11,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
@@ -38,6 +40,7 @@ class CommentsDecoderAndClientTest {
             val path = req["path"]!!.jsonPrimitive.content
             val status = root["status"]!!.jsonPrimitive.int
             val answer = root["answer"]!!
+            fun given(list: String) = answer.jsonObject[list]!!.jsonArray.size
 
             if (status != 200) continue
             when (path) {
@@ -47,24 +50,31 @@ class CommentsDecoderAndClientTest {
                 }
                 "/comments/languages" -> {
                     val langs = CommentsDecoder.decodeLanguages(answer)
-                    langs.from.isNotEmpty() shouldBe true
-                    langs.to.isNotEmpty() shouldBe true
+                    langs.from shouldHaveSize given("from")
+                    langs.to shouldHaveSize given("to")
                 }
                 "/comments" -> {
                     val res = CommentsDecoder.decodeComments(answer, nowMillis = 1_800_000_000_000L)
-                    res.sites.isNotEmpty() shouldBe true
+                    // No site at all is an answer too: the source has none
+                    withClue(file.name) {
+                        res.sites shouldHaveSize given("sites")
+                        res.groups shouldHaveSize given("groups")
+                    }
                 }
                 "/comments/page" -> {
                     val page = CommentsDecoder.decodePage(answer)
-                    page.items.isNotEmpty() shouldBe true
+                    withClue(file.name) { page.items shouldHaveSize given("items") }
                 }
                 "/comments/episodes" -> {
                     val window = CommentsDecoder.decodeEpisodes(answer)
-                    window.episodes.isNotEmpty() shouldBe true
+                    withClue(file.name) {
+                        window.episodes shouldHaveSize given("episodes")
+                        window.releases shouldHaveSize given("releases")
+                    }
                 }
                 "/comments/translate" -> {
                     val items = CommentsDecoder.decodeTranslate(answer)
-                    items.isNotEmpty() shouldBe true
+                    withClue(file.name) { items shouldHaveSize given("items") }
                 }
             }
         }

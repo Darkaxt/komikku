@@ -6,6 +6,8 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.viewpager.widget.ViewPager
@@ -31,6 +33,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.VerticalPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
+import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
@@ -350,9 +353,20 @@ class ReaderCommentsTest(private val mode: Mode) {
     }
 
     private fun tapButton() {
-        val button = buttonNodes().fetchSemanticsNodes().single().boundsInWindow.center
         val view = viewer.getView()
-        val origin = IntArray(2).also(view::getLocationInWindow)
+        val button = buttonNodes().fetchSemanticsNodes().single().let { node ->
+            // Not boundsInWindow: Compose may still know the place from before the strip was scrolled
+            val page = (node.root as ViewRootForTest).view
+            val inWindow = IntArray(2).also(page::getLocationInWindow)
+            val origin = IntArray(2).also(view::getLocationInWindow)
+            node.boundsInRoot.center + Offset(
+                (inWindow[0] - origin[0]).toFloat(),
+                (inWindow[1] - origin[1]).toFloat(),
+            )
+        }
+        withClue("the button is on the screen, at $button") {
+            (button.x > 0 && button.x < view.width && button.y > 0 && button.y < view.height) shouldBe true
+        }
         composeRule.runOnUiThread {
             val start = SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
@@ -360,8 +374,8 @@ class ReaderCommentsTest(private val mode: Mode) {
                     start,
                     start + if (action == MotionEvent.ACTION_UP) 50 else 0,
                     action,
-                    button.x - origin[0],
-                    button.y - origin[1],
+                    button.x,
+                    button.y,
                     0,
                 )
                 view.dispatchTouchEvent(event)
