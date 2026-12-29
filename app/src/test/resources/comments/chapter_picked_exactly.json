@@ -1,0 +1,127 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments",
+    "body": {
+      "mode": "auto",
+      "title": "Secret Tower",
+      "author": "Lee Writer",
+      "scope": "chapter",
+      "off": [],
+      "order": [],
+      "target": "en",
+      "chapter": {
+        "name": "Extra",
+        "picked": {
+          "site": "toons",
+          "series": "95",
+          "edition": "en",
+          "episode": "e2",
+          "exact": true,
+          "unbroken": false
+        }
+      }
+    }
+  },
+  "status": 200,
+  "answer": {
+    "groups": [
+      {
+        "ref": "toons:en:95:e2",
+        "site": "toons",
+        "name": "Toons",
+        "scope": "chapter",
+        "label": "The Gate",
+        "language": "en",
+        "count": 40,
+        "url": "https://toons.test/95/e2",
+        "orders": [
+          "best",
+          "newest"
+        ],
+        "order": "best",
+        "items": [
+          {
+            "id": "1",
+            "rev": "6d72aaf613f55118",
+            "author": "reader1",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e2"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/1",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "2",
+            "rev": "6d72aaf613f55118",
+            "author": "reader2",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e2"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/2",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "3",
+            "rev": "6d72aaf613f55118",
+            "author": "reader3",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e2"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/3",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          }
+        ],
+        "next": null,
+        "fetched": 1800000000.4,
+        "fresh_until": 1800086400.4,
+        "stale": false
+      }
+    ],
+    "sites": [
+      {
+        "site": "toons",
+        "state": "ok"
+      }
+    ]
+  }
+}

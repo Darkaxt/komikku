@@ -6,7 +6,8 @@
       "ref": "reviews::7",
       "items": [
         {
-          "id": "8"
+          "id": "8",
+          "rev": "670ab3cb6d7a7acc"
         }
       ],
       "target": "fr"

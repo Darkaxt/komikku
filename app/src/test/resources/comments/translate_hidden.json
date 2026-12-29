@@ -6,10 +6,12 @@
       "ref": "reviews::7",
       "items": [
         {
-          "id": "2"
+          "id": "2",
+          "rev": "6d72aaf613f55118"
         },
         {
-          "id": "3"
+          "id": "3",
+          "rev": "6d72aaf613f55118"
         }
       ],
       "target": "fr"
@@ -20,37 +22,11 @@
     "items": [
       {
         "id": "2",
-        "state": "ok",
-        "from": "en",
-        "text": [
-          {
-            "kind": "text",
-            "spans": [
-              {
-                "text": "fr: Slow start, but once "
-              },
-              {
-                "hidden": 1,
-                "spans": []
-              },
-              {
-                "text": " fr: it is great. Then "
-              },
-              {
-                "hidden": 2,
-                "spans": []
-              },
-              {
-                "text": "."
-              }
-            ]
-          }
-        ]
+        "state": "gone"
       },
       {
         "id": "3",
-        "state": "same",
-        "from": "en"
+        "state": "gone"
       }
     ]
   }

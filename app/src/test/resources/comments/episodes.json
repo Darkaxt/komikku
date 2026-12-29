@@ -16,20 +16,25 @@
         "id": "e1",
         "number": 1,
         "name": "Prologue",
-        "date": 1792224000.0
+        "date": 1792224000.0,
+        "release": ""
       },
       {
         "id": "e2",
         "number": 2,
         "name": "The Gate",
-        "date": 1793088000.0
+        "date": 1793088000.0,
+        "release": ""
       },
       {
         "id": "e3",
         "number": 3,
         "name": "The Fall",
-        "date": 1799913600.0
+        "date": 1799913600.0,
+        "release": ""
       }
-    ]
+    ],
+    "start": 0,
+    "total": 3
   }
 }

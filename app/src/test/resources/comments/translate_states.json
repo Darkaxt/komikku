@@ -6,16 +6,20 @@
       "ref": "reviews::7",
       "items": [
         {
-          "id": "4"
+          "id": "4",
+          "rev": "f92d54369bf5dadd"
         },
         {
-          "id": "5"
+          "id": "5",
+          "rev": "b5efe2ac159a997f"
         },
         {
-          "id": "6"
+          "id": "6",
+          "rev": "cfd2f6eca3832e6c"
         },
         {
-          "id": "99"
+          "id": "99",
+          "rev": "none"
         }
       ],
       "target": "fr"

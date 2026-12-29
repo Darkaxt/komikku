@@ -42,6 +42,7 @@
         "items": [
           {
             "id": "1",
+            "rev": "6d72aaf613f55118",
             "author": "reader1",
             "text": [
               {
@@ -64,6 +65,7 @@
           },
           {
             "id": "2",
+            "rev": "6d72aaf613f55118",
             "author": "reader2",
             "text": [
               {
@@ -86,6 +88,7 @@
           },
           {
             "id": "3",
+            "rev": "6d72aaf613f55118",
             "author": "reader3",
             "text": [
               {
@@ -129,6 +132,7 @@
         "items": [
           {
             "id": "1",
+            "rev": "6d72aaf613f55118",
             "author": "reader1",
             "text": [
               {
@@ -151,6 +155,7 @@
           },
           {
             "id": "2",
+            "rev": "6d72aaf613f55118",
             "author": "reader2",
             "text": [
               {
@@ -173,6 +178,7 @@
           },
           {
             "id": "3",
+            "rev": "6d72aaf613f55118",
             "author": "reader3",
             "text": [
               {

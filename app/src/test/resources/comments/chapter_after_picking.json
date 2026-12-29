@@ -17,8 +17,9 @@
           "site": "toons",
           "series": "95",
           "edition": "en",
-          "number": 1,
           "episode": "e1",
+          "number": 1,
+          "exact": false,
           "unbroken": true
         }
       }
@@ -44,6 +45,7 @@
         "items": [
           {
             "id": "1",
+            "rev": "6d72aaf613f55118",
             "author": "reader1",
             "text": [
               {
@@ -66,6 +68,7 @@
           },
           {
             "id": "2",
+            "rev": "6d72aaf613f55118",
             "author": "reader2",
             "text": [
               {
@@ -88,6 +91,7 @@
           },
           {
             "id": "3",
+            "rev": "6d72aaf613f55118",
             "author": "reader3",
             "text": [
               {

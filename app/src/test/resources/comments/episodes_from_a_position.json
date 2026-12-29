@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/episodes",
+    "body": {
+      "site": "toons",
+      "series": "95",
+      "edition": "en",
+      "start": 2
+    }
+  },
+  "status": 200,
+  "answer": {
+    "episodes": [
+      {
+        "id": "e3",
+        "number": 3,
+        "name": "The Fall",
+        "date": 1799913600.0,
+        "release": ""
+      }
+    ],
+    "start": 2,
+    "total": 3
+  }
+}

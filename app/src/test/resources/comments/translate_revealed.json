@@ -7,12 +7,14 @@
       "items": [
         {
           "id": "2",
+          "rev": "6d72aaf613f55118",
           "reveal": [
             1
           ]
         },
         {
           "id": "3",
+          "rev": "6d72aaf613f55118",
           "reveal": [
             0
           ]
@@ -26,43 +28,11 @@
     "items": [
       {
         "id": "2",
-        "state": "ok",
-        "from": "en",
-        "passages": [
-          {
-            "n": 1,
-            "text": [
-              {
-                "kind": "text",
-                "spans": [
-                  {
-                    "text": "fr: the king falls"
-                  }
-                ]
-              }
-            ]
-          }
-        ]
+        "state": "gone"
       },
       {
         "id": "3",
-        "state": "ok",
-        "from": "en",
-        "passages": [
-          {
-            "n": 0,
-            "text": [
-              {
-                "kind": "text",
-                "spans": [
-                  {
-                    "text": "fr: The whole ending in one line"
-                  }
-                ]
-              }
-            ]
-          }
-        ]
+        "state": "gone"
       }
     ]
   }

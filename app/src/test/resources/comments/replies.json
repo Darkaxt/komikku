@@ -17,6 +17,7 @@
     "items": [
       {
         "id": "1-1",
+        "rev": "c6f9dc0feb09f674",
         "author": "reader1-1",
         "text": [
           {
@@ -39,6 +40,7 @@
       },
       {
         "id": "1-2",
+        "rev": "5784caff4fd87341",
         "author": "reader1-2",
         "text": [
           {

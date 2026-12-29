@@ -37,6 +37,7 @@
         "items": [
           {
             "id": "1",
+            "rev": "7be20d7fa8b1aa1b",
             "author": "reader1",
             "text": [
               {
@@ -59,6 +60,7 @@
           },
           {
             "id": "2",
+            "rev": "7be20d7fa8b1aa1b",
             "author": "reader2",
             "text": [
               {
@@ -81,6 +83,7 @@
           },
           {
             "id": "3",
+            "rev": "7be20d7fa8b1aa1b",
             "author": "reader3",
             "text": [
               {

@@ -32,6 +32,7 @@
         "items": [
           {
             "id": "1",
+            "rev": "7be20d7fa8b1aa1b",
             "author": "reader1",
             "text": [
               {
@@ -54,6 +55,7 @@
           },
           {
             "id": "2",
+            "rev": "7be20d7fa8b1aa1b",
             "author": "reader2",
             "text": [
               {
@@ -76,6 +78,7 @@
           },
           {
             "id": "3",
+            "rev": "7be20d7fa8b1aa1b",
             "author": "reader3",
             "text": [
               {
@@ -119,6 +122,7 @@
         "items": [
           {
             "id": "4",
+            "rev": "f92d54369bf5dadd",
             "author": "reader4",
             "text": [
               {
@@ -141,6 +145,7 @@
           },
           {
             "id": "5",
+            "rev": "f92d54369bf5dadd",
             "author": "reader5",
             "text": [
               {
@@ -163,6 +168,7 @@
           },
           {
             "id": "6",
+            "rev": "f92d54369bf5dadd",
             "author": "reader6",
             "text": [
               {
@@ -206,6 +212,7 @@
         "items": [
           {
             "id": "1",
+            "rev": "dca2a25aa2659445",
             "author": "reader1",
             "text": [
               {
@@ -228,6 +235,7 @@
           },
           {
             "id": "2",
+            "rev": "0add9a71aa7e1dc9",
             "author": "reader2",
             "text": [
               {
@@ -279,6 +287,7 @@
           },
           {
             "id": "3",
+            "rev": "1268927bb840af0f",
             "author": "reader3",
             "text": [
               {
@@ -301,6 +310,7 @@
           },
           {
             "id": "4",
+            "rev": "f92d54369bf5dadd",
             "author": "reader4",
             "text": [
               {
@@ -323,6 +333,7 @@
           },
           {
             "id": "5",
+            "rev": "b5efe2ac159a997f",
             "author": "reader5",
             "text": [
               {
@@ -345,6 +356,7 @@
           },
           {
             "id": "6",
+            "rev": "cfd2f6eca3832e6c",
             "author": "reader6",
             "text": [
               {
@@ -367,6 +379,7 @@
           },
           {
             "id": "8",
+            "rev": "670ab3cb6d7a7acc",
             "author": "reader8",
             "text": [
               {
