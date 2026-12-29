@@ -23,7 +23,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -113,6 +115,7 @@ class ScoresPagesUnitTest {
 
     @Test
     fun `dialog model link suppress and automatic actions update overrides and state`(): Unit = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
         val server = MockWebServer()
         server.start()
         try {
@@ -182,6 +185,7 @@ class ScoresPagesUnitTest {
             (model.state.value.detailState as ScoresDetailState.Matched).entry.id shouldBe 100L
         } finally {
             server.close()
+            Dispatchers.resetMain()
         }
     }
 

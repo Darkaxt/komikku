@@ -17,6 +17,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -108,70 +111,85 @@ class ScoresPagesRenderTest {
         }
     }
 
-    private fun capture(name: String, content: @Composable () -> Unit) {
+    private fun captureAll(shots: List<Pair<String, @Composable () -> Unit>>) {
         outputDir.mkdirs()
-        composeRule.setContent(content)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("shot").captureRoboImage(File(outputDir, "$name.png"))
+        var current by mutableStateOf<@Composable () -> Unit>({})
+        composeRule.setContent { current() }
+        for ((name, content) in shots) {
+            current = content
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("shot").captureRoboImage(File(outputDir, "$name.png"))
+        }
     }
 
     @Test
     fun renderTitlePageRows() {
-        for (count in listOf(1, 3, 6)) {
-            capture("pages-row-${count}-phone-light") {
-                RenderWrapper(dark = false, widthDp = 360) {
-                    TitlePageScoresRow(
-                        entry = sampleEntry(count),
-                        enabledSites = ScoreSite.defaultOrder,
-                        onClick = {},
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
-            capture("pages-row-${count}-phone-dark") {
-                RenderWrapper(dark = true, widthDp = 360) {
-                    TitlePageScoresRow(
-                        entry = sampleEntry(count),
-                        enabledSites = ScoreSite.defaultOrder,
-                        onClick = {},
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
-            capture("pages-row-${count}-tablet-light") {
-                RenderWrapper(dark = false, widthDp = 640) {
-                    TitlePageScoresRow(
-                        entry = sampleEntry(count),
-                        enabledSites = ScoreSite.defaultOrder,
-                        onClick = {},
-                        centerAlign = true,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
-        }
-
-        capture("pages-row-6-font15") {
-            RenderWrapper(dark = false, fontScale = 1.5f, widthDp = 360) {
-                TitlePageScoresRow(
-                    entry = sampleEntry(6),
-                    enabledSites = ScoreSite.defaultOrder,
-                    onClick = {},
-                    modifier = Modifier.padding(12.dp),
+        val shots = buildList<Pair<String, @Composable () -> Unit>> {
+            for (count in listOf(1, 3, 6)) {
+                add(
+                    "pages-row-$count-phone-light" to {
+                        RenderWrapper(dark = false, widthDp = 360) {
+                            TitlePageScoresRow(
+                                entry = sampleEntry(count),
+                                enabledSites = ScoreSite.defaultOrder,
+                                onClick = {},
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    },
+                )
+                add(
+                    "pages-row-$count-phone-dark" to {
+                        RenderWrapper(dark = true, widthDp = 360) {
+                            TitlePageScoresRow(
+                                entry = sampleEntry(count),
+                                enabledSites = ScoreSite.defaultOrder,
+                                onClick = {},
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    },
+                )
+                add(
+                    "pages-row-$count-tablet-light" to {
+                        RenderWrapper(dark = false, widthDp = 640) {
+                            TitlePageScoresRow(
+                                entry = sampleEntry(count),
+                                enabledSites = ScoreSite.defaultOrder,
+                                onClick = {},
+                                centerAlign = true,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    },
                 )
             }
+            add(
+                "pages-row-6-font15" to {
+                    RenderWrapper(dark = false, fontScale = 1.5f, widthDp = 360) {
+                        TitlePageScoresRow(
+                            entry = sampleEntry(6),
+                            enabledSites = ScoreSite.defaultOrder,
+                            onClick = {},
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                },
+            )
+            add(
+                "pages-row-6-rtl" to {
+                    RenderWrapper(dark = false, rtl = true, widthDp = 360) {
+                        TitlePageScoresRow(
+                            entry = sampleEntry(6),
+                            enabledSites = ScoreSite.defaultOrder,
+                            onClick = {},
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                },
+            )
         }
-
-        capture("pages-row-6-rtl") {
-            RenderWrapper(dark = false, rtl = true, widthDp = 360) {
-                TitlePageScoresRow(
-                    entry = sampleEntry(6),
-                    enabledSites = ScoreSite.defaultOrder,
-                    onClick = {},
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
-        }
+        captureAll(shots)
     }
 
     @Test
@@ -211,25 +229,27 @@ class ScoresPagesRenderTest {
             ),
         )
 
-        for ((name, uiState) in states) {
-            capture(name) {
-                RenderWrapper(dark = false, widthDp = 380) {
-                    ScoresDialogContent(
-                        state = uiState,
-                        coverModelProvider = { _, _ -> cover },
-                        onOpenUrl = {},
-                        onTryAgain = {},
-                        onChooseAnother = {},
-                        onNoScores = {},
-                        onBackToAutomatic = {},
-                        onSearchQueryChange = {},
-                        onSubmitSearch = {},
-                        onSelectSearchResult = {},
-                        onCloseSearch = {},
-                    )
+        captureAll(
+            states.map { (name, uiState) ->
+                name to {
+                    RenderWrapper(dark = false, widthDp = 380) {
+                        ScoresDialogContent(
+                            state = uiState,
+                            coverModelProvider = { _, _ -> cover },
+                            onOpenUrl = {},
+                            onTryAgain = {},
+                            onChooseAnother = {},
+                            onNoScores = {},
+                            onBackToAutomatic = {},
+                            onSearchQueryChange = {},
+                            onSubmitSearch = {},
+                            onSelectSearchResult = {},
+                            onCloseSearch = {},
+                        )
+                    }
                 }
-            }
-        }
+            },
+        )
     }
 
     @Test
@@ -237,49 +257,51 @@ class ScoresPagesRenderTest {
         val cover = generatedCoverBitmap()
         val sites = ScoreSite.defaultOrder.map { it to true }
 
-        capture("pages-settings-with-server-on") {
-            RenderWrapper(dark = false, widthDp = 380) {
-                Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                    Text("Scores (Server configured, ON)", style = MaterialTheme.typography.titleMedium)
-                    ScoresSampleCoverSection(sampleCoverModel = cover, enabled = true)
-                    ScoresSitesOrderSection(
-                        sites = sites,
-                        enabled = true,
-                        onToggleSite = { _, _ -> },
-                        onMoveSite = { _, _ -> },
-                    )
-                }
-            }
-        }
-
-        capture("pages-settings-with-server-off") {
-            RenderWrapper(dark = false, widthDp = 380) {
-                Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                    Text("Scores (Server configured, OFF)", style = MaterialTheme.typography.titleMedium)
-                    ScoresSampleCoverSection(sampleCoverModel = cover, enabled = false)
-                    ScoresSitesOrderSection(
-                        sites = sites,
-                        enabled = false,
-                        onToggleSite = { _, _ -> },
-                        onMoveSite = { _, _ -> },
-                    )
-                }
-            }
-        }
-
-        capture("pages-settings-without-server") {
-            RenderWrapper(dark = false, widthDp = 380) {
-                Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-                    Text("Scores (No server)", style = MaterialTheme.typography.titleMedium)
-                    ScoresSampleCoverSection(sampleCoverModel = null, enabled = true)
-                    ScoresSitesOrderSection(
-                        sites = sites,
-                        enabled = true,
-                        onToggleSite = { _, _ -> },
-                        onMoveSite = { _, _ -> },
-                    )
-                }
-            }
-        }
+        captureAll(
+            listOf(
+                "pages-settings-with-server-on" to {
+                    RenderWrapper(dark = false, widthDp = 380) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                            Text("Scores (Server configured, ON)", style = MaterialTheme.typography.titleMedium)
+                            ScoresSampleCoverSection(sampleCoverModel = cover, enabled = true)
+                            ScoresSitesOrderSection(
+                                sites = sites,
+                                enabled = true,
+                                onToggleSite = { _, _ -> },
+                                onMoveSite = { _, _ -> },
+                            )
+                        }
+                    }
+                },
+                "pages-settings-with-server-off" to {
+                    RenderWrapper(dark = false, widthDp = 380) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                            Text("Scores (Server configured, OFF)", style = MaterialTheme.typography.titleMedium)
+                            ScoresSampleCoverSection(sampleCoverModel = cover, enabled = false)
+                            ScoresSitesOrderSection(
+                                sites = sites,
+                                enabled = false,
+                                onToggleSite = { _, _ -> },
+                                onMoveSite = { _, _ -> },
+                            )
+                        }
+                    }
+                },
+                "pages-settings-without-server" to {
+                    RenderWrapper(dark = false, widthDp = 380) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                            Text("Scores (No server)", style = MaterialTheme.typography.titleMedium)
+                            ScoresSampleCoverSection(sampleCoverModel = null, enabled = true)
+                            ScoresSitesOrderSection(
+                                sites = sites,
+                                enabled = true,
+                                onToggleSite = { _, _ -> },
+                                onMoveSite = { _, _ -> },
+                            )
+                        }
+                    }
+                },
+            ),
+        )
     }
 }
