@@ -22,8 +22,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.manga.model.Manga
 import java.io.File
@@ -31,6 +31,9 @@ import java.nio.file.Files
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScoresPagesUnitTest {
+
+    private fun response(code: Int, body: String = ""): MockResponse =
+        MockResponse.Builder().code(code).body(body).build()
 
     private fun testManga(id: Long = 1L, source: Long = 10L, url: String = "/manga/test", title: String = "Test Title"): Manga =
         Manga.create().copy(
@@ -84,9 +87,9 @@ class ScoresPagesUnitTest {
             val detailJson = """
                 {"id":42,"title":"Test Title","year":2022,"type":"manga","score":86.0,"ratings":[{"source":"myanimelist","value":8.6,"score":86}],"cover":"v2"}
             """.trimIndent()
-            server.enqueue(MockResponse().setResponseCode(200).setBody(matchJson))
-            server.enqueue(MockResponse().setResponseCode(200).setBody(detailJson))
-            server.enqueue(MockResponse().setResponseCode(200).setBody(detailJson))
+            server.enqueue(response(200, matchJson))
+            server.enqueue(response(200, detailJson))
+            server.enqueue(response(200, detailJson))
 
             val controller = TitlePageScoresController(repo, prefs)
             val manga = testManga()
@@ -100,7 +103,7 @@ class ScoresPagesUnitTest {
             controller.refreshOnPullToRefresh(manga) shouldBe true
             server.requestCount shouldBe 3
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -120,13 +123,13 @@ class ScoresPagesUnitTest {
                 {"id":200,"title":"Chosen Entry","year":2023,"type":"manhwa","score":91.0,"ratings":[{"source":"anilist","value":91.0,"score":91}],"cover":"c2"}
             """.trimIndent()
             // Initial load: match + refresh
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"items":[{"ref":"0","status":"matched","id":100,"title":"Initial","ratings":[{"source":"myanimelist","value":8.0,"score":80}]}]}"""))
-            server.enqueue(MockResponse().setResponseCode(200).setBody(detailJson))
+            server.enqueue(response(200, """{"items":[{"ref":"0","status":"matched","id":100,"title":"Initial","ratings":[{"source":"myanimelist","value":8.0,"score":80}]}]}"""))
+            server.enqueue(response(200, detailJson))
             // After link(200): refresh(200)
-            server.enqueue(MockResponse().setResponseCode(200).setBody(linkedJson))
+            server.enqueue(response(200, linkedJson))
             // After backToAutomatic(): match + refresh
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"items":[{"ref":"0","status":"matched","id":100,"title":"Initial","ratings":[{"source":"myanimelist","value":8.0,"score":80}]}]}"""))
-            server.enqueue(MockResponse().setResponseCode(200).setBody(detailJson))
+            server.enqueue(response(200, """{"items":[{"ref":"0","status":"matched","id":100,"title":"Initial","ratings":[{"source":"myanimelist","value":8.0,"score":80}]}]}"""))
+            server.enqueue(response(200, detailJson))
 
             val model = ScoresDialogScreenModel(
                 mangaId = manga.id,
@@ -163,7 +166,7 @@ class ScoresPagesUnitTest {
             model.state.value.hasOverride shouldBe false
             (model.state.value.detailState as ScoresDetailState.Matched).entry.id shouldBe 100L
         } finally {
-            server.shutdown()
+            server.close()
         }
     }
 
@@ -181,18 +184,18 @@ class ScoresPagesUnitTest {
             runScoresConnectionTest(repo, baseUrl, "") shouldBe ScoresTestResult.NotConfigured
 
             // Success (even with spaces and trailing slash)
-            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"valid":true}"""))
+            server.enqueue(response(200, """{"valid":true}"""))
             runScoresConnectionTest(repo, "  $baseUrl/  ", "good-key") shouldBe ScoresTestResult.Success
 
             // Wrong key
-            server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"forbidden"}"""))
+            server.enqueue(response(403, """{"error":"forbidden"}"""))
             runScoresConnectionTest(repo, baseUrl, "bad-key") shouldBe ScoresTestResult.WrongKey
 
             // Unreachable (server 500)
-            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(response(500))
             runScoresConnectionTest(repo, baseUrl, "good-key") shouldBe ScoresTestResult.Unreachable
         } finally {
-            server.shutdown()
+            server.close()
         }
 
         // HTTP public host warning
