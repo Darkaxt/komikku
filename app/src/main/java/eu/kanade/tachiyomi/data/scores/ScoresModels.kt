@@ -176,13 +176,18 @@ data class ScoreServer(
     override fun toString(): String = "ScoreServer(address=$address)"
 }
 
+/** The server that is used now, with a [number] that rises with every other one and says nothing about it. */
+internal data class ScoresConnection(val number: Long, val server: ScoreServer?)
+
 data class RatedCoverModel(
     val ratedUrl: String,
 )
 
+/** @param wasSent false when the request was refused here, which says nothing about the server */
 class ScoresException(
     message: String,
     val httpCode: Int? = null,
     val isAuthError: Boolean = false,
     val isRateLimited: Boolean = false,
+    val wasSent: Boolean = true,
 ) : IOException(message)

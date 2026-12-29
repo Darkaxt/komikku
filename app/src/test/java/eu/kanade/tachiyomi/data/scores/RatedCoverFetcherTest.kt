@@ -107,9 +107,9 @@ class RatedCoverFetcherTest {
     private fun cover(color: Int, maxAge: Int = DAY, etag: String = "\"$color\"") =
         response(maxAge, etag).body(picture(color)).build()
 
-    private fun load() = runBlocking {
+    private fun load(address: String = server.url("/").toString()) = runBlocking {
         val request = ImageRequest.Builder(context)
-            .data(RatedCoverModel(server.url("/-/mangabaka/rating-order/1.jpg?v=a").toString()))
+            .data(RatedCoverModel("$address-/mangabaka/rating-order/1.jpg?v=a"))
             .allowHardware(false)
             .build()
         imageLoader.execute(request)
@@ -224,6 +224,13 @@ class RatedCoverFetcherTest {
         answer = cover(Color.RED).newBuilder().onResponseBody(SocketEffect.CloseSocket()).build()
         load().shouldBeInstanceOf<ErrorResult>()
         repository.isBackingOff() shouldBe true
+    }
+
+    @Test
+    fun `a picture of the server that was used before starts no rest of this one`() {
+        load("https://before.example.org/").shouldBeInstanceOf<ErrorResult>()
+        requests shouldHaveSize 0
+        repository.isBackingOff() shouldBe false
     }
 
     private companion object {

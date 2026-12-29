@@ -62,10 +62,15 @@ class ScoresClient private constructor(
     val isConfigured: Boolean
         get() = serverProvider() != null
 
-    suspend fun match(items: List<MatchRequestItem>): Map<String, ScoreEntry> {
+    // Address and key always come from one [ScoreServer], which callers that depend on which one it is pass themselves
+
+    suspend fun match(
+        items: List<MatchRequestItem>,
+        server: ScoreServer? = serverProvider(),
+    ): Map<String, ScoreEntry> {
         if (items.isEmpty()) return emptyMap()
         require(items.size <= MAX_BATCH_SIZE) { "Batch size exceeds $MAX_BATCH_SIZE" }
-        val (base, key) = requireCredentials()
+        val (base, key) = credentialsOf(server)
         val expectedRefs = items.mapTo(HashSet(items.size)) { it.ref }
         val payload = buildJsonObject {
             put(
@@ -116,8 +121,8 @@ class ScoresClient private constructor(
         return result
     }
 
-    suspend fun refresh(mangabakaId: Long): ScoreEntry? {
-        val (base, key) = requireCredentials()
+    suspend fun refresh(mangabakaId: Long, server: ScoreServer? = serverProvider()): ScoreEntry? {
+        val (base, key) = credentialsOf(server)
         val request = Request.Builder()
             .url("$base/mangabaka/manga/$mangabakaId/?refresh=true")
             .header(HEADER_API_KEY, key)
@@ -127,8 +132,12 @@ class ScoresClient private constructor(
         return parseDetailEntry(root)
     }
 
-    suspend fun search(query: String, limit: Int = 20): List<ScoreSearchResult> {
-        val (base, key) = requireCredentials()
+    suspend fun search(
+        query: String,
+        limit: Int = 20,
+        server: ScoreServer? = serverProvider(),
+    ): List<ScoreSearchResult> {
+        val (base, key) = credentialsOf(server)
         val baseUrl = base.toHttpUrlOrNull() ?: throw ScoresException(NOT_CONFIGURED)
         val url = baseUrl.newBuilder()
             .addPathSegment("search")
@@ -190,12 +199,16 @@ class ScoresClient private constructor(
      * (scheme, host, port) does not match the configured server address so the API key
      * is never sent elsewhere.
      */
-    suspend fun fetchRatedCover(ratedUrl: String, etag: String? = null): Response {
-        val (base, key) = requireCredentials()
+    suspend fun fetchRatedCover(
+        ratedUrl: String,
+        etag: String? = null,
+        server: ScoreServer? = serverProvider(),
+    ): Response {
+        val (base, key) = credentialsOf(server)
         val baseHttp = base.toHttpUrlOrNull() ?: throw ScoresException(NOT_CONFIGURED)
-        val targetHttp = ratedUrl.toHttpUrlOrNull() ?: throw ScoresException("invalid cover url")
+        val targetHttp = ratedUrl.toHttpUrlOrNull() ?: throw ScoresException("invalid cover url", wasSent = false)
         if (!isUnderBaseUrl(baseHttp, targetHttp, ratedUrl)) {
-            throw ScoresException("refused non-server cover url")
+            throw ScoresException("refused non-server cover url", wasSent = false)
         }
         val cleanEtag = etag?.takeIf { it.isNotBlank() }
         val requestBuilder = Request.Builder()
@@ -221,11 +234,10 @@ class ScoresClient private constructor(
         return response
     }
 
-    private fun requireCredentials(): Pair<String, String> {
-        val server = serverProvider() ?: throw ScoresException(NOT_CONFIGURED)
-        val base = normalizeAddress(server.address) ?: throw ScoresException(NOT_CONFIGURED)
-        val key = server.apiKey.trim()
-        if (key.isEmpty()) throw ScoresException(NOT_CONFIGURED)
+    private fun credentialsOf(server: ScoreServer?): Pair<String, String> {
+        val base = server?.let { normalizeAddress(it.address) }
+        val key = server?.apiKey?.trim().orEmpty()
+        if (base == null || key.isEmpty()) throw ScoresException(NOT_CONFIGURED, wasSent = false)
         if (!isHeaderSafe(key)) {
             throw ScoresException("invalid api key", httpCode = 403, isAuthError = true)
         }

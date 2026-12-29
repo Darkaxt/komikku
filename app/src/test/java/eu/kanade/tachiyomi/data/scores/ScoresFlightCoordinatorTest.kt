@@ -25,7 +25,7 @@ class ScoresFlightCoordinatorTest {
             isActive = { true },
             isBackingOff = { false },
             ensureBackoffWakeTimer = {},
-            currentConfiguration = { 0L },
+            currentConnection = { ScoresConnection(0L, ScoreServer("https://a.example.org", "key")) },
             currentAutoGeneration = { 0L },
             bestSlotQuery = queries::get,
             executeBatch = { batch ->

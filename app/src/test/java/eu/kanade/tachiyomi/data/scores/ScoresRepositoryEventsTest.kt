@@ -68,29 +68,31 @@ class ScoresRepositoryEventsTest {
         private val fromDialog = HashSet<Long>()
         private val problems = mutableListOf<String>()
 
+        /** Every server there was, as host and key. */
+        private val servers = hashSetOf("a.example.org" to "key")
+
         init {
             server.answer = ::answer
             server.questions.clear()
         }
 
-        // The server: tracker 11 and 12 are of title 1, link 15 too, and 16 is a link it does not know
+        // The server: tracker 11 and 12 are of title 1, link 15 too, and 16 is a link it does not know. It has another
+        // entry for every combination of trackers
 
         private fun titleOf(identity: String): Long =
-            identity.substringAfter(':').let { it.toLongOrNull()?.div(10) ?: it.substringAfter(' ').toLong() }
+            if (isLink(identity)) identity.substringAfter(':').toLong() / 10 else IDENTITIES.getValue(identity)
 
-        private fun isKnown(identity: String) = !(identity.startsWith("link:") && identity.endsWith("6"))
+        private fun isLink(identity: String) = identity.startsWith("link:")
+
+        private fun isKnown(identity: String) = !(isLink(identity) && identity.endsWith("6"))
 
         private fun idOf(identity: String): Long {
-            if (identity.startsWith("link:")) return identity.substringAfter(':').toLong()
-            val number = identity.substringAfter(':').toLongOrNull() ?: (titleOf(identity) * 10)
-            return number * 1_000 + (versions[identity] ?: 0)
+            if (isLink(identity)) return identity.substringAfter(':').toLong()
+            return (IDENTITIES.keys.indexOf(identity) + 1) * 1_000L + (versions[identity] ?: 0)
         }
 
-        private fun identityOf(id: Long): String = when {
-            id < 1_000 -> "link:$id"
-            id / 1_000 % 10 == 0L -> "title:Title ${id / 10_000}"
-            else -> "tracker:${id / 1_000}"
-        }
+        private fun identityOf(id: Long): String =
+            if (id < 1_000) "link:$id" else IDENTITIES.keys.elementAt((id / 1_000).toInt() - 1)
 
         private fun answer(question: ScoresQuestion): ScoresReply {
             val identities = question.id?.let { listOf(identityOf(it)) } ?: question.items.map { nameOf(it) }
@@ -99,6 +101,7 @@ class ScoresRepositoryEventsTest {
                 if (!preferences.enabled.get()) problems += "asked while off: $question"
                 if (repository.isBackingOff()) problems += "asked while resting: $question"
             }
+            if (question.host to question.key !in servers) problems += "${question.host} got the key of another"
             val asked = Asked()
             identities.forEach { lastAsked["${question.host}/$it"] = asked }
             val answered = mood
@@ -129,10 +132,10 @@ class ScoresRepositoryEventsTest {
         private fun identityOf(manga: Manga): String? = when (val override = bed.overrides.get(keyOf(manga))) {
             is ScoreOverride.Link -> "link:${override.mangabakaId}"
             is ScoreOverride.Suppress -> null
-            null -> tracked[manga.id]?.let { "tracker:$it" } ?: "title:Title ${manga.id}"
+            null -> tracked[manga.id] ?: "title:Title ${manga.id}"
         }
 
-        private val tracked = HashMap<Long, Long?>()
+        private val tracked = HashMap<Long, String?>()
 
         // The events
 
@@ -141,7 +144,7 @@ class ScoresRepositoryEventsTest {
         private fun event() {
             val id = random.nextLong(1, 4)
             val manga = manga(id, author = "Author".takeIf { random.nextBoolean() })
-            when (random.nextInt(24)) {
+            when (random.nextInt(26)) {
                 0, 1, 2 -> note("open $id by ${manga.author}") { visible += Visible(manga, bed.open(manga)) }
                 3 -> visible.randomOrNull(random)?.let {
                     note("close ${it.manga.id}") {
@@ -160,10 +163,11 @@ class ScoresRepositoryEventsTest {
                 7, 8 -> note("open dialog of $id") { openDialog(manga) }
                 9 -> dialogs.removeFirstOrNull()?.let { (of, job) -> note("close dialog of ${of.id}") { job.cancel() } }
                 10, 11 -> {
-                    val tracker = listOf(null, id * 10 + 1, id * 10 + 2).random(random)
-                    note("track $id as $tracker") {
-                        tracked[id] = tracker
-                        bed.track(manga, tracker)
+                    val anilist = listOf(null, id * 10 + 1, id * 10 + 2).random(random)
+                    val mal = listOf(null, id * 10 + 3).random(random)
+                    note("track $id as ${trackedAs(anilist, mal)}") {
+                        tracked[id] = trackedAs(anilist, mal)
+                        bed.track(manga, anilist, mal)
                     }
                 }
                 12 -> {
@@ -175,11 +179,11 @@ class ScoresRepositoryEventsTest {
                 15 -> note("off") { preferences.enabled.set(false) }
                 16 -> note("on") { preferences.enabled.set(true) }
                 17 -> note("another key") {
-                    preferences.setServer(preferences.serverAddress.get(), "key ${++keys}")
+                    use(preferences.serverAddress.get(), "key ${++keys}")
                 }
                 18 -> {
                     val address = ADDRESSES.random(random)
-                    note("server $address") { preferences.setServer(address, "key") }
+                    note("server $address") { use(address, "key of $address") }
                 }
                 19, 20 -> {
                     mood = if (random.nextBoolean()) Mood.GOOD else Mood.entries.random(random)
@@ -187,11 +191,20 @@ class ScoresRepositoryEventsTest {
                     note("server is $mood after $latency") {}
                 }
                 21 -> {
-                    val identity = "title:Title $id".takeIf { random.nextBoolean() } ?: "tracker:${id * 10 + 1}"
+                    val identity = IDENTITIES.filterValues { it == id }.keys.random(random)
                     note("$identity gets another entry") { versions[identity] = (versions[identity] ?: 0) + 1 }
                 }
                 22 -> note("cover") { loadCover(succeeds = random.nextBoolean()) }
                 23 -> note("online again") { repository.onConnectivityRestored() }
+                24, 25 -> {
+                    val address = ADDRESSES.random(random)
+                    val reads = random.nextInt(40)
+                    note("server $address in $reads reads") {
+                        bed.afterReads(reads) {
+                            note("server $address, while somebody reads") { use(address, "key of $address") }
+                        }
+                    }
+                }
             }
             when (random.nextInt(8)) {
                 0, 1 -> Unit
@@ -207,6 +220,11 @@ class ScoresRepositoryEventsTest {
         private fun note(what: String, action: () -> Unit) {
             log += "${scheduler.currentTime} $what"
             action()
+        }
+
+        private fun use(address: String, key: String) {
+            servers += address.substringAfter("://") to key
+            preferences.setServer(address, key)
         }
 
         private fun pass(millis: Long) {
@@ -246,8 +264,19 @@ class ScoresRepositoryEventsTest {
             latency = 10L
             log += "${scheduler.currentTime} everything finishes"
             bed.advance(4 * ScoresRepository.DEFAULT_MAX_BACKOFF_MILLIS)
+            bed.ignoreReads()
+            bed.advance(4 * ScoresRepository.DEFAULT_MAX_BACKOFF_MILLIS)
             verify()
             bed.scope.cancel()
+        }
+
+        /** Whether [shown] was found by the title, or by some of the ids of [meant] and no other. */
+        private fun isLessCertain(shown: String, meant: String): Boolean {
+            val (host, identity) = shown.split('/')
+            val (meantHost, meantIdentity) = meant.split('/')
+            if (host != meantHost || isLink(identity) || isLink(meantIdentity)) return false
+            fun idsIn(name: String) = if (name.startsWith("title:")) emptySet() else name.split('+').toSet()
+            return titleOf(identity) == titleOf(meantIdentity) && idsIn(meantIdentity).containsAll(idsIn(identity))
         }
 
         private fun verify() {
@@ -267,9 +296,10 @@ class ScoresRepositoryEventsTest {
                 } else if (identity == null || !isKnown(identity)) {
                     check(shown?.id == null) { "$name shows $shown" }
                 } else if (shown?.title != "$host/$identity") {
-                    // What was found by title stays until the ids that are now known have an answer
-                    val isLessCertain = identity.startsWith("tracker:") && shown?.title == "$host/title:${title.manga.title}"
-                    check(shown?.id == null || isLessCertain) { "$name shows ${shown?.title}" }
+                    // What was found when less was known stays until all ids that are now known have an answer
+                    check(shown?.id == null || isLessCertain(shown.title!!, "$host/$identity")) {
+                        "$name shows ${shown?.title}"
+                    }
                     // An error of the server that starts no rest is the end of it, until the title is opened again
                     val last = lastAsked["$host/$identity"]?.answered
                     check(last == Mood.ERROR) { "$name shows ${shown?.title}, the last answer was $last" }
@@ -281,6 +311,13 @@ class ScoresRepositoryEventsTest {
     private companion object {
         const val SEQUENCES = 1_000
         const val EVENTS = 30
+
+        /** What a title without a link can mean, and which title that is. */
+        val IDENTITIES: Map<String, Long> = (1L..3L).flatMap { id ->
+            listOf(null, id * 10 + 1, id * 10 + 2).flatMap { anilist ->
+                listOf(null, id * 10 + 3).map { mal -> (trackedAs(anilist, mal) ?: "title:Title $id") to id }
+            }
+        }.toMap()
         val ADDRESSES = listOf("https://a.example.org", "https://a.example.org", "https://b.example.org", "")
     }
 }

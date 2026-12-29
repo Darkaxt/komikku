@@ -27,6 +27,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.track.model.Track
 import java.io.File
@@ -35,6 +37,7 @@ import java.net.SocketTimeoutException
 /** What a request asks: the items of a `/match`, or the entry with [id]. */
 internal class ScoresQuestion(request: Request) {
     val host: String = request.url.host
+    val key: String? = request.header(ScoresClient.HEADER_API_KEY)
     val id: Long? = request.url.pathSegments.last { it.isNotEmpty() }.toLongOrNull()
     val items: List<JsonObject> = request.body?.let { body ->
         val text = Buffer().also(body::writeTo).readUtf8()
@@ -44,13 +47,16 @@ internal class ScoresQuestion(request: Request) {
     override fun toString() = if (id != null) "GET $id" else "MATCH ${items.map(::nameOf)}"
 }
 
-/** "link:5", "tracker:222" or "title:Some title". */
+/** "link:5", "tracker:222" for AniList, "mal:333", "tracker:222+mal:333" or "title:Some title". */
 internal fun nameOf(item: JsonObject): String {
     val ids = item["ids"]?.jsonObject
     ids?.get("mangabaka")?.let { return "link:${it.jsonPrimitive.content}" }
-    ids?.get("anilist")?.let { return "tracker:${it.jsonPrimitive.content}" }
-    return "title:${item["title"]?.jsonPrimitive?.contentOrNull}"
+    fun id(name: String) = ids?.get(name)?.jsonPrimitive?.content?.toLong()
+    return trackedAs(id("anilist"), id("mal")) ?: "title:${item["title"]?.jsonPrimitive?.contentOrNull}"
 }
+
+internal fun trackedAs(anilistId: Long?, malId: Long?): String? =
+    listOfNotNull(anilistId?.let { "tracker:$it" }, malId?.let { "mal:$it" }).joinToString("+").ifEmpty { null }
 
 /** @param before what the answer waits for, in virtual time */
 internal class ScoresReply(
@@ -132,6 +138,52 @@ internal class FakeScoresServer {
     }
 }
 
+/** Runs [beforeRead] before anybody looks at a setting. Address, key and confirmation are read as one. */
+internal class WatchedPreferenceStore : PreferenceStore {
+    private val store = InMemoryPreferenceStore()
+    var beforeRead: () -> Unit = {}
+
+    private inner class Watched<T>(private val preference: Preference<T>) : Preference<T> by preference {
+        override fun get(): T {
+            if (key() !in READ_WITH_THE_ADDRESS) beforeRead()
+            return preference.get()
+        }
+    }
+
+    override fun getString(key: String, defaultValue: String): Preference<String> =
+        Watched(store.getString(key, defaultValue))
+
+    override fun getLong(key: String, defaultValue: Long) = store.getLong(key, defaultValue)
+    override fun getInt(key: String, defaultValue: Int) = store.getInt(key, defaultValue)
+    override fun getFloat(key: String, defaultValue: Float) = store.getFloat(key, defaultValue)
+
+    override fun getBoolean(key: String, defaultValue: Boolean): Preference<Boolean> =
+        Watched(store.getBoolean(key, defaultValue))
+
+    override fun getStringSet(key: String, defaultValue: Set<String>) = store.getStringSet(key, defaultValue)
+
+    override fun <T> getObjectFromString(
+        key: String,
+        defaultValue: T,
+        serializer: (T) -> String,
+        deserializer: (String) -> T,
+    ): Preference<T> = store.getObjectFromString(key, defaultValue, serializer, deserializer)
+
+    override fun <T> getObjectFromInt(
+        key: String,
+        defaultValue: T,
+        serializer: (T) -> Int,
+        deserializer: (Int) -> T,
+    ): Preference<T> = store.getObjectFromInt(key, defaultValue, serializer, deserializer)
+
+    override fun getAll(): Map<String, *> = store.getAll()
+
+    private companion object {
+        val READ_WITH_THE_ADDRESS =
+            listOf("scores_api_key", "scores_confirmed_server").map { Preference.privateKey(it) }
+    }
+}
+
 /** A real repository with its own preferences and cache, on a virtual clock. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ScoresTestBed(
@@ -142,7 +194,8 @@ internal class ScoresTestBed(
 ) {
     val dispatcher: CoroutineDispatcher = StandardTestDispatcher(scheduler)
     val scope = CoroutineScope(dispatcher + SupervisorJob())
-    val preferences = ScoresPreferences(InMemoryPreferenceStore()).apply { setServer(ADDRESS, "key") }
+    private val settings = WatchedPreferenceStore()
+    val preferences = ScoresPreferences(settings).apply { setServer(ADDRESS, "key") }
     val overrides = ScoreOverridesStore(preferences)
     val cache = ScoresDiskCache(File(folder, "scores.json"), clock = scheduler::currentTime)
     private val tracks = HashMap<Long, MutableStateFlow<List<Track>>>()
@@ -172,8 +225,21 @@ internal class ScoresTestBed(
     private fun tracksOf(mangaId: Long) = tracks.getOrPut(mangaId) { MutableStateFlow(emptyList()) }
 
     /** What the tracking sheet does. Null removes the tracker. */
-    fun track(manga: Manga, anilistId: Long?) {
-        tracksOf(manga.id).value = listOfNotNull(anilistId?.let { anilistTrack(manga.id, it) })
+    fun track(manga: Manga, anilistId: Long?, malId: Long? = null) {
+        tracksOf(manga.id).value = listOfNotNull(
+            anilistId?.let { trackOf(manga.id, TrackerManager.ANILIST, it) },
+            malId?.let { trackOf(manga.id, ScoreQueryResolver.TRACKER_MAL, it) },
+        )
+    }
+
+    /** Does [action] once, in the middle of whoever looks at a setting after [reads] others have. */
+    fun afterReads(reads: Int, action: () -> Unit) {
+        var left = reads
+        settings.beforeRead = { if (left-- == 0) action() }
+    }
+
+    fun ignoreReads() {
+        settings.beforeRead = {}
     }
 
     /** Collects like a screen does, until its job ends. */
@@ -207,10 +273,10 @@ internal class ScoresTestBed(
 
         fun keyOf(manga: Manga) = ScoreKey(manga.source, manga.url)
 
-        private fun anilistTrack(mangaId: Long, remoteId: Long) = Track(
+        private fun trackOf(mangaId: Long, trackerId: Long, remoteId: Long) = Track(
             id = 1L,
             mangaId = mangaId,
-            trackerId = TrackerManager.ANILIST,
+            trackerId = trackerId,
             remoteId = remoteId,
             libraryId = null,
             title = "",

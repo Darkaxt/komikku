@@ -93,7 +93,13 @@ class ScoresRepository(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher + exceptionHandler)
     private val activeSlots = ConcurrentHashMap<String, ObserverSlot>()
 
-    private val configState = MutableStateFlow(0L)
+    /**
+     * Changes only under [writeLock], together with the cache and what is on screen. Everything else goes by this and
+     * not by the preferences, which may already have another server: a change is then on its way.
+     */
+    @Volatile
+    private var connection = ScoresConnection(0L, preferences.server())
+    private val configState = MutableStateFlow(connection.number)
     val configurationFlow: StateFlow<Long> = configState.asStateFlow()
 
     private val automaticGeneration = AtomicLong(0L)
@@ -106,11 +112,6 @@ class ScoresRepository(
     internal val openOrderRecords: Int
         get() = order.size
 
-    private val serverLock = Any()
-
-    @Volatile
-    private var lastServer: ScoreServer? = preferences.server()
-
     private val correctionLock = Any()
     private var lastCorrectionJob: Job? = null
 
@@ -119,7 +120,7 @@ class ScoresRepository(
         initialBackoffMillis = initialBackoffMillis,
         maxBackoffMillis = maxBackoffMillis,
         clock = clock,
-        currentGeneration = configState::value,
+        currentGeneration = { connection.number },
         hasActiveObservers = { activeSlots.isNotEmpty() },
         onWake = ::requeueActiveObservers,
     )
@@ -128,10 +129,10 @@ class ScoresRepository(
         scope = scope,
         batchWindowMillis = batchWindowMillis,
         order = order,
-        isActive = preferences::isActive,
+        isActive = ::isActive,
         isBackingOff = backoff::isBackingOff,
         ensureBackoffWakeTimer = backoff::ensureWakeTimer,
-        currentConfiguration = configState::value,
+        currentConnection = { connection },
         currentAutoGeneration = automaticGeneration::get,
         bestSlotQuery = { activeSlots[it]?.bestQuery() },
         executeBatch = { lookup.executeBatch(it) },
@@ -163,9 +164,9 @@ class ScoresRepository(
 
     init {
         scope.launch {
-            preferences.serverChanges().collect { newServer ->
+            preferences.serverChanges().collect {
                 try {
-                    onServerChanged(newServer, forceIncrement = false)
+                    onServerChanged(forceIncrement = false)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -260,7 +261,7 @@ class ScoresRepository(
         try {
             val query = synchronized(writeLock) {
                 val best = slot.bestQuery() ?: return
-                ensureCacheForCurrentServerLocked()
+                if (!openCacheLocked()) return
                 val cached = diskCache.get(cacheKey)
                 if (cached == null) {
                     if (slot.state.value?.status != ScoreStatus.NONE) slot.state.value = null
@@ -285,11 +286,11 @@ class ScoresRepository(
      * Used to populate the title page's initial state so remembered scores appear on the first frame.
      */
     suspend fun cachedEntry(manga: Manga): ScoreEntry? = withContext(dispatcher) {
-        if (!preferences.isActive()) return@withContext null
+        if (!isActive()) return@withContext null
         val query = queryResolver.resolve(manga)
         if (query.suppressed) return@withContext null
         synchronized(writeLock) {
-            ensureCacheForCurrentServerLocked()
+            if (!openCacheLocked()) return@withContext null
             val cached = diskCache.get(query.key.serialize()) ?: return@withContext null
             if (!diskCache.isCompatibleWith(cached, query)) return@withContext null
             cached.entry
@@ -310,10 +311,10 @@ class ScoresRepository(
      * scores are switched off or resting) and returns the real outcome instead of swallowing errors.
      */
     suspend fun loadForDialog(manga: Manga): DialogLookupResult = withContext(dispatcher) {
-        if (!preferences.isConfigured()) return@withContext DialogLookupResult.Unreachable
+        if (connection.server == null) return@withContext DialogLookupResult.Unreachable
         val query = queryResolver.resolve(manga)
         if (query.suppressed) return@withContext DialogLookupResult.Suppressed
-        synchronized(writeLock) { ensureCacheForCurrentServerLocked() }
+        synchronized(writeLock) { openCacheLocked() }
         tellObservers(query)
 
         try {
@@ -337,24 +338,24 @@ class ScoresRepository(
      * Automatic refresh of an opened title with `refresh=true`, respecting backoff and enabled state.
      */
     suspend fun refresh(manga: Manga): ScoreEntry? = withContext(dispatcher) {
-        if (!preferences.isActive()) return@withContext null
+        if (!isActive()) return@withContext null
         val query = queryResolver.resolve(manga)
         refreshResolved(query)
     }
 
     suspend fun refresh(query: ScoreQuery): ScoreEntry? = withContext(dispatcher) {
-        if (!preferences.isActive()) return@withContext null
+        if (!isActive()) return@withContext null
         val effective = applyOverride(query, overrides.get(query.key))
         refreshResolved(effective)
     }
 
     private suspend fun refreshResolved(query: ScoreQuery): ScoreEntry? {
-        if (!preferences.isActive() || query.suppressed) return null
+        if (!isActive() || query.suppressed) return null
         if (isBackingOff()) {
             backoff.ensureWakeTimer()
             return null
         }
-        synchronized(writeLock) { ensureCacheForCurrentServerLocked() }
+        synchronized(writeLock) { openCacheLocked() }
         tellObservers(query)
 
         return try {
@@ -380,11 +381,10 @@ class ScoresRepository(
     }
 
     suspend fun search(query: String, limit: Int = 20): List<ScoreSearchResult> = withContext(dispatcher) {
-        if (!preferences.isConfigured()) return@withContext emptyList()
-        val config = configState.value
-        val results = client.search(query, limit)
-        if (configState.value != config || preferences.server() != lastServer) return@withContext emptyList()
-        results
+        val asked = connection
+        if (asked.server == null) return@withContext emptyList()
+        val results = client.search(query, limit, asked.server)
+        if (connection == asked) results else emptyList()
     }
 
     suspend fun testConnection(): Boolean = withContext(dispatcher) {
@@ -439,7 +439,11 @@ class ScoresRepository(
         deferred.await()
     }
 
-    fun configuration(): Long = configState.value
+    fun configuration(): Long = connection.number
+
+    internal fun connection(): ScoresConnection = connection
+
+    private fun isActive(): Boolean = connection.server != null && preferences.enabled.get()
 
     fun isBackingOff(): Boolean = backoff.isBackingOff()
 
@@ -459,7 +463,7 @@ class ScoresRepository(
     }
 
     fun onServerConfigChanged() {
-        onServerChanged(preferences.server(), forceIncrement = true)
+        onServerChanged(forceIncrement = true)
     }
 
     fun onConnectivityRestored() {
@@ -467,30 +471,27 @@ class ScoresRepository(
         requeueActiveObservers()
     }
 
-    private fun onServerChanged(newServer: ScoreServer?, forceIncrement: Boolean) {
-        val addressChanged: Boolean
-        synchronized(serverLock) {
-            if (!forceIncrement && newServer == lastServer) return
-            addressChanged = lastServer?.address != newServer?.address
-            lastServer = newServer
-            // Whoever sees the new number no longer meets the rest of the old server, which can't start one any more
-            backoff.reset { configState.update { it + 1L } }
-        }
-        flights.clearPending()
-        if (addressChanged) {
-            synchronized(writeLock) {
-                if (newServer != null) {
-                    diskCache.ensureServerAddress(newServer.address)
-                }
-                val clearedValue = if (newServer != null) ScoreEntry(status = ScoreStatus.NONE) else null
+    private fun onServerChanged(forceIncrement: Boolean) {
+        synchronized(writeLock) {
+            val old = connection
+            val new = ScoresConnection(old.number + 1L, preferences.server())
+            if (!forceIncrement && new.server == old.server) return
+            // Whoever sees the new number no longer meets the answers or the rest of the old server, which can't start
+            // one any more
+            val hasServer = openCacheLocked(new.server)
+            backoff.reset {
+                connection = new
+                configState.value = new.number
+            }
+            if (new.server?.address != old.server?.address) {
+                val clearedValue = if (hasServer) ScoreEntry(status = ScoreStatus.NONE) else null
                 for (slot in activeSlots.values) {
                     slot.state.value = clearedValue
                 }
             }
         }
-        if (newServer != null && preferences.enabled.get()) {
-            requeueActiveObservers()
-        }
+        flights.clearPending()
+        requeueActiveObservers()
     }
 
     private fun onEnabledChanged(enabled: Boolean) {
@@ -503,22 +504,24 @@ class ScoresRepository(
         }
     }
 
-    private fun ensureCacheForCurrentServerLocked() {
-        val normalized = preferences.server()?.address ?: return
-        diskCache.ensureServerAddress(normalized)
+    /** Leaves nothing of another server in the cache. False without a server. */
+    private fun openCacheLocked(server: ScoreServer? = connection.server): Boolean {
+        if (server == null) return false
+        diskCache.ensureServerAddress(server.address)
+        return true
     }
 
     private fun requeueActiveObservers() {
-        if (!preferences.isActive() || activeSlots.isEmpty()) return
+        if (!isActive() || activeSlots.isEmpty()) return
         scope.launch {
             for ((cacheKey, _) in activeSlots) catchUp(cacheKey)
         }
     }
 
     private fun isStillCurrent(request: ScoreRequest): Boolean {
-        if (configState.value != request.configuration || preferences.server() != lastServer) return false
+        if (connection != request.connection) return false
         if (!request.isExplicit &&
-            (automaticGeneration.get() != request.autoGeneration || !preferences.isActive())
+            (automaticGeneration.get() != request.autoGeneration || !isActive())
         ) {
             return false
         }
@@ -545,7 +548,7 @@ class ScoresRepository(
         synchronized(writeLock) {
             val written = answers.filter { (request, _) -> claimLocked(request) }
             if (written.isEmpty()) return
-            ensureCacheForCurrentServerLocked()
+            openCacheLocked()
             diskCache.putAll(written.associate { (request, entry) -> request.cacheKey to (entry to request.query) })
             for ((request, entry) in written) {
                 activeSlots[request.cacheKey]?.state?.value = entry

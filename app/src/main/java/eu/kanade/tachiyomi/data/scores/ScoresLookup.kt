@@ -6,7 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 /** One title that is asked for, with what was valid when it began. */
 internal class ScoreRequest(
     val query: ScoreQuery,
-    val configuration: Long,
+    val connection: ScoresConnection,
     val autoGeneration: Long,
     val seq: Long,
     val startedByDialog: Boolean = false,
@@ -93,7 +93,9 @@ internal class ScoresLookup(
     }
 
     /** Null when the server has no such entry. */
-    private suspend fun refresh(request: ScoreRequest, id: Long): ScoreEntry? = ask(request) { client.refresh(id) }
+    private suspend fun refresh(request: ScoreRequest, id: Long): ScoreEntry? = ask(request) {
+        client.refresh(id, request.connection.server)
+    }
 
     private suspend fun matchShared(request: ScoreRequest): ScoreEntry {
         val matched = try {
@@ -112,7 +114,7 @@ internal class ScoresLookup(
     }
 
     private suspend fun matchOnce(request: ScoreRequest, useFallbackTitle: Boolean): ScoreEntry = ask(request) {
-        client.match(listOf(buildMatchItem("0", request.query, useFallbackTitle)))["0"]
+        client.match(listOf(buildMatchItem("0", request.query, useFallbackTitle)), request.connection.server)["0"]
             ?: throw ScoresException("unexpected answer")
     }
 
@@ -121,7 +123,7 @@ internal class ScoresLookup(
         val startedAt = clock()
         val answer = question()
         if (!isStillCurrent(request)) throw StaleLookupException()
-        onSuccess(request.configuration, startedAt)
+        onSuccess(request.connection.number, startedAt)
         return answer
     }
 
@@ -160,22 +162,23 @@ internal class ScoresLookup(
 
     /** Null when there was no usable answer. */
     private suspend fun matchAll(batch: List<BatchItem>, useFallbackTitle: Boolean): List<ScoreEntry>? {
-        val configuration = batch.first().request.configuration
+        val connection = batch.first().request.connection
         val startedAt = clock()
         val answers = try {
             client.match(
                 batch.mapIndexed { index, item ->
                     buildMatchItem(index.toString(), item.request.query, useFallbackTitle)
                 },
+                connection.server,
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             batch.forEach { it.answer.completeExceptionally(e) }
-            onFailure(configuration, startedAt, e)
+            onFailure(connection.number, startedAt, e)
             return null
         }
-        onSuccess(configuration, startedAt)
+        onSuccess(connection.number, startedAt)
         return batch.indices.map { answers[it.toString()] ?: throw ScoresException("unexpected answer") }
     }
 

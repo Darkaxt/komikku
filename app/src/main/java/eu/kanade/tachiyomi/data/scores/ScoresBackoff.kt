@@ -118,6 +118,6 @@ internal class ScoresBackoff(
 private val BACKOFF_HTTP_CODES = setOf(401, 403, 429, 503)
 
 internal fun isBackoffFailure(error: Throwable): Boolean = when (error) {
-    is ScoresException -> error.httpCode == null || error.httpCode in BACKOFF_HTTP_CODES
+    is ScoresException -> error.wasSent && (error.httpCode == null || error.httpCode in BACKOFF_HTTP_CODES)
     else -> true
 }

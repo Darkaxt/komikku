@@ -24,7 +24,7 @@ internal class ScoresFlightCoordinator(
     private val isActive: () -> Boolean,
     private val isBackingOff: () -> Boolean,
     private val ensureBackoffWakeTimer: () -> Unit,
-    private val currentConfiguration: () -> Long,
+    private val currentConnection: () -> ScoresConnection,
     private val currentAutoGeneration: () -> Long,
     private val bestSlotQuery: (cacheKey: String) -> ScoreQuery?,
     private val executeBatch: suspend (batch: List<BatchItem>) -> Unit,
@@ -33,7 +33,7 @@ internal class ScoresFlightCoordinator(
     private val onFailure: (configuration: Long, startedAt: Long, error: Throwable) -> Unit,
     private val clock: () -> Long,
 ) {
-    private data class FlightKey(val cacheKey: String, val query: ScoreQuery, val configuration: Long)
+    private data class FlightKey(val cacheKey: String, val query: ScoreQuery, val connection: ScoresConnection)
     private class Flight<T>(val request: ScoreRequest, val answer: Deferred<T>)
 
     private val lock = Any()
@@ -88,7 +88,7 @@ internal class ScoresFlightCoordinator(
         val cacheKey = query.key.serialize()
         val flight = synchronized(lock) {
             pending[cacheKey]?.let { if (querySatisfies(query, it)) pending.remove(cacheKey) }
-            val key = FlightKey(cacheKey, query, currentConfiguration())
+            val key = FlightKey(cacheKey, query, currentConnection())
             val existing = lookups[key]?.takeIf { isValid(it.request) }
             if (explicit) existing?.request?.joinFromDialog()
             existing ?: startLookupLocked(key, explicit)
@@ -106,7 +106,7 @@ internal class ScoresFlightCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                if (!request.startedByDialog) onFailure(request.configuration, startedAt, e)
+                if (!request.startedByDialog) onFailure(request.connection.number, startedAt, e)
                 throw e
             } finally {
                 synchronized(lock) { lookups.removeFlight(key, request) }
@@ -119,7 +119,7 @@ internal class ScoresFlightCoordinator(
     }
 
     suspend fun awaitSharedMatch(request: ScoreRequest, runMatch: suspend () -> ScoreEntry): ScoreEntry {
-        val key = FlightKey(request.cacheKey, request.query, request.configuration)
+        val key = FlightKey(request.cacheKey, request.query, request.connection)
         val flight = synchronized(lock) {
             matches[key]?.takeIf { isValid(it.request) } ?: run {
                 val answer = scope.async(start = CoroutineStart.LAZY) {
@@ -138,7 +138,7 @@ internal class ScoresFlightCoordinator(
 
     private fun newRequest(key: FlightKey, explicit: Boolean = false) = ScoreRequest(
         query = key.query,
-        configuration = key.configuration,
+        connection = key.connection,
         autoGeneration = currentAutoGeneration(),
         seq = order.begin(key.cacheKey),
         startedByDialog = explicit,
@@ -154,7 +154,7 @@ internal class ScoresFlightCoordinator(
      * one that comes after a later answer or a choice of the user.
      */
     private fun isValid(request: ScoreRequest): Boolean =
-        request.configuration == currentConfiguration() &&
+        request.connection == currentConnection() &&
             (request.isExplicit || request.autoGeneration == currentAutoGeneration()) &&
             !order.isOvertaken(request.cacheKey, request.seq)
 
@@ -181,12 +181,12 @@ internal class ScoresFlightCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                onFailure(batch.first().request.configuration, startedAt, e)
+                onFailure(batch.first().request.connection.number, startedAt, e)
             } finally {
                 synchronized(lock) {
                     for (item in batch) {
                         val request = item.request
-                        matches.removeFlight(FlightKey(request.cacheKey, request.query, request.configuration), request)
+                        matches.removeFlight(FlightKey(request.cacheKey, request.query, request.connection), request)
                     }
                 }
                 batch.forEach { order.end(it.request.cacheKey, it.request.seq) }
@@ -195,7 +195,7 @@ internal class ScoresFlightCoordinator(
     }
 
     private fun takeBatchLocked(): List<BatchItem> {
-        val configuration = currentConfiguration()
+        val connection = currentConnection()
         val taken = ArrayList<BatchItem>()
         val iterator = pending.entries.iterator()
         while (iterator.hasNext() && taken.size < ScoresClient.MAX_BATCH_SIZE) {
@@ -203,7 +203,7 @@ internal class ScoresFlightCoordinator(
             iterator.remove()
             val best = bestSlotQuery(cacheKey) ?: continue
             if (!querySatisfies(query, best) || isCoveredByInFlightLocked(cacheKey, query)) continue
-            val key = FlightKey(cacheKey, query, configuration)
+            val key = FlightKey(cacheKey, query, connection)
             val item = BatchItem(newRequest(key))
             matches[key] = Flight(item.request, item.answer)
             taken += item

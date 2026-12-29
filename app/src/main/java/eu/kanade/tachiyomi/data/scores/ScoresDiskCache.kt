@@ -110,30 +110,14 @@ class ScoresDiskCache(
         return true
     }
 
-    private fun idsCompatible(snap: ScoreIds?, query: ScoreIds?): Boolean {
-        val s = snap?.takeUnless { it.isEmpty() }
-        val q = query?.takeUnless { it.isEmpty() }
-        if (s == null) return true
-        // Found by ids that no longer count, for example of a tracker that was removed
-        if (q == null) return false
-
-        // Any ID present in both must agree.
-        if (s.anilist != null && q.anilist != null && s.anilist != q.anilist) return false
-        if (s.mal != null && q.mal != null && s.mal != q.mal) return false
-        if (s.mangaupdates != null && q.mangaupdates != null && s.mangaupdates != q.mangaupdates) return false
-        if (s.kitsu != null && q.kitsu != null && s.kitsu != q.kitsu) return false
-
-        // One side must be a subset of the other (enrichment or less-informed observer),
-        // not two disjoint non-empty ID sets (e.g. switched from an AniList tracker to a different MAL tracker).
-        val sSubsetOfQ = (s.anilist == null || q.anilist == s.anilist) &&
-            (s.mal == null || q.mal == s.mal) &&
-            (s.mangaupdates == null || q.mangaupdates == s.mangaupdates) &&
-            (s.kitsu == null || q.kitsu == s.kitsu)
-        val qSubsetOfS = (q.anilist == null || s.anilist == q.anilist) &&
-            (q.mal == null || s.mal == q.mal) &&
-            (q.mangaupdates == null || s.mangaupdates == q.mangaupdates) &&
-            (q.kitsu == null || s.kitsu == q.kitsu)
-        return sSubsetOfQ || qSubsetOfS
+    /** Which of the ids [found] it is not known, so all of them must still count. */
+    private fun idsCompatible(found: ScoreIds?, now: ScoreIds?): Boolean {
+        if (found == null) return true
+        fun isKept(id: (ScoreIds) -> Long?): Boolean {
+            val was = id(found)
+            return was == null || was == now?.let(id)
+        }
+        return isKept { it.anilist } && isKept { it.mal } && isKept { it.mangaupdates } && isKept { it.kitsu }
     }
 
     fun put(key: String, entry: ScoreEntry, query: ScoreQuery? = null) {

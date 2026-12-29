@@ -6,12 +6,16 @@ import eu.kanade.tachiyomi.data.scores.ScoresReply.Companion.match
 import eu.kanade.tachiyomi.data.scores.ScoresRepository.DialogLookupResult
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed.Companion.keyOf
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed.Companion.manga
+import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -130,6 +134,44 @@ class ScoresRepositoryLifecycleTest {
         matches shouldBe 2
     }
 
+    @Test
+    fun `a server that changes at any moment while a batch is stored has its own answers in the end`() {
+        val titles = listOf(manga(1L), manga(2L))
+        val names = titles.map { "title:${it.title}" }
+        var reads = 0
+        do {
+            val bed = ScoresTestBed(TestCoroutineScheduler(), File(folder, "$reads").apply { mkdirs() })
+            var hasChanged = false
+            bed.server.answer = { question ->
+                val reply = match(question) { entry(1L, "${question.host}/${nameOf(it)}") }
+                ScoresReply(reply.body) {
+                    if (!hasChanged) {
+                        bed.afterReads(reads) {
+                            hasChanged = true
+                            bed.preferences.setServer("https://b.example.org", "other key")
+                        }
+                    }
+                }
+            }
+            val screens = titles.map { bed.open(it) }
+            bed.advance(10_000L)
+            if (hasChanged) {
+                withClue("after $reads reads") {
+                    val asked = bed.server.questions.filter { it.host == "b.example.org" }
+                    asked.flatMap { it.items }.map(::nameOf) shouldContainAll names
+                    asked.map { it.key }.toSet() shouldBe setOf("other key")
+                    screens.map { it.shown?.title } shouldBe names.map { "b.example.org/$it" }
+                    titles.map { bed.cache.get(keyOf(it).serialize())?.entry?.title } shouldBe
+                        names.map { "b.example.org/$it" }
+                }
+            }
+            bed.scope.cancel()
+            reads++
+        } while (hasChanged)
+        // The two titles are checked one after the other
+        reads shouldBeGreaterThan 2
+    }
+
     // What a title is
 
     @Test
@@ -165,6 +207,50 @@ class ScoresRepositoryLifecycleTest {
         bed.advance(1_000L)
         page.shown?.title shouldBe "title:Title 1"
         list.shown?.title shouldBe "title:Title 1"
+    }
+
+    @Test
+    fun `an entry found with two trackers is not shown for the one that is left`() {
+        server.answer = ::knowsEverything
+        bed.track(title, 111L, malId = 222L)
+        val page = bed.open(title)
+        bed.advance(1_000L)
+        page.shown?.title shouldBe "tracker:111+mal:222"
+
+        server.answer = { ScoresReply.timeout }
+        bed.track(title, null, malId = 222L)
+        bed.scheduler.runCurrent()
+        page.shown shouldBe ScoreEntry(ScoreStatus.NONE)
+        bed.advance(FakeScoresServer.TIMEOUT_MILLIS + 1_000L)
+        page.shown shouldBe ScoreEntry(ScoreStatus.NONE)
+
+        server.answer = ::knowsEverything
+        bed.advance(ScoresRepository.DEFAULT_INITIAL_BACKOFF_MILLIS)
+        page.shown?.title shouldBe "mal:222"
+    }
+
+    @Test
+    fun `an entry found with two trackers is not shown for the one that is left after a cold start`() {
+        server.answer = ::knowsEverything
+        bed.track(title, 111L, malId = 222L)
+        bed.open(title)
+        bed.advance(1_000L)
+        bed.scope.cancel()
+
+        val next = ScoresTestBed(TestCoroutineScheduler(), folder)
+        next.cache.get(key.serialize())?.entry?.title shouldBe "tracker:111+mal:222"
+        next.server.answer = { ScoresReply.timeout }
+        next.track(title, null, malId = 222L)
+        val first = next.scope.async { next.repository.cachedEntry(title) }
+        next.scheduler.runCurrent()
+        first.getCompleted() shouldBe null
+        val page = next.open(title)
+        next.advance(FakeScoresServer.TIMEOUT_MILLIS + 1_000L)
+        page.shown shouldBe ScoreEntry(ScoreStatus.NONE)
+
+        next.server.answer = ::knowsEverything
+        next.advance(ScoresRepository.DEFAULT_INITIAL_BACKOFF_MILLIS)
+        page.shown?.title shouldBe "mal:222"
     }
 
     @Test

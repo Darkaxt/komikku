@@ -75,20 +75,20 @@ class RatedCoverFetcher(
     private suspend fun request(expired: StoredCover?): FetchResult {
         if (repository.isBackingOff()) throw ScoresException("scores server is backing off")
 
-        val configuration = repository.configuration()
+        val connection = repository.connection()
         val startedAt = repository.nowMillis()
         val response: Response
         val bytes: ByteString
         try {
-            response = scoresClient.fetchRatedCover(data.ratedUrl, expired?.etag)
+            response = scoresClient.fetchRatedCover(data.ratedUrl, expired?.etag, connection.server)
             bytes = response.use { it.body.bytes() }.toByteString()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            repository.recordCoverFailure(e, startedAt, configuration)
+            repository.recordCoverFailure(e, startedAt, connection.number)
             throw e
         }
-        repository.recordCoverSuccess(startedAt, configuration)
+        repository.recordCoverSuccess(startedAt, connection.number)
 
         val isUnchanged = expired != null && response.code == HttpURLConnection.HTTP_NOT_MODIFIED
         val cover = StoredCover(
