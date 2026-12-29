@@ -26,6 +26,7 @@ import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.saver.ImageSaver
+import eu.kanade.tachiyomi.data.scores.RatedCoverFreshness
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
 import eu.kanade.tachiyomi.data.scores.ScoresClient
@@ -228,6 +229,7 @@ class AppModule(val app: Application) : InjektModule {
                 queryResolver = get(),
                 overrides = get(),
                 networkOnline = app.networkStateFlow().map { it.isOnline },
+                onInactive = { RatedCoverFreshness.shared.forgetCovers(app) },
             )
         }
         // KMK <--

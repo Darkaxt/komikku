@@ -1,5 +1,6 @@
 package eu.kanade.presentation.scores
 
+import eu.kanade.tachiyomi.data.scores.ChipPosition
 import eu.kanade.tachiyomi.data.scores.FakeScoresServer
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScorePlacement
@@ -143,6 +144,28 @@ class ScoreCoversLifecycleTest {
         bed.preferences.setServer("https://b.example.org", "key")
         bed.advance(1_000L)
         comeBackTo("b.example.org/title:Title 1")
+    }
+
+    @Test
+    fun `nothing of a title is remembered once scores are off, also when it was just being worked out`() {
+        val place = CoverPlace(aspect = 2f / 3f, widthPx = 384, widthDp = 100, chips = ChipPosition.BOTTOM)
+        val scored = title.scoredIn(ScorePlacement.LIBRARY)!!
+        for (reads in 0..40) {
+            bed.preferences.enabled.set(true)
+            showAndLeave("a.example.org/title:Title 1")
+            val entry = covers.recall(scored, withPicture = true)!!
+            val settings = covers.settings.value!!
+            bed.afterReads(reads) { bed.preferences.enabled.set(false) }
+            val tiles = attach()
+            bed.scope.launch { covers.address(scored, entry, settings, place) }
+            bed.advance(1_000L)
+            bed.ignoreReads()
+            bed.preferences.enabled.set(false)
+            bed.advance(1_000L)
+            covers.rememberedTitles shouldBe 0
+            tiles.map { it.shown } shouldBe listOf(null, null)
+            tiles.forEach { it.detach() }
+        }
     }
 
     @Test

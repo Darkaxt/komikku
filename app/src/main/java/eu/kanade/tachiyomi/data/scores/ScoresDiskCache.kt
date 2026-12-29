@@ -52,6 +52,9 @@ class ScoresDiskCache(
     @Volatile
     private var view: Map<String, ScoreEntry>? = null
 
+    internal val isLoaded: Boolean
+        get() = synchronized(lock) { loaded }
+
     /**
      * Ensures the cache belongs to [normalizedAddress]. If the stored non-reversible
      * fingerprint differs, clears the cache and records the new fingerprint.
@@ -171,6 +174,16 @@ class ScoresDiskCache(
             if (entries.remove(key) != null) {
                 onChanged()
             }
+        }
+    }
+
+    /** Leaves nothing in memory. The file stays, and is read and checked again by [ensureServerAddress]. */
+    fun unload() {
+        synchronized(lock) {
+            entries.clear()
+            view = null
+            storedFingerprint = null
+            loaded = false
         }
     }
 

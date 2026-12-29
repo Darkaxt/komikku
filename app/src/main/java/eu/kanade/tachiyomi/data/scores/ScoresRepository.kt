@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -33,7 +32,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coordinates score lookups, batching, caching, backoff, and single-entry refresh.
- * When no server is configured or scores are disabled, does no I/O and creates no client or cache file.
+ * When no server is configured or scores are disabled, does no I/O, creates no client or cache file, and keeps nothing
+ * in memory. What the user asks for in the Scores window is still done then, and leaves nothing behind either.
+ *
+ * @param onInactive called when scores were switched off or the server was removed, to forget what others keep
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScoresRepository(
@@ -43,6 +45,7 @@ class ScoresRepository(
     private val queryResolver: ScoreQueryResolver,
     private val overrides: ScoreOverridesStore,
     private val networkOnline: Flow<Boolean> = emptyFlow(),
+    private val onInactive: () -> Unit = {},
     private val batchWindowMillis: Long = DEFAULT_BATCH_WINDOW_MILLIS,
     private val initialBackoffMillis: Long = DEFAULT_INITIAL_BACKOFF_MILLIS,
     private val maxBackoffMillis: Long = DEFAULT_MAX_BACKOFF_MILLIS,
@@ -144,7 +147,7 @@ class ScoresRepository(
 
     private val lookup: ScoresLookup = ScoresLookup(
         client = client,
-        diskCache = diskCache,
+        rememberedId = ::rememberedId,
         isStillCurrent = ::isStillCurrent,
         isBackingOff = backoff::isBackingOff,
         store = ::store,
@@ -175,12 +178,10 @@ class ScoresRepository(
             }
         }
         scope.launch {
-            preferences.enabled.changes()
-                .distinctUntilChanged()
-                .drop(1)
-                .collect { enabled ->
-                    onEnabledChanged(enabled)
-                }
+            // Also when it seems the same: it may have been off for a moment, in which something was left undone
+            preferences.enabled.changes().collect { enabled ->
+                onEnabledChanged(enabled)
+            }
         }
         scope.launch {
             isActiveFlow.flatMapLatest { active ->
@@ -225,7 +226,7 @@ class ScoresRepository(
     private fun observeResolved(query: ScoreQuery): Flow<ScoreEntry?> {
         val cacheKey = query.key.serialize()
         if (query.suppressed) {
-            synchronized(writeLock) { forgetLocked(cacheKey) }
+            withCache { forgetLocked(cacheKey) }
             return flowOf(ScoreEntry(status = ScoreStatus.NONE))
         }
         return flow {
@@ -258,16 +259,42 @@ class ScoresRepository(
     private fun catchUp(cacheKey: String) {
         val slot = activeSlots[cacheKey] ?: return
         try {
-            val query = synchronized(writeLock) {
+            val query = withCache {
                 val best = slot.bestQuery() ?: return
-                if (!openCacheLocked()) return
                 if (showRememberedLocked(cacheKey, slot, best)) return
                 best
-            }
+            } ?: return
             flights.enqueue(cacheKey, query)
         } catch (e: Exception) {
             logUnexpectedError(e)
         }
+    }
+
+    /**
+     * The only way to the cache, which is open for the server in use while [work] runs. When scores are off by the end
+     * of it, nothing stays in memory. If they are switched off later, [forgetWhenInactive] sees to that.
+     *
+     * @param evenWhenOff for what the user asked for in the Scores window
+     * @return null, without doing [work], when there is no server or scores are off
+     */
+    private inline fun <T> withCache(evenWhenOff: Boolean = false, work: () -> T): T? = synchronized(writeLock) {
+        val server = connection.server ?: return null
+        if (!evenWhenOff && !isActive()) return null
+        try {
+            diskCache.ensureServerAddress(server.address)
+            work()
+        } finally {
+            if (!isActive()) diskCache.unload()
+        }
+    }
+
+    private fun forgetWhenInactive() {
+        if (isActive()) return
+        synchronized(writeLock) {
+            if (!isActive()) diskCache.unload()
+        }
+        overrides.unload()
+        onInactive()
     }
 
     /** Whether what is remembered is good enough not to ask for [query]. Null in the slot: nothing is known. */
@@ -285,6 +312,7 @@ class ScoresRepository(
         return false
     }
 
+    /** Only in [withCache]. */
     private fun forgetLocked(cacheKey: String) {
         diskCache.remove(cacheKey)
         activeSlots[cacheKey]?.state?.value = ScoreEntry(status = ScoreStatus.NONE)
@@ -304,14 +332,18 @@ class ScoresRepository(
         if (!isActive()) return@withContext null
         val query = queryResolver.resolve(manga)
         val cacheKey = query.key.serialize()
-        synchronized(writeLock) {
-            if (!openCacheLocked()) return@withContext null
+        withCache {
             val cached = diskCache.get(cacheKey) ?: return@withContext null
             if (!query.suppressed && diskCache.isCompatibleWith(cached, query)) return@withContext cached.entry
             forgetLocked(cacheKey)
-        }
+        } ?: return@withContext null
         tellObservers(query)
         null
+    }
+
+    /** The id that was found for the same question before. */
+    private fun rememberedId(request: ScoreRequest): Long? = withCache(evenWhenOff = request.isExplicit) {
+        diskCache.get(request.cacheKey)?.takeIf { diskCache.isSatisfiedBy(it, request.query) }?.entry?.id
     }
 
     sealed interface DialogLookupResult {
@@ -331,7 +363,6 @@ class ScoresRepository(
         if (connection.server == null) return@withContext DialogLookupResult.Unreachable
         val query = queryResolver.resolve(manga)
         if (query.suppressed) return@withContext DialogLookupResult.Suppressed
-        synchronized(writeLock) { openCacheLocked() }
         tellObservers(query)
 
         try {
@@ -372,7 +403,6 @@ class ScoresRepository(
             backoff.ensureWakeTimer()
             return null
         }
-        synchronized(writeLock) { openCacheLocked() }
         tellObservers(query)
 
         return try {
@@ -441,7 +471,7 @@ class ScoresRepository(
                     applyOverrideWrite()
                     synchronized(writeLock) {
                         order.overtakeAll(cacheKey)
-                        forgetLocked(cacheKey)
+                        withCache(evenWhenOff = true) { forgetLocked(cacheKey) }
                     }
                     // Observers only notice another choice, and the answer to their question is no longer accepted
                     catchUp(cacheKey)
@@ -494,21 +524,25 @@ class ScoresRepository(
             if (!forceIncrement && new.server == old.server) return
             // Whoever sees the new number no longer meets the answers or the rest of the old server, which can't start
             // one any more
-            val hasServer = openCacheLocked(new.server)
+            val isAnotherAddress = new.server?.address != old.server?.address
+            if (isAnotherAddress) diskCache.unload()
             backoff.reset {
                 connection = new
                 configState.value = new.number
             }
-            if (new.server?.address != old.server?.address) {
-                val clearedValue = if (hasServer) ScoreEntry(status = ScoreStatus.NONE) else null
-                for ((cacheKey, slot) in activeSlots) {
-                    slot.state.value = clearedValue
-                    // This server may be the one from before
-                    if (hasServer) slot.bestQuery()?.let { showRememberedLocked(cacheKey, slot, it) }
+            if (isAnotherAddress) {
+                val clearedValue = if (new.server != null) ScoreEntry(status = ScoreStatus.NONE) else null
+                for (slot in activeSlots.values) slot.state.value = clearedValue
+                // This server may be the one from before
+                withCache {
+                    for ((cacheKey, slot) in activeSlots) {
+                        slot.bestQuery()?.let { showRememberedLocked(cacheKey, slot, it) }
+                    }
                 }
             }
         }
         flights.clearPending()
+        forgetWhenInactive()
         requeueActiveObservers()
     }
 
@@ -519,14 +553,8 @@ class ScoresRepository(
         } else {
             automaticGeneration.incrementAndGet()
             flights.clearPending()
+            forgetWhenInactive()
         }
-    }
-
-    /** Leaves nothing of another server in the cache. False without a server. */
-    private fun openCacheLocked(server: ScoreServer? = connection.server): Boolean {
-        if (server == null) return false
-        diskCache.ensureServerAddress(server.address)
-        return true
     }
 
     private fun requeueActiveObservers() {
@@ -566,8 +594,9 @@ class ScoresRepository(
         synchronized(writeLock) {
             val written = answers.filter { (request, _) -> claimLocked(request) }
             if (written.isEmpty()) return
-            openCacheLocked()
-            diskCache.putAll(written.associate { (request, entry) -> request.cacheKey to (entry to request.query) })
+            withCache(evenWhenOff = true) {
+                diskCache.putAll(written.associate { (request, entry) -> request.cacheKey to (entry to request.query) })
+            }
             for ((request, entry) in written) {
                 activeSlots[request.cacheKey]?.state?.value = entry
             }
@@ -578,7 +607,7 @@ class ScoresRepository(
     private fun invalidate(request: ScoreRequest) {
         synchronized(writeLock) {
             if (!claimLocked(request)) return
-            forgetLocked(request.cacheKey)
+            withCache(evenWhenOff = true) { forgetLocked(request.cacheKey) }
         }
     }
 

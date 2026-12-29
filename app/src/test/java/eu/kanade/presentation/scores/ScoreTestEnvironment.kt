@@ -128,7 +128,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
 
     private fun imageLoader() = ImageLoader.Builder(context)
         .components {
-            add(RatedCoverInterceptor(freshness))
+            add(RatedCoverInterceptor(freshness, preferences::isActive))
             add(
                 Fetcher.Factory<MangaCover> { data, _, _ ->
                     Fetcher { ImageFetchResult(sourceCover(data.url.orEmpty()).asImage(), false, DataSource.MEMORY) }

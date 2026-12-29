@@ -229,7 +229,10 @@ class ScoresRepositoryEventsTest {
                 7 -> pass(if (random.nextInt(4) == 0) ScoresDiskCache.DEFAULT_TTL_MILLIS else 130_000L)
             }
             checkRecalled()
-            if (wait > 1) checkTiles()
+            if (wait > 1) {
+                checkTiles()
+                checkUnloaded()
+            }
             if (repository.openOrderRecords == 0 && dialogs.none { (_, job) -> job.isActive }) fromDialog.clear()
         }
 
@@ -256,6 +259,14 @@ class ScoresRepositoryEventsTest {
                     "a tile of ${tile.manga.id} shows ${shown.title}, not ${rememberedOf(tile.manga)?.title}"
                 }
             }
+        }
+
+        /** With scores off or without a server nothing stays in memory, not even while something is still asked. */
+        private fun checkUnloaded() = bed.uncounted {
+            if (preferences.isActive()) return@uncounted
+            check(!bed.cache.isLoaded) { "the cache is loaded while off" }
+            check(!bed.overrides.isLoaded) { "the choices are loaded while off" }
+            check(covers.rememberedTitles == 0) { "${covers.rememberedTitles} titles are remembered while off" }
         }
 
         private fun open(manga: Manga) {
@@ -314,6 +325,7 @@ class ScoresRepositoryEventsTest {
             bed.advance(4 * ScoresRepository.DEFAULT_MAX_BACKOFF_MILLIS)
             checkRecalled()
             checkTiles()
+            checkUnloaded()
             verify()
             bed.scope.cancel()
         }
@@ -330,7 +342,10 @@ class ScoresRepositoryEventsTest {
         private fun verify() {
             check(problems.isEmpty()) { problems.first() }
             check(repository.openOrderRecords == 0) { "${repository.openOrderRecords} order records left" }
-            val host = preferences.server()?.address?.substringAfter("://")
+            val address = preferences.server()?.address
+            val host = address?.substringAfter("://")
+            // As whoever needs it next does
+            address?.let(bed.cache::ensureServerAddress)
             for (id in 1L..3L) {
                 val remembered = bed.cache.get(keyOf(manga(id)).serialize())?.entry?.title ?: continue
                 check(host == null || remembered.startsWith("$host/")) { "$remembered is still remembered" }

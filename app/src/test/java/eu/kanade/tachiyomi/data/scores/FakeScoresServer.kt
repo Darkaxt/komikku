@@ -7,9 +7,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -138,7 +143,10 @@ internal class FakeScoresServer {
     }
 }
 
-/** Runs [beforeRead] before anybody looks at a setting. Address, key and confirmation are read as one. */
+/**
+ * Runs [beforeRead] before anybody looks at a setting. Address, key and confirmation are read as one. As in the app,
+ * observers hear of every write, also of one that changes nothing, and read the value when they get to it.
+ */
 internal class WatchedPreferenceStore : PreferenceStore {
     private val store = InMemoryPreferenceStore()
     var beforeRead: () -> Unit = {}
@@ -148,6 +156,15 @@ internal class WatchedPreferenceStore : PreferenceStore {
             if (key() !in READ_WITH_THE_ADDRESS) beforeRead()
             return preference.get()
         }
+
+        private val writes = MutableSharedFlow<Unit>(0, 1, BufferOverflow.DROP_OLDEST)
+
+        override fun set(value: T) {
+            preference.set(value)
+            writes.tryEmit(Unit)
+        }
+
+        override fun changes(): Flow<T> = writes.onStart { emit(Unit) }.map { preference.get() }.conflate()
     }
 
     override fun getString(key: String, defaultValue: String): Preference<String> =
@@ -197,9 +214,14 @@ internal class ScoresTestBed(
     private val settings = WatchedPreferenceStore()
     val preferences = ScoresPreferences(settings).apply { setServer(ADDRESS, "key") }
     val overrides = ScoreOverridesStore(preferences)
-    val cache = ScoresDiskCache(File(folder, "scores.json"), clock = scheduler::currentTime)
+    val file = File(folder, "scores.json")
+    val cache = ScoresDiskCache(file, clock = scheduler::currentTime)
     private val tracks = HashMap<Long, MutableStateFlow<List<Track>>>()
     val repository: ScoresRepository
+
+    /** How often others were told to forget what they keep. */
+    var timesInactive = 0
+        private set
 
     init {
         server.scope = scope
@@ -216,6 +238,7 @@ internal class ScoresTestBed(
                 trackChanges = { tracksOf(it) },
             ),
             overrides = overrides,
+            onInactive = { timesInactive++ },
             clock = scheduler::currentTime,
             dispatcher = dispatcher,
         )

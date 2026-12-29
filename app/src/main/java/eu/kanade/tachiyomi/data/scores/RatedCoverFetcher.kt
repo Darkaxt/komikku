@@ -27,7 +27,9 @@ class RatedCoverKeyer : Keyer<RatedCoverModel> {
 
 /** The key of a rated cover in the memory cache and in the disk cache. */
 internal val RatedCoverModel.cacheKey: String
-    get() = "rated:$ratedUrl"
+    get() = RATED_COVER_PREFIX + ratedUrl
+
+internal const val RATED_COVER_PREFIX = "rated:"
 
 /**
  * Fetches rated covers from the user's Manga Scores server with the `X-Api-Key` header,

@@ -36,7 +36,7 @@ internal class StaleLookupException : Exception("stale lookup")
  */
 internal class ScoresLookup(
     private val client: ScoresClient,
-    private val diskCache: ScoresDiskCache,
+    private val rememberedId: (ScoreRequest) -> Long?,
     private val isStillCurrent: (ScoreRequest) -> Boolean,
     private val isBackingOff: () -> Boolean,
     private val store: (List<Pair<ScoreRequest, ScoreEntry>>) -> Unit,
@@ -62,7 +62,7 @@ internal class ScoresLookup(
     private suspend fun lookUp(request: ScoreRequest): Outcome {
         val linkedId = request.query.ids?.mangabaka
         val id = linkedId
-            ?: diskCache.get(request.cacheKey)?.takeIf { diskCache.isSatisfiedBy(it, request.query) }?.entry?.id
+            ?: rememberedId(request)
             ?: matchShared(request).id
             ?: return nothingFound(request)
 

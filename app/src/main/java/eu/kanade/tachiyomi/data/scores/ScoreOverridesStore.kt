@@ -19,6 +19,9 @@ class ScoreOverridesStore(
     private var cachedRaw: String? = null
     private var cachedMap: Map<String, StoredOverride> = emptyMap()
 
+    internal val isLoaded: Boolean
+        get() = synchronized(lock) { cachedRaw != null }
+
     @Serializable
     private data class StoredOverride(
         val type: String,
@@ -63,8 +66,7 @@ class ScoreOverridesStore(
             val map = readMapLocked().toMutableMap()
             transform(map)
             val encoded = if (map.isEmpty()) "" else json.encodeToString(map)
-            cachedRaw = encoded
-            cachedMap = map
+            keepLocked(encoded, map)
             preferences.overrides.set(encoded)
         }
     }
@@ -77,9 +79,22 @@ class ScoreOverridesStore(
         val raw = preferences.overrides.get()
         if (raw == cachedRaw) return cachedMap
         val parsed = parseMap(raw)
-        cachedRaw = raw
-        cachedMap = parsed
+        keepLocked(raw, parsed)
         return parsed
+    }
+
+    /** Not while scores are off or without a server. [unload] is for when that begins. */
+    private fun keepLocked(raw: String, map: Map<String, StoredOverride>) {
+        val isKept = preferences.isActive()
+        cachedRaw = raw.takeIf { isKept }
+        cachedMap = if (isKept) map else emptyMap()
+    }
+
+    internal fun unload() {
+        synchronized(lock) {
+            cachedRaw = null
+            cachedMap = emptyMap()
+        }
     }
 
     private fun parseMap(raw: String): Map<String, StoredOverride> {

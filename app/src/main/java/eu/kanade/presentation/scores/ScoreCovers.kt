@@ -126,8 +126,21 @@ class ScoreCovers internal constructor(
     internal val settings: StateFlow<ScoreDisplaySettings?> = settingsChanges()
         .map { currentSettings() }
         .distinctUntilChanged()
-        .onEach { addresses.clear() }
+        .onEach {
+            addresses.clear()
+            if (it == null) withoutOwnCover.clear()
+        }
         .stateIn(scope, SharingStarted.Eagerly, currentSettings())
+
+    internal val rememberedTitles: Int
+        get() = addresses.size + withoutOwnCover.size
+
+    /** For after something was remembered: scores may have been switched off, and all forgotten, just before. */
+    private fun forgetWhenInactive() {
+        if (preferences.isActive()) return
+        addresses.clear()
+        withoutOwnCover.clear()
+    }
 
     private fun settingsChanges(): Flow<Any?> = with(preferences) {
         merge(
@@ -166,7 +179,10 @@ class ScoreCovers internal constructor(
             emit(null)
             return@flow
         }
-        if (withPicture) withoutOwnCover[title.titleKey()] = Unit
+        if (withPicture) {
+            withoutOwnCover[title.titleKey()] = Unit
+            forgetWhenInactive()
+        }
         emitAll(observeScores(title.manga).map { it.unlessNone() })
     }
         .catch { e ->
@@ -201,7 +217,10 @@ class ScoreCovers internal constructor(
             preferences = preferences,
             sourceCoverUrl = title.manga.thumbnailUrl.takeIf { sendsSourceCover },
             source = if (sendsSourceCover) sourceOf(title.manga) else null,
-        )?.also { addresses[AddressKey(title.titleKey(), settings, place)] = Address(entry, it) }
+        )?.also {
+            addresses[AddressKey(title.titleKey(), settings, place)] = Address(entry, it)
+            forgetWhenInactive()
+        }
     }
 
     /** Null also when the source fails to load: its cover's address is then not sent. */
@@ -264,6 +283,9 @@ private class RecentMap<K : Any, V : Any>(private val maxSize: Int = 500) {
     private val map = object : LinkedHashMap<K, V>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>): Boolean = size > maxSize
     }
+
+    val size: Int
+        get() = synchronized(map) { map.size }
 
     operator fun get(key: K): V? = synchronized(map) { map[key] }
 

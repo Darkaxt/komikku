@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.asImage
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.request.ErrorResult
@@ -53,6 +55,8 @@ class RatedCoverFetcherTest {
     private lateinit var answer: MockResponse
     private var now = 1_000_000L
 
+    private val preferences = ScoresPreferences(InMemoryPreferenceStore())
+    private val freshness = RatedCoverFreshness { now }
     private lateinit var repository: ScoresRepository
     private lateinit var imageLoader: ImageLoader
 
@@ -65,7 +69,6 @@ class RatedCoverFetcherTest {
             }
         }
         server.start()
-        val preferences = ScoresPreferences(InMemoryPreferenceStore())
         preferences.setServer(server.url("/").toString(), "key")
         val client = ScoresClient(preferences)
         val overrides = ScoreOverridesStore(preferences)
@@ -77,12 +80,11 @@ class RatedCoverFetcherTest {
             overrides = overrides,
             clock = { now },
         )
-        val freshness = RatedCoverFreshness { now }
         imageLoader = ImageLoader.Builder(context)
             .components {
                 add(RatedCoverKeyer())
                 add(RatedCoverFetcher.Factory(lazyOf(client), lazyOf(repository), freshness))
-                add(RatedCoverInterceptor(freshness))
+                add(RatedCoverInterceptor(freshness, preferences::isActive))
             }
             .diskCache(DiskCache.Builder().directory(folder.newFolder("images").toOkioPath()).build())
             .memoryCache { MemoryCache.Builder().maxSizeBytes(16L * 1024 * 1024).build() }
@@ -145,6 +147,34 @@ class RatedCoverFetcherTest {
             loadedColor() shouldBe "blue"
             requests shouldHaveSize 2
         }
+    }
+
+    @Test
+    fun `no rated cover stays in memory while scores are off, and the disk still has it`() {
+        SingletonImageLoader.setUnsafe(imageLoader)
+        val memoryCache = imageLoader.memoryCache!!
+        val other = MemoryCache.Key("another picture")
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        memoryCache[other] = MemoryCache.Value(bitmap.asImage())
+        answer = cover(Color.RED)
+        loadedColor() shouldBe "red"
+        memoryCache.keys shouldHaveSize 2
+        freshness.size shouldBe 1
+
+        preferences.enabled.set(false)
+        freshness.forgetCovers(context)
+        memoryCache.keys shouldBe setOf(other)
+        freshness.size shouldBe 0
+
+        // The Scores window still shows it
+        loadedColor() shouldBe "red"
+        memoryCache.keys shouldBe setOf(other)
+        freshness.size shouldBe 0
+
+        preferences.enabled.set(true)
+        loadedColor() shouldBe "red"
+        memoryCache.keys shouldHaveSize 2
+        requests shouldHaveSize 1
     }
 
     @Test
