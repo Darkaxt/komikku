@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import eu.kanade.presentation.comments.commentsSettingsGroups
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
 import eu.kanade.tachiyomi.data.scores.ChipPosition
@@ -41,7 +42,7 @@ object SettingsScoresScreen : SearchableSettings {
 
     @ReadOnlyComposable
     @Composable
-    override fun getTitleRes() = KMR.strings.scores_title
+    override fun getTitleRes() = KMR.strings.scores_and_comments
 
     @Composable
     override fun getPreferences(): List<Preference> {
@@ -62,6 +63,7 @@ object SettingsScoresScreen : SearchableSettings {
                 add(getSitesGroup(preferences = preferences, enabled = true))
                 add(getAppearanceGroup(preferences = preferences, repository = repository, enabled = true))
             }
+            addAll(commentsSettingsGroups(scoresEnabled))
             add(getCreditGroup())
         }
     }

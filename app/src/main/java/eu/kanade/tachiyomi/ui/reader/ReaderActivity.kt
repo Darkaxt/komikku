@@ -36,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -66,6 +67,7 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.connections.service.ConnectionsPreferences
 import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.ui.UiPreferences
+import eu.kanade.presentation.comments.CommentsSheet
 import eu.kanade.presentation.reader.ChapterListDialog
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.OrientationSelectDialog
@@ -79,6 +81,7 @@ import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
+import eu.kanade.tachiyomi.data.comments.CommentsSubject
 import eu.kanade.tachiyomi.data.connections.discord.DiscordRPCService
 import eu.kanade.tachiyomi.data.connections.discord.ReaderData
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
@@ -91,6 +94,7 @@ import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.AddToLibraryFirst
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Error
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
+import eu.kanade.tachiyomi.ui.reader.comments.chapterInView
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
@@ -110,6 +114,7 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
+import exh.source.isEhBasedManga
 import exh.source.isEhBasedSource
 import exh.util.defaultReaderType
 import exh.util.mangaType
@@ -515,6 +520,18 @@ class ReaderActivity : BaseActivity() {
                     text = { Text(text = stringResource(SYMR.strings.eh_retry_all_help_message)) },
                 )
                 // SY <--
+
+                // KMK -->
+                is ReaderViewModel.Dialog.Comments -> {
+                    // The sizes of the app instead of the reader's smaller ones
+                    MaterialTheme(typography = remember { Typography() }) {
+                        CommentsSheet(
+                            subject = (state.dialog as ReaderViewModel.Dialog.Comments).subject,
+                            onDismiss = onDismissRequest,
+                        )
+                    }
+                }
+                // KMK <--
                 null -> {}
             }
         }
@@ -668,6 +685,9 @@ class ReaderActivity : BaseActivity() {
         val readerBottomButtons by readerPreferences.readerBottomButtons.changes().map { it.toImmutableSet() }
             .collectAsState(persistentSetOf())
         val dualPageSplitPaged by readerPreferences.dualPageSplitPaged.collectAsState()
+        // KMK -->
+        val commentsShown by viewModel.comments.isShown.collectAsState()
+        // KMK <--
 
         val forceHorizontalSeekbar by readerPreferences.forceHorizontalSeekbar.collectAsState()
         val landscapeVerticalSeekbar by readerPreferences.landscapeVerticalSeekbar.collectAsState()
@@ -760,10 +780,31 @@ class ReaderActivity : BaseActivity() {
             },
             onClickShiftPage = ::shiftDoublePages,
             // SY <--
+            // KMK -->
+            onClickComments = ::openCommentsOfChapterInView
+                .takeIf { commentsShown && state.manga?.isEhBasedManga() == false },
+            // KMK <--
         )
     }
 
     // KMK -->
+    fun openComments(subject: CommentsSubject.Chapter) {
+        stopStrip()
+        viewModel.openCommentsDialog(subject)
+    }
+
+    private fun openCommentsOfChapterInView() {
+        val state = viewModel.state.value
+        val chapter = state.viewer?.chapterInView() ?: state.currentChapter ?: return
+        stopStrip()
+        viewModel.openComments(chapter)
+    }
+
+    /** An automatic scroll would carry the page away below the sheet. */
+    private fun stopStrip() {
+        (viewModel.state.value.viewer as? WebtoonViewer)?.recycler?.stopScroll()
+    }
+
     @Composable
     private fun seedColorState(): ComposeColor? {
         val state by viewModel.state.collectAsState()
@@ -791,7 +832,9 @@ class ReaderActivity : BaseActivity() {
                     repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (true) {
                             // KMK -->
-                            viewModel.state.first { !it.menuVisible }
+                            viewModel.state.first {
+                                !it.menuVisible && it.dialog !is ReaderViewModel.Dialog.Comments
+                            }
                             // KMK <--
                             viewModel.state.value.viewer.let { v ->
                                 when (v) {
@@ -1107,7 +1150,8 @@ class ReaderActivity : BaseActivity() {
     private fun setProgressDialog(show: Boolean) {
         if (show) {
             viewModel.showLoadingDialog()
-        } else {
+            // KMK: also called when the device was turned, which leaves the comments open
+        } else if (viewModel.state.value.dialog !is ReaderViewModel.Dialog.Comments) {
             viewModel.closeDialog()
         }
     }

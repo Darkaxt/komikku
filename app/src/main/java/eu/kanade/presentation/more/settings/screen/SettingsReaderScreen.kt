@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.data.comments.CommentsPlace
+import eu.kanade.tachiyomi.ui.reader.comments.commentsShownAsState
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderBottomButton
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -614,6 +616,12 @@ object SettingsReaderScreen : SearchableSettings {
     @Composable
     private fun getForkSettingsGroup(readerPreferences: ReaderPreferences): Preference.PreferenceGroup {
         val pageLayout by readerPreferences.pageLayout.collectAsState()
+        // KMK -->
+        val commentsShown by commentsShownAsState(CommentsPlace.READER)
+        val bottomButtons = remember(readerPreferences, commentsShown) {
+            readerPreferences.readerBottomButtons.let { if (commentsShown) it else it.withoutListedComments() }
+        }
+        // KMK <--
         return Preference.PreferenceGroup(
             title = stringResource(SYMR.strings.pref_category_fork),
             preferenceItems = persistentListOf(
@@ -632,8 +640,11 @@ object SettingsReaderScreen : SearchableSettings {
                     subtitle = stringResource(SYMR.strings.auto_webtoon_mode_summary),
                 ),
                 Preference.PreferenceItem.MultiSelectListPreference(
-                    preference = readerPreferences.readerBottomButtons,
+                    // KMK -->
+                    preference = bottomButtons,
                     entries = ReaderBottomButton.entries
+                        .filter { commentsShown || it != ReaderBottomButton.Comments }
+                        // KMK <--
                         .associate { it.value to stringResource(it.stringRes) }
                         .toImmutableMap(),
                     title = stringResource(SYMR.strings.reader_bottom_buttons),

@@ -67,6 +67,7 @@ import dev.chrisbanes.haze.hazeSource
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.browse.RelatedMangaTitle
+import eu.kanade.presentation.comments.TitleCommentsPreview
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ChapterHeader
@@ -135,6 +136,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.math.roundToInt
+
+// KMK -->
+private const val COMMENTS_ITEM = "comments"
+// KMK <--
 
 @Composable
 fun MangaScreen(
@@ -214,6 +219,7 @@ fun MangaScreen(
     scoreEnabledSites: List<ScoreSite> = emptyList(),
     showScoresMenu: Boolean = false,
     onScoresClicked: () -> Unit = {},
+    onCommentsClicked: (() -> Unit)? = null,
     // KMK <--
 ) {
     val context = LocalContext.current
@@ -287,6 +293,7 @@ fun MangaScreen(
             scoreEnabledSites = scoreEnabledSites,
             showScoresMenu = showScoresMenu,
             onScoresClicked = onScoresClicked,
+            onCommentsClicked = onCommentsClicked,
             // KMK <--
         )
     } else {
@@ -353,6 +360,7 @@ fun MangaScreen(
             scoreEnabledSites = scoreEnabledSites,
             showScoresMenu = showScoresMenu,
             onScoresClicked = onScoresClicked,
+            onCommentsClicked = onCommentsClicked,
             // KMK <--
         )
     }
@@ -436,6 +444,7 @@ private fun MangaScreenSmallImpl(
     scoreEnabledSites: List<ScoreSite> = emptyList(),
     showScoresMenu: Boolean = false,
     onScoresClicked: () -> Unit = {},
+    onCommentsClicked: (() -> Unit)? = null,
     // KMK <--
 ) {
     val chapterListState = rememberLazyListState()
@@ -526,6 +535,7 @@ private fun MangaScreenSmallImpl(
                 // KMK -->
                 onPaletteScreenClick = onPaletteScreenClick,
                 onClickScores = onScoresClicked.takeIf { showScoresMenu },
+                onClickComments = onCommentsClicked,
                 // KMK <--
             )
         },
@@ -718,6 +728,14 @@ private fun MangaScreenSmallImpl(
                     }
 
                     // KMK -->
+                    if (onCommentsClicked != null) {
+                        item(
+                            key = COMMENTS_ITEM,
+                            contentType = COMMENTS_ITEM,
+                        ) {
+                            TitleCommentsPreview(manga = state.manga, onOpen = onCommentsClicked)
+                        }
+                    }
                     if (state.source !is StubSource &&
                         relatedMangasEnabled &&
                         state.manga.source != MERGED_SOURCE_ID
@@ -904,6 +922,7 @@ private fun MangaScreenLargeImpl(
     scoreEnabledSites: List<ScoreSite> = emptyList(),
     showScoresMenu: Boolean = false,
     onScoresClicked: () -> Unit = {},
+    onCommentsClicked: (() -> Unit)? = null,
     // KMK <--
 ) {
     val layoutDirection = LocalLayoutDirection.current
@@ -985,6 +1004,7 @@ private fun MangaScreenLargeImpl(
                 // KMK -->
                 onPaletteScreenClick = onPaletteScreenClick,
                 onClickScores = onScoresClicked.takeIf { showScoresMenu },
+                onClickComments = onCommentsClicked,
                 // KMK <--
             )
         },
@@ -1155,6 +1175,11 @@ private fun MangaScreenLargeImpl(
                             },
                             // SY <--
                         )
+                        // KMK -->
+                        if (onCommentsClicked != null) {
+                            TitleCommentsPreview(manga = state.manga, onOpen = onCommentsClicked)
+                        }
+                        // KMK <--
                         // SY -->
                         if (!state.showRecommendationsInOverflow || state.showMergeWithAnother) {
                             MangaInfoButtons(

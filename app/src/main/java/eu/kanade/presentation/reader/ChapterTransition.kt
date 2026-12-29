@@ -50,6 +50,9 @@ fun ChapterTransition(
     transition: ChapterTransition,
     currChapterDownloaded: Boolean,
     goingToChapterDownloaded: Boolean,
+    // KMK -->
+    finishedChapterActions: @Composable () -> Unit = {},
+    // KMK <--
 ) {
     val currChapter = transition.from.chapter.toDomainChapter()
     val goingToChapter = transition.to?.chapter?.toDomainChapter()
@@ -78,6 +81,9 @@ fun ChapterTransition(
                     bottomChapterDownloaded = goingToChapterDownloaded,
                     fallbackLabel = stringResource(MR.strings.transition_no_next),
                     chapterGap = calculateChapterGap(goingToChapter, currChapter),
+                    // KMK -->
+                    topChapterActions = finishedChapterActions,
+                    // KMK <--
                 )
             }
         }
@@ -94,6 +100,9 @@ private fun TransitionText(
     bottomChapterDownloaded: Boolean,
     fallbackLabel: String,
     chapterGap: Int,
+    // KMK -->
+    topChapterActions: @Composable () -> Unit = {},
+    // KMK <--
 ) {
     Column(
         modifier = Modifier
@@ -107,6 +116,9 @@ private fun TransitionText(
                 scanlator = topChapter.scanlator,
                 downloaded = topChapterDownloaded,
             )
+            // KMK -->
+            topChapterActions()
+            // KMK <--
 
             Spacer(Modifier.height(VerticalSpacerSize))
         } else {

@@ -72,6 +72,7 @@ fun MangaToolbar(
     // KMK -->
     onPaletteScreenClick: () -> Unit,
     onClickScores: (() -> Unit)? = null,
+    onClickComments: (() -> Unit)? = null,
     // KMK <--
     modifier: Modifier = Modifier,
 ) {
@@ -214,6 +215,14 @@ fun MangaToolbar(
                             AppBar.OverflowAction(
                                 title = stringResource(KMR.strings.scores_title),
                                 onClick = onClickScores,
+                            ),
+                        )
+                    }
+                    if (onClickComments != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(KMR.strings.comments_title),
+                                onClick = onClickComments,
                             ),
                         )
                     }
