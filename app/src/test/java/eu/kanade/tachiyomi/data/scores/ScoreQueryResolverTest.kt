@@ -149,4 +149,30 @@ class ScoreQueryResolverTest {
         val query = resolver.resolve(testManga())
         query.ids shouldBe ScoreIds(anilist = 300L, mal = 400L, kitsu = null)
     }
+
+    @Test
+    fun `decodes modern base36 MangaDex mu id and ignores legacy digits-only mu id`() = runTest {
+        val prefs = ScoresPreferences(InMemoryPreferenceStore())
+        val overrides = ScoreOverridesStore(prefs)
+
+        val modernResolver = ScoreQueryResolver(
+            overrides = overrides,
+            getTracks = { emptyList() },
+            getMangaDexMetadata = {
+                MangaDexSearchMetadata().apply { mangaUpdatesId = "n50wl4o" }
+            },
+        )
+        val modernQuery = modernResolver.resolve(testManga(ogTitle = "Same Name"))
+        modernQuery.ids shouldBe ScoreIds(mangaupdates = "n50wl4o".toLong(36))
+
+        val legacyResolver = ScoreQueryResolver(
+            overrides = overrides,
+            getTracks = { emptyList() },
+            getMangaDexMetadata = {
+                MangaDexSearchMetadata().apply { mangaUpdatesId = "12345" }
+            },
+        )
+        val legacyQuery = legacyResolver.resolve(testManga(ogTitle = "Same Name"))
+        legacyQuery.ids shouldBe null
+    }
 }

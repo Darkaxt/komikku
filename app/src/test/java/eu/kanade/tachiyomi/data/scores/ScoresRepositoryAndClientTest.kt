@@ -144,8 +144,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("k")
+            setServer(server.url("/").toString(), "k")
         }
         val cache = ScoresDiskCache(File(tempDir, "cache.json"))
         val overrides = ScoreOverridesStore(prefs)
@@ -204,8 +203,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("k")
+            setServer(server.url("/").toString(), "k")
         }
         val cache = ScoresDiskCache(File(tempDir, "cache.json"))
         val overrides = ScoreOverridesStore(prefs)
@@ -254,8 +252,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("k")
+            setServer(server.url("/").toString(), "k")
         }
         val cache = ScoresDiskCache(File(tempDir, "cache.json"), clock = { now })
         val overrides = ScoreOverridesStore(prefs)
@@ -313,8 +310,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(oldServer.url("/").toString())
-            apiKey.set("k")
+            setServer(oldServer.url("/").toString(), "k")
         }
         val cache = ScoresDiskCache(File(tempDir, "cache.json"))
         val overrides = ScoreOverridesStore(prefs)
@@ -335,7 +331,7 @@ class ScoresRepositoryAndClientTest {
         requestStarted.await(5, TimeUnit.SECONDS) shouldBe true
 
         // Switch server address while oldServer's response is still in-flight
-        prefs.serverAddress.set(newServer.url("/").toString())
+        prefs.setServer(newServer.url("/").toString(), "k")
         repo.onServerConfigChanged()
         releaseOld.countDown()
         delay(150L)
@@ -384,8 +380,7 @@ class ScoresRepositoryAndClientTest {
         val cacheFile = File(tempDir, "persist.json")
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("key1")
+            setServer(server.url("/").toString(), "key1")
         }
         val overrides = ScoreOverridesStore(prefs)
         val q = ScoreQuery(ScoreKey(1L, "/m"), "T")
@@ -419,12 +414,12 @@ class ScoresRepositoryAndClientTest {
         cache2.get(q.key.serialize())?.entry?.id shouldBe 42L
 
         // Key change alone keeps cached score
-        prefs.apiKey.set("key2")
+        prefs.setServer(server.url("/").toString(), "key2")
         delay(50L)
         cache2.get(q.key.serialize())?.entry?.id shouldBe 42L
 
         // Address change clears cached score
-        prefs.serverAddress.set("https://other-scores.example.com")
+        prefs.setServer("https://other-scores.example.com", "key2")
         delay(50L)
         cache2.get(q.key.serialize()) shouldBe null
     }
@@ -475,8 +470,7 @@ class ScoresRepositoryAndClientTest {
         val repoDispatcher = newSingleThreadContext("scores-repo-test")
         try {
             val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-                serverAddress.set(server.url("/").toString())
-                apiKey.set("k")
+                setServer(server.url("/").toString(), "k")
                 enabled.set(false)
             }
             val overrides = ScoreOverridesStore(prefs)
@@ -509,10 +503,10 @@ class ScoresRepositoryAndClientTest {
             delay(150L)
             emissions.last()?.id shouldBe 999L
 
-            // Suppress while on screen -> emits null
+            // Suppress while on screen -> emits NONE so tiles drop remembered covers
             repo.suppress(1L, "/live")
             delay(100L)
-            emissions.last() shouldBe null
+            emissions.last() shouldBe ScoreEntry(status = ScoreStatus.NONE)
 
             job.cancel()
         } finally {
@@ -559,8 +553,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("k")
+            setServer(server.url("/").toString(), "k")
         }
         val cache = ScoresDiskCache(File(tempDir, "stale.json"))
         val overrides = ScoreOverridesStore(prefs)
@@ -633,8 +626,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("k")
+            setServer(server.url("/").toString(), "k")
         }
         val overrides = ScoreOverridesStore(prefs)
         val repo = ScoresRepository(
@@ -669,8 +661,7 @@ class ScoresRepositoryAndClientTest {
     ) {
         var now = 1_000_000L
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set("https://scores.example.com")
-            apiKey.set("k")
+            setServer("https://scores.example.com", "k")
         }
         val overrides = ScoreOverridesStore(prefs)
         val repo = ScoresRepository(
@@ -724,8 +715,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("k")
+            setServer(server.url("/").toString(), "k")
         }
         val cache = ScoresDiskCache(File(tempDir, "two.json"))
         val overrides = ScoreOverridesStore(prefs)
@@ -778,8 +768,7 @@ class ScoresRepositoryAndClientTest {
         }
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set(server.url("/").toString())
-            apiKey.set("k")
+            setServer(server.url("/").toString(), "k")
         }
         val overrides = ScoreOverridesStore(prefs)
         val repo = ScoresRepository(

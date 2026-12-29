@@ -15,8 +15,10 @@ import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tachiyomi.domain.manga.interactor.GetManga
@@ -79,8 +81,30 @@ class ScoresDialogScreenModel(
     private var searchJob: Job? = null
     private var detailSeq: Long = 0L
     private var searchSeq: Long = 0L
+    private var searchResultConfiguration: Long? = null
 
     init {
+        loadDetail()
+        screenModelScope.launch(ioDispatcher) {
+            preferences.serverChanges()
+                .drop(1)
+                .collect {
+                    onConfigurationChanged()
+                }
+        }
+    }
+
+    private fun onConfigurationChanged() {
+        if (searchResultConfiguration != null) {
+            searchResultConfiguration = -1L
+        }
+        if (state.value.mode == ScoresDialogMode.SEARCH) {
+            submitSearch()
+        } else {
+            searchJob?.cancel()
+            searchSeq++
+            mutableState.update { it.copy(searchState = ScoresSearchState.Idle) }
+        }
         loadDetail()
     }
 
@@ -110,34 +134,39 @@ class ScoresDialogScreenModel(
         }
 
         detailJob = screenModelScope.launch(ioDispatcher) {
-            val resultState = try {
-                val manga = getManga(mangaId)
-                if (manga == null) {
-                    ScoresDetailState.NothingFound
-                } else {
-                    when (val outcome = repository.loadForDialog(manga)) {
-                        is ScoresRepository.DialogLookupResult.Entry -> {
-                            when (outcome.entry.status) {
-                                ScoreStatus.MATCHED -> ScoresDetailState.Matched(outcome.entry)
-                                ScoreStatus.UNRATED -> ScoresDetailState.Unrated(outcome.entry)
-                                ScoreStatus.NONE -> ScoresDetailState.NothingFound
-                            }
+            runDetailLookup(seq)
+        }
+    }
+
+    private suspend fun runDetailLookup(seq: Long) {
+        val config = repository.configuration()
+        val resultState = try {
+            val manga = getManga(mangaId)
+            if (manga == null) {
+                ScoresDetailState.NothingFound
+            } else {
+                when (val outcome = repository.loadForDialog(manga)) {
+                    is ScoresRepository.DialogLookupResult.Entry -> {
+                        when (outcome.entry.status) {
+                            ScoreStatus.MATCHED -> ScoresDetailState.Matched(outcome.entry)
+                            ScoreStatus.UNRATED -> ScoresDetailState.Unrated(outcome.entry)
+                            ScoreStatus.NONE -> ScoresDetailState.NothingFound
                         }
-                        ScoresRepository.DialogLookupResult.NothingFound -> ScoresDetailState.NothingFound
-                        ScoresRepository.DialogLookupResult.LinkedEntryNotFound -> ScoresDetailState.LinkedEntryNotFound
-                        ScoresRepository.DialogLookupResult.Suppressed -> ScoresDetailState.Suppressed
-                        ScoresRepository.DialogLookupResult.WrongKey -> ScoresDetailState.WrongKey
-                        ScoresRepository.DialogLookupResult.Unreachable -> ScoresDetailState.ServerUnreachable
                     }
+                    ScoresRepository.DialogLookupResult.NothingFound -> ScoresDetailState.NothingFound
+                    ScoresRepository.DialogLookupResult.LinkedEntryNotFound -> ScoresDetailState.LinkedEntryNotFound
+                    ScoresRepository.DialogLookupResult.Suppressed -> ScoresDetailState.Suppressed
+                    ScoresRepository.DialogLookupResult.WrongKey -> ScoresDetailState.WrongKey
+                    ScoresRepository.DialogLookupResult.Unreachable -> ScoresDetailState.ServerUnreachable
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                ScoresDetailState.ServerUnreachable
             }
-            if (seq == detailSeq) {
-                mutableState.update { it.copy(detailState = resultState) }
-            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            ScoresDetailState.ServerUnreachable
+        }
+        if (seq == detailSeq && repository.configuration() == config) {
+            mutableState.update { it.copy(detailState = resultState) }
         }
     }
 
@@ -164,6 +193,7 @@ class ScoresDialogScreenModel(
     fun submitSearch() {
         searchJob?.cancel()
         val seq = ++searchSeq
+        searchResultConfiguration = -1L
         val query = state.value.searchQuery.trim()
         if (query.isEmpty()) {
             mutableState.update { it.copy(searchState = ScoresSearchState.Empty) }
@@ -171,6 +201,7 @@ class ScoresDialogScreenModel(
         }
         mutableState.update { it.copy(searchState = ScoresSearchState.Loading) }
         searchJob = screenModelScope.launch(ioDispatcher) {
+            val config = repository.configuration()
             val nextState = try {
                 val results = repository.search(query)
                 if (results.isEmpty()) {
@@ -189,13 +220,18 @@ class ScoresDialogScreenModel(
             } catch (_: Throwable) {
                 ScoresSearchState.ServerUnreachable
             }
-            if (seq == searchSeq) {
+            if (seq == searchSeq && repository.configuration() == config) {
+                searchResultConfiguration = if (nextState is ScoresSearchState.Results) config else -1L
                 mutableState.update { it.copy(searchState = nextState) }
             }
         }
     }
 
     fun linkEntry(result: ScoreSearchResult) {
+        // Results returned under an older server configuration cannot be linked.
+        val currentConfig = repository.configuration()
+        if (searchResultConfiguration != null && searchResultConfiguration != currentConfig) return
+        if (state.value.mode == ScoresDialogMode.SEARCH && searchResultConfiguration != currentConfig) return
         searchJob?.cancel()
         searchSeq++
         detailJob?.cancel()
@@ -205,12 +241,15 @@ class ScoresDialogScreenModel(
                 mode = ScoresDialogMode.DETAIL,
                 detailState = ScoresDetailState.Loading,
                 hasOverride = true,
+                enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder },
             )
         }
-        detailJob = screenModelScope.launch(ioDispatcher) {
+        // UNDISPATCHED submits the correction to repository.scope before suspending, so closing
+        // the dialog immediately after a tap never loses the correction.
+        detailJob = screenModelScope.launch(ioDispatcher, start = CoroutineStart.UNDISPATCHED) {
             repository.link(sourceId, mangaUrl, result.id)
             if (seq == detailSeq) {
-                loadDetail()
+                runDetailLookup(seq)
             }
         }
     }
@@ -225,9 +264,10 @@ class ScoresDialogScreenModel(
                 mode = ScoresDialogMode.DETAIL,
                 detailState = ScoresDetailState.Suppressed,
                 hasOverride = true,
+                enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder },
             )
         }
-        screenModelScope.launch(ioDispatcher) {
+        detailJob = screenModelScope.launch(ioDispatcher, start = CoroutineStart.UNDISPATCHED) {
             repository.suppress(sourceId, mangaUrl)
         }
     }
@@ -242,12 +282,13 @@ class ScoresDialogScreenModel(
                 mode = ScoresDialogMode.DETAIL,
                 detailState = ScoresDetailState.Loading,
                 hasOverride = false,
+                enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder },
             )
         }
-        detailJob = screenModelScope.launch(ioDispatcher) {
+        detailJob = screenModelScope.launch(ioDispatcher, start = CoroutineStart.UNDISPATCHED) {
             repository.automatic(sourceId, mangaUrl)
             if (seq == detailSeq) {
-                loadDetail()
+                runDetailLookup(seq)
             }
         }
     }

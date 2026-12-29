@@ -82,8 +82,7 @@ class ScoresPreferencesAndOverridesTest {
     fun `turning main switch off keeps per-place settings`() {
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store)
-        prefs.serverAddress.set("https://scores.example.com")
-        prefs.apiKey.set("secret-key")
+        prefs.setServer("https://scores.example.com", "secret-key")
         prefs.showInLibrary.set(false)
         prefs.showInBrowse.set(true)
 
@@ -129,8 +128,7 @@ class ScoresPreferencesAndOverridesTest {
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store)
         val overrides = ScoreOverridesStore(prefs)
-        prefs.serverAddress.set("https://scores.example.com")
-        prefs.apiKey.set("secret-key")
+        prefs.setServer("https://scores.example.com", "secret-key")
         prefs.enabled.set(true)
         overrides.link(sourceId = 42L, url = "/manga/abc", mangabakaId = 2060L)
 
@@ -138,12 +136,14 @@ class ScoresPreferencesAndOverridesTest {
         val publicKeys = creator.createApp(includePrivatePreferences = false).map { it.key }
         publicKeys shouldNotContain prefs.serverAddress.key()
         publicKeys shouldNotContain prefs.apiKey.key()
+        publicKeys shouldNotContain prefs.apiKeyServerAddress.key()
         publicKeys shouldContain prefs.enabled.key()
         publicKeys shouldContain prefs.overrides.key()
 
         val privateKeys = creator.createApp(includePrivatePreferences = true).map { it.key }
         privateKeys shouldContain prefs.serverAddress.key()
         privateKeys shouldContain prefs.apiKey.key()
+        privateKeys shouldContain prefs.apiKeyServerAddress.key()
         privateKeys shouldContain prefs.overrides.key()
     }
 
@@ -183,5 +183,36 @@ class ScoresPreferencesAndOverridesTest {
         ScoreSite.MYANIMELIST.displayName shouldBe "MyAnimeList"
         ScoreSite.ANIMEPLANET.displayName shouldBe "Anime-Planet"
         ScoreSite.ANIMENEWSNETWORK.displayName shouldBe "Anime News Network"
+    }
+
+    @Test
+    fun `server pair requires matching key address and hides key from toString`() {
+        val store = InMemoryPreferenceStore()
+        val prefs = ScoresPreferences(store)
+
+        prefs.setServer("https://scores-a.example.com/", "secret-a")
+        val server = prefs.server()
+        server shouldBe ScoreServer("https://scores-a.example.com", "secret-a")
+        server.toString().contains("secret-a") shouldBe false
+        prefs.isConfigured() shouldBe true
+        prefs.isActive() shouldBe true
+
+        // Partial restore or raw address change without matching key address invalidates the pair
+        prefs.serverAddress.set("https://scores-b.example.com")
+        prefs.server() shouldBe null
+        prefs.isConfigured() shouldBe false
+        prefs.isActive() shouldBe false
+        ScoresClient(prefs).isConfigured shouldBe false
+
+        // Restoring the matching key address activates the pair again
+        prefs.apiKey.set("secret-b")
+        prefs.apiKeyServerAddress.set("https://scores-b.example.com")
+        prefs.server() shouldBe ScoreServer("https://scores-b.example.com", "secret-b")
+        prefs.isConfigured() shouldBe true
+
+        // Clearing via setServer invalidates cleanly
+        prefs.setServer("https://scores-b.example.com", "")
+        prefs.server() shouldBe null
+        prefs.isConfigured() shouldBe false
     }
 }
