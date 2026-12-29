@@ -26,6 +26,11 @@ import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.saver.ImageSaver
+import eu.kanade.tachiyomi.data.comments.CommentsClient
+import eu.kanade.tachiyomi.data.comments.CommentsDiskCache
+import eu.kanade.tachiyomi.data.comments.CommentsPickedStore
+import eu.kanade.tachiyomi.data.comments.CommentsRepository
+import eu.kanade.tachiyomi.data.comments.CommentsRepositoryImpl
 import eu.kanade.tachiyomi.data.scores.RatedCoverFreshness
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
@@ -230,6 +235,27 @@ class AppModule(val app: Application) : InjektModule {
                 overrides = get(),
                 networkOnline = app.networkStateFlow().map { it.isOnline },
                 onInactive = { RatedCoverFreshness.shared.forgetCovers(app) },
+            )
+        }
+        addSingletonFactory {
+            CommentsClient(scoresPreferences = get())
+        }
+        addSingletonFactory {
+            CommentsDiskCache(java.io.File(app.cacheDir, "comments_cache.json"))
+        }
+        addSingletonFactory {
+            CommentsPickedStore(get())
+        }
+        addSingletonFactory<CommentsRepository> {
+            CommentsRepositoryImpl(
+                scoresPreferences = get(),
+                preferences = get(),
+                client = get(),
+                diskCache = get(),
+                queryResolver = get(),
+                overrides = get(),
+                pickedStore = get(),
+                networkOnline = app.networkStateFlow().map { it.isOnline },
             )
         }
         // KMK <--
