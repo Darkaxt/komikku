@@ -3,26 +3,26 @@ package eu.kanade.presentation.scores
 import cafe.adriel.voyager.core.model.StateScreenModel
 import cafe.adriel.voyager.core.model.screenModelScope
 import eu.kanade.tachiyomi.data.scores.ChipPosition
+import eu.kanade.tachiyomi.data.scores.RatedCoverUrlBuilder
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreSearchResult
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
-import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresException
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.util.Locale
 
 sealed interface ScoresDetailState {
     data object Loading : ScoresDetailState
@@ -30,6 +30,7 @@ sealed interface ScoresDetailState {
     data class Unrated(val entry: ScoreEntry) : ScoresDetailState
     data object Suppressed : ScoresDetailState
     data object NothingFound : ScoresDetailState
+    data object LinkedEntryNotFound : ScoresDetailState
     data object ServerUnreachable : ScoresDetailState
     data object WrongKey : ScoresDetailState
 }
@@ -57,34 +58,6 @@ data class ScoresDialogUiState(
     val enabledSites: List<ScoreSite> = ScoreSite.defaultOrder,
 )
 
-fun buildScoresDialogCoverUrl(
-    mangabakaId: Long,
-    coverVersion: String?,
-    preferences: ScoresPreferences,
-    widthPx: Int = 384,
-    aspect: Float = 2f / 3f,
-): String? {
-    val base = ScoresClient.normalizeAddress(preferences.serverAddress.get()) ?: return null
-    val baseHttp = base.toHttpUrlOrNull() ?: return null
-    val enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder }
-    val builder = baseHttp.newBuilder()
-        .addPathSegment("-")
-        .addPathSegment("mangabaka")
-        .addPathSegment("rating-order")
-        .addPathSegment("$mangabakaId.jpg")
-        .addQueryParameter("order", enabledSites.joinToString(",") { it.id })
-        .addQueryParameter("maxRatings", "2")
-        .addQueryParameter("theme", preferences.getTheme().id)
-        .addQueryParameter("ratingBarPos", ChipPosition.BOTTOM.paramValue)
-        .addQueryParameter("aspect", String.format(Locale.US, "%.3f", aspect))
-        .addQueryParameter("width", widthPx.coerceAtLeast(1).toString())
-        .addQueryParameter("fallback", "true")
-    coverVersion?.takeIf { it.isNotBlank() }?.let {
-        builder.addQueryParameter("v", it)
-    }
-    return builder.build().toString()
-}
-
 class ScoresDialogScreenModel(
     private val mangaId: Long,
     private val sourceId: Long,
@@ -102,14 +75,22 @@ class ScoresDialogScreenModel(
         enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder },
     ),
 ) {
+    private var detailJob: Job? = null
+    private var searchJob: Job? = null
+    private var detailSeq: Long = 0L
+    private var searchSeq: Long = 0L
+
     init {
         loadDetail()
     }
 
     fun loadDetail() {
+        detailJob?.cancel()
+        val seq = ++detailSeq
+
         val currentOverride = overridesStore.get(sourceId, mangaUrl)
         val hasOverride = currentOverride != null
-        if (currentOverride is eu.kanade.tachiyomi.data.scores.ScoreOverride.Suppress) {
+        if (currentOverride is ScoreOverride.Suppress) {
             mutableState.update {
                 it.copy(
                     detailState = ScoresDetailState.Suppressed,
@@ -128,48 +109,34 @@ class ScoresDialogScreenModel(
             )
         }
 
-        screenModelScope.launch(ioDispatcher) {
-            try {
+        detailJob = screenModelScope.launch(ioDispatcher) {
+            val resultState = try {
                 val manga = getManga(mangaId)
                 if (manga == null) {
-                    mutableState.update { it.copy(detailState = ScoresDetailState.NothingFound) }
-                    return@launch
-                }
-                val entry = repository.refresh(manga)
-                if (entry == null) {
-                    // Check if credentials are wrong or server unreachable
-                    val valid = try {
-                        repository.testConnection()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    val errorState = when (valid) {
-                        false -> ScoresDetailState.WrongKey
-                        null -> ScoresDetailState.ServerUnreachable
-                        true -> ScoresDetailState.NothingFound
-                    }
-                    mutableState.update { it.copy(detailState = errorState) }
+                    ScoresDetailState.NothingFound
                 } else {
-                    val detail = when (entry.status) {
-                        ScoreStatus.MATCHED -> ScoresDetailState.Matched(entry)
-                        ScoreStatus.UNRATED -> ScoresDetailState.Unrated(entry)
-                        ScoreStatus.NONE -> ScoresDetailState.NothingFound
+                    when (val outcome = repository.loadForDialog(manga)) {
+                        is ScoresRepository.DialogLookupResult.Entry -> {
+                            when (outcome.entry.status) {
+                                ScoreStatus.MATCHED -> ScoresDetailState.Matched(outcome.entry)
+                                ScoreStatus.UNRATED -> ScoresDetailState.Unrated(outcome.entry)
+                                ScoreStatus.NONE -> ScoresDetailState.NothingFound
+                            }
+                        }
+                        ScoresRepository.DialogLookupResult.NothingFound -> ScoresDetailState.NothingFound
+                        ScoresRepository.DialogLookupResult.LinkedEntryNotFound -> ScoresDetailState.LinkedEntryNotFound
+                        ScoresRepository.DialogLookupResult.Suppressed -> ScoresDetailState.Suppressed
+                        ScoresRepository.DialogLookupResult.WrongKey -> ScoresDetailState.WrongKey
+                        ScoresRepository.DialogLookupResult.Unreachable -> ScoresDetailState.ServerUnreachable
                     }
-                    mutableState.update { it.copy(detailState = detail) }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: ScoresException) {
-                val errorState = if (e.isAuthError) {
-                    ScoresDetailState.WrongKey
-                } else {
-                    ScoresDetailState.ServerUnreachable
-                }
-                mutableState.update { it.copy(detailState = errorState) }
             } catch (_: Throwable) {
-                mutableState.update { it.copy(detailState = ScoresDetailState.ServerUnreachable) }
+                ScoresDetailState.ServerUnreachable
+            }
+            if (seq == detailSeq) {
+                mutableState.update { it.copy(detailState = resultState) }
             }
         }
     }
@@ -185,6 +152,8 @@ class ScoresDialogScreenModel(
     }
 
     fun closeSearch() {
+        searchJob?.cancel()
+        searchSeq++
         mutableState.update { it.copy(mode = ScoresDialogMode.DETAIL) }
     }
 
@@ -193,40 +162,44 @@ class ScoresDialogScreenModel(
     }
 
     fun submitSearch() {
+        searchJob?.cancel()
+        val seq = ++searchSeq
         val query = state.value.searchQuery.trim()
         if (query.isEmpty()) {
             mutableState.update { it.copy(searchState = ScoresSearchState.Empty) }
             return
         }
         mutableState.update { it.copy(searchState = ScoresSearchState.Loading) }
-        screenModelScope.launch(ioDispatcher) {
-            try {
+        searchJob = screenModelScope.launch(ioDispatcher) {
+            val nextState = try {
                 val results = repository.search(query)
-                mutableState.update {
-                    it.copy(
-                        searchState = if (results.isEmpty()) {
-                            ScoresSearchState.Empty
-                        } else {
-                            ScoresSearchState.Results(results)
-                        },
-                    )
+                if (results.isEmpty()) {
+                    ScoresSearchState.Empty
+                } else {
+                    ScoresSearchState.Results(results)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ScoresException) {
-                val err = if (e.isAuthError) {
+                if (e.isAuthError) {
                     ScoresSearchState.WrongKey
                 } else {
                     ScoresSearchState.ServerUnreachable
                 }
-                mutableState.update { it.copy(searchState = err) }
             } catch (_: Throwable) {
-                mutableState.update { it.copy(searchState = ScoresSearchState.ServerUnreachable) }
+                ScoresSearchState.ServerUnreachable
+            }
+            if (seq == searchSeq) {
+                mutableState.update { it.copy(searchState = nextState) }
             }
         }
     }
 
     fun linkEntry(result: ScoreSearchResult) {
+        searchJob?.cancel()
+        searchSeq++
+        detailJob?.cancel()
+        detailSeq++
         repository.link(sourceId, mangaUrl, result.id)
         mutableState.update {
             it.copy(
@@ -238,6 +211,10 @@ class ScoresDialogScreenModel(
     }
 
     fun suppressScores() {
+        searchJob?.cancel()
+        searchSeq++
+        detailJob?.cancel()
+        detailSeq++
         repository.suppress(sourceId, mangaUrl)
         mutableState.update {
             it.copy(
@@ -249,6 +226,10 @@ class ScoresDialogScreenModel(
     }
 
     fun backToAutomatic() {
+        searchJob?.cancel()
+        searchSeq++
+        detailJob?.cancel()
+        detailSeq++
         repository.automatic(sourceId, mangaUrl)
         mutableState.update {
             it.copy(
@@ -259,10 +240,19 @@ class ScoresDialogScreenModel(
         loadDetail()
     }
 
-    fun coverUrlFor(mangabakaId: Long, coverVersion: String?): String? =
-        buildScoresDialogCoverUrl(
-            mangabakaId = mangabakaId,
-            coverVersion = coverVersion,
-            preferences = preferences,
-        )
+    fun coverUrlFor(
+        mangabakaId: Long,
+        coverVersion: String?,
+        widthDp: Float = 96f,
+        widthPx: Int = 384,
+    ): String? = RatedCoverUrlBuilder.buildForId(
+        mangabakaId = mangabakaId,
+        coverVersion = coverVersion,
+        aspect = 2f / 3f,
+        widthPx = widthPx,
+        widthDp = widthDp,
+        chipPosition = ChipPosition.BOTTOM,
+        preferences = preferences,
+        requireActive = false,
+    )
 }

@@ -68,13 +68,50 @@ object RatedCoverUrlBuilder {
         source: Source? = null,
     ): String? {
         if (!preferences.isActive()) return null
-        val base = ScoresClient.normalizeAddress(preferences.serverAddress.get()) ?: return null
         val id = entry.id ?: return null
         val enabledSites = preferences.getEnabledSites()
         if (!entry.hasAnyRatingFor(enabledSites)) return null
+        return buildForId(
+            mangabakaId = id,
+            coverVersion = entry.cover,
+            aspect = aspect,
+            widthPx = widthPx,
+            widthDp = widthDp,
+            chipPosition = chipPosition,
+            preferences = preferences,
+            sourceCoverUrl = sourceCoverUrl,
+            source = source,
+            requireActive = true,
+        )
+    }
 
+    /**
+     * Builds a rated cover URL for a known MangaBaka ID (used by covers, the Scores dialog,
+     * and the Settings sample cover). When [requireActive] is false, works whenever a server
+     * is configured even if the main switch is off.
+     */
+    fun buildForId(
+        mangabakaId: Long,
+        coverVersion: String? = null,
+        aspect: Float = 2f / 3f,
+        widthPx: Int = 384,
+        widthDp: Float = 96f,
+        chipPosition: ChipPosition = ChipPosition.BOTTOM,
+        preferences: ScoresPreferences,
+        sourceCoverUrl: String? = null,
+        source: Source? = null,
+        requireActive: Boolean = false,
+        maxRatingsOverride: Int? = null,
+    ): String? {
+        if (requireActive) {
+            if (!preferences.isActive()) return null
+        } else {
+            if (!preferences.isConfigured()) return null
+        }
+        val base = ScoresClient.normalizeAddress(preferences.serverAddress.get()) ?: return null
         val baseHttp = base.toHttpUrlOrNull() ?: return null
-        val maxRatings = if (widthDp >= THREE_CHIPS_MIN_WIDTH_DP) 3 else 2
+        val enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder }
+        val maxRatings = maxRatingsOverride ?: if (widthDp >= THREE_CHIPS_MIN_WIDTH_DP) 3 else 2
         val safeAspect = aspect.takeIf { it.isFinite() && it > 0f } ?: (2f / 3f)
         val safeWidth = widthPx.coerceAtLeast(1)
 
@@ -82,7 +119,7 @@ object RatedCoverUrlBuilder {
             .addPathSegment("-")
             .addPathSegment("mangabaka")
             .addPathSegment("rating-order")
-            .addPathSegment("$id.jpg")
+            .addPathSegment("$mangabakaId.jpg")
             .addQueryParameter("order", enabledSites.joinToString(",") { it.id })
             .addQueryParameter("maxRatings", maxRatings.toString())
             .addQueryParameter("theme", preferences.getTheme().id)
@@ -93,7 +130,7 @@ object RatedCoverUrlBuilder {
 
         fontScale(widthDp)?.let { builder.addQueryParameter("fontScale", it) }
 
-        entry.cover?.takeIf { it.isNotBlank() }?.let {
+        coverVersion?.takeIf { it.isNotBlank() }?.let {
             builder.addQueryParameter("v", it)
         }
 

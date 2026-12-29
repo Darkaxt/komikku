@@ -289,7 +289,7 @@ class MangaScreen(
             scoresShowOnTitlePage,
         ) {
             screenModel.observeTitlePageScores(successState.manga)
-        }.collectAsStateWithLifecycle<ScoreEntry?>(initialValue = null)
+        }.collectAsStateWithLifecycle<ScoreEntry?>(initialValue = successState.initialScoreEntry)
 
         LaunchedEffect(successState.manga.id) {
             screenModel.refreshScoresOnceOnOpen(successState.manga)

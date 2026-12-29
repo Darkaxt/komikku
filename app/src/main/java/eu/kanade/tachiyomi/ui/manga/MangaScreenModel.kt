@@ -464,6 +464,9 @@ class MangaScreenModel(
 
             val needRefreshInfo = !manga.initialized
             val needRefreshChapter = chapters.isEmpty()
+            // KMK -->
+            val initialScoreEntry = scoresController.cachedTitlePageScore(manga)
+            // KMK <--
 
             // Show what we have earlier
             mutableState.update {
@@ -475,6 +478,9 @@ class MangaScreenModel(
                     source = source,
                     isFromSource = isFromSource,
                     chapters = chapters,
+                    // KMK -->
+                    initialScoreEntry = initialScoreEntry,
+                    // KMK <--
                     // SY -->
                     availableScanlators = if (manga.source == MERGED_SOURCE_ID) {
                         getAvailableScanlators.awaitMerge(mangaId)
@@ -2053,6 +2059,7 @@ class MangaScreenModel(
              */
             val relatedMangaCollection: List<RelatedManga>? = null,
             val seedColor: Color? = manga.asMangaCover().vibrantCoverColor?.let { Color(it) },
+            val initialScoreEntry: ScoreEntry? = null,
             // KMK <--
         ) : State {
             // KMK -->

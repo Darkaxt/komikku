@@ -1,5 +1,6 @@
 package eu.kanade.presentation.scores
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreSearchResult
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.util.system.openInBrowser
+import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
@@ -85,8 +87,8 @@ data class ScoresDialogScreen(
 
         ScoresDialogContent(
             state = state,
-            coverModelProvider = { id, coverVersion ->
-                screenModel.coverUrlFor(id, coverVersion)?.let { RatedCoverModel(it) }
+            coverModelProvider = { id, coverVersion, widthDp ->
+                screenModel.coverUrlFor(id, coverVersion, widthDp)?.let { RatedCoverModel(it) }
             },
             onOpenUrl = { url -> context.openInBrowser(url) },
             onTryAgain = screenModel::loadDetail,
@@ -104,7 +106,7 @@ data class ScoresDialogScreen(
 @Composable
 fun ScoresDialogContent(
     state: ScoresDialogUiState,
-    coverModelProvider: (mangabakaId: Long, coverVersion: String?) -> Any?,
+    coverModelProvider: (mangabakaId: Long, coverVersion: String?, widthDp: Float) -> Any?,
     onOpenUrl: (String) -> Unit,
     onTryAgain: () -> Unit,
     onChooseAnother: () -> Unit,
@@ -116,6 +118,9 @@ fun ScoresDialogContent(
     onCloseSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    BackHandler(enabled = state.mode == ScoresDialogMode.SEARCH) {
+        onCloseSearch()
+    }
     when (state.mode) {
         ScoresDialogMode.DETAIL -> ScoresDetailContent(
             state = state,
@@ -143,7 +148,7 @@ fun ScoresDialogContent(
 @Composable
 private fun ScoresDetailContent(
     state: ScoresDialogUiState,
-    coverModelProvider: (mangabakaId: Long, coverVersion: String?) -> Any?,
+    coverModelProvider: (mangabakaId: Long, coverVersion: String?, widthDp: Float) -> Any?,
     onOpenUrl: (String) -> Unit,
     onTryAgain: () -> Unit,
     onChooseAnother: () -> Unit,
@@ -178,7 +183,7 @@ private fun ScoresDetailContent(
                 MatchedEntryCard(
                     entry = detail.entry,
                     enabledSites = state.enabledSites,
-                    coverModel = detail.entry.id?.let { coverModelProvider(it, detail.entry.cover) },
+                    coverModel = detail.entry.id?.let { coverModelProvider(it, detail.entry.cover, 96f) },
                     onOpenUrl = onOpenUrl,
                 )
             }
@@ -186,7 +191,7 @@ private fun ScoresDetailContent(
                 MatchedEntryCard(
                     entry = detail.entry,
                     enabledSites = state.enabledSites,
-                    coverModel = detail.entry.id?.let { coverModelProvider(it, detail.entry.cover) },
+                    coverModel = detail.entry.id?.let { coverModelProvider(it, detail.entry.cover, 96f) },
                     onOpenUrl = onOpenUrl,
                 )
                 Text(
@@ -205,6 +210,12 @@ private fun ScoresDetailContent(
             ScoresDetailState.NothingFound -> {
                 StatusMessageWithRetry(
                     message = stringResource(KMR.strings.scores_nothing_found),
+                    onTryAgain = onTryAgain,
+                )
+            }
+            ScoresDetailState.LinkedEntryNotFound -> {
+                StatusMessageWithRetry(
+                    message = stringResource(KMR.strings.scores_linked_entry_not_found),
                     onTryAgain = onTryAgain,
                 )
             }
@@ -404,7 +415,7 @@ private fun StatusMessageWithRetry(
 private fun ScoresSearchContent(
     query: String,
     searchState: ScoresSearchState,
-    coverModelProvider: (mangabakaId: Long, coverVersion: String?) -> Any?,
+    coverModelProvider: (mangabakaId: Long, coverVersion: String?, widthDp: Float) -> Any?,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onSelectResult: (ScoreSearchResult) -> Unit,
@@ -420,7 +431,7 @@ private fun ScoresSearchContent(
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = null,
+                                contentDescription = stringResource(MR.strings.action_close),
                             )
                         }
                     },
@@ -444,7 +455,7 @@ private fun ScoresSearchContent(
                                 IconButton(onClick = { onQueryChange("") }) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = null,
+                                        contentDescription = stringResource(KMR.strings.scores_clear_search),
                                     )
                                 }
                             }
@@ -527,7 +538,7 @@ private fun ScoresSearchContent(
                         ) { result ->
                             SearchResultRow(
                                 result = result,
-                                coverModel = coverModelProvider(result.id, result.cover),
+                                coverModel = coverModelProvider(result.id, result.cover, 56f),
                                 onClick = { onSelectResult(result) },
                             )
                         }

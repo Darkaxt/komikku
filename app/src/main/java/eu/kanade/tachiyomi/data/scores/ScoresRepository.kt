@@ -219,6 +219,134 @@ class ScoresRepository(
     }
 
     /**
+     * Returns the cached [ScoreEntry] for [manga] off the main thread without starting a network call.
+     * Used to populate the title page's initial state so remembered scores appear on the first frame.
+     */
+    suspend fun cachedEntry(manga: Manga): ScoreEntry? = withContext(dispatcher) {
+        if (!preferences.isActive()) return@withContext null
+        ensureCacheForCurrentServer()
+        val query = queryResolver.resolve(manga)
+        if (query.suppressed) return@withContext null
+        val cached = diskCache.get(query.key.serialize()) ?: return@withContext null
+        if (!diskCache.isSatisfiedBy(cached, query)) return@withContext null
+        cached.entry
+    }
+
+    sealed interface DialogLookupResult {
+        data class Entry(val entry: ScoreEntry) : DialogLookupResult
+        data object NothingFound : DialogLookupResult
+        data object LinkedEntryNotFound : DialogLookupResult
+        data object Suppressed : DialogLookupResult
+        data object WrongKey : DialogLookupResult
+        data object Unreachable : DialogLookupResult
+    }
+
+    /**
+     * Explicit lookup for the "Scores" dialog. Runs whenever a server is configured (even if
+     * scores are switched off) and returns the real outcome instead of swallowing errors.
+     */
+    suspend fun loadForDialog(manga: Manga): DialogLookupResult = withContext(dispatcher) {
+        if (!preferences.isConfigured()) return@withContext DialogLookupResult.Unreachable
+        val query = queryResolver.resolve(manga)
+        if (query.suppressed) return@withContext DialogLookupResult.Suppressed
+        ensureCacheForCurrentServer()
+        val cacheKey = query.key.serialize()
+        val generation = configGeneration.get()
+        val linkedId = query.ids?.mangabaka
+
+        try {
+            if (linkedId != null) {
+                val refreshed = client.refresh(linkedId)
+                if (refreshed == null) {
+                    diskCache.remove(cacheKey)
+                    return@withContext DialogLookupResult.LinkedEntryNotFound
+                }
+                if (isStillCurrent(cacheKey, query, generation)) {
+                    storeAndEmit(cacheKey, refreshed, query)
+                }
+                return@withContext DialogLookupResult.Entry(refreshed)
+            }
+
+            val cached = diskCache.get(cacheKey)
+            val cachedId = if (cached != null && diskCache.isSatisfiedBy(cached, query)) {
+                cached.entry.id
+            } else {
+                null
+            }
+            val resolvedId = cachedId ?: run {
+                val matched = matchWithFallbackThrowing(query)
+                if (matched.id == null || matched.status == ScoreStatus.NONE) {
+                    if (isStillCurrent(cacheKey, query, generation)) {
+                        storeAndEmit(cacheKey, matched, query)
+                    }
+                    return@withContext DialogLookupResult.NothingFound
+                }
+                matched.id
+            }
+
+            val refreshed = client.refresh(resolvedId)
+            if (refreshed != null) {
+                if (isStillCurrent(cacheKey, query, generation)) {
+                    storeAndEmit(cacheKey, refreshed, query)
+                }
+                return@withContext DialogLookupResult.Entry(refreshed)
+            }
+
+            // 404 on cached id: forget and rematch once
+            diskCache.remove(cacheKey)
+            val rematched = matchWithFallbackThrowing(query)
+            if (rematched.id == null || rematched.status == ScoreStatus.NONE) {
+                if (isStillCurrent(cacheKey, query, generation)) {
+                    storeAndEmit(cacheKey, rematched, query)
+                }
+                return@withContext DialogLookupResult.NothingFound
+            }
+            val finalEntry = if (rematched.id != resolvedId) {
+                client.refresh(rematched.id) ?: rematched
+            } else {
+                rematched
+            }
+            if (isStillCurrent(cacheKey, query, generation)) {
+                storeAndEmit(cacheKey, finalEntry, query)
+            }
+            DialogLookupResult.Entry(finalEntry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ScoresException) {
+            if (e.isAuthError) DialogLookupResult.WrongKey else DialogLookupResult.Unreachable
+        } catch (_: Throwable) {
+            DialogLookupResult.Unreachable
+        }
+    }
+
+    private suspend fun matchWithFallbackThrowing(query: ScoreQuery): ScoreEntry {
+        val primary = client.match(
+            listOf(
+                MatchRequestItem(
+                    ref = "0",
+                    title = query.title,
+                    author = query.author,
+                    ids = query.ids,
+                ),
+            ),
+        )["0"] ?: ScoreEntry(status = ScoreStatus.NONE)
+
+        if (primary.status == ScoreStatus.NONE && query.fallbackTitle != null) {
+            return client.match(
+                listOf(
+                    MatchRequestItem(
+                        ref = "0",
+                        title = query.fallbackTitle,
+                        author = query.author,
+                        ids = query.ids,
+                    ),
+                ),
+            )["0"] ?: ScoreEntry(status = ScoreStatus.NONE)
+        }
+        return primary
+    }
+
+    /**
      * Always asks the server for the latest scores of an opened title with `refresh=true`,
      * replacing the cached entry everywhere (including its cover version).
      */

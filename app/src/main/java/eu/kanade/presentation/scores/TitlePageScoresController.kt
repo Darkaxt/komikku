@@ -27,6 +27,11 @@ class TitlePageScoresController(
             preferences.showInLibrary.get()
     }
 
+    suspend fun cachedTitlePageScore(manga: Manga): ScoreEntry? {
+        if (!preferences.isEnabledFor(ScorePlacement.TITLE_PAGE)) return null
+        return repository.cachedEntry(manga)
+    }
+
     fun observeTitlePage(manga: Manga): Flow<ScoreEntry?> {
         if (!preferences.isEnabledFor(ScorePlacement.TITLE_PAGE)) {
             return flowOf(null)
