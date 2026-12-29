@@ -162,6 +162,13 @@ android {
         shaders = false
     }
 
+    // KMK -->
+    testOptions {
+        // Composables are drawn in unit tests
+        unitTests.isIncludeAndroidResources = true
+    }
+    // KMK <--
+
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -328,6 +335,11 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // KMK -->
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.androidx.compose.uiTestJunit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi.core)
+    testImplementation(libs.roborazzi.compose)
+    testRuntimeOnly(libs.junit.vintage.engine)
     // KMK <--
 
     // SY -->
@@ -344,6 +356,18 @@ dependencies {
     // ZXing Android Embedded
     implementation(sylibs.zxing.android.embedded)
 }
+
+// KMK -->
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "2g"
+    // Pictures of composables are written to build/score-pictures
+    systemProperty("roborazzi.test.record", "true")
+    systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+    // The app's Conscrypt has no library for the computer the tests run on
+    systemProperty("robolectric.conscryptMode", "OFF")
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+}
+// KMK <--
 
 androidComponents {
     onVariants { variant ->

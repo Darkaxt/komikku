@@ -39,6 +39,13 @@ jobs:
           distribution: temurin
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - run: ./gradlew ${{ matrix.tasks }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && matrix.name == 'App tests' }}
+        with:
+          name: score-pictures
+          path: app/build/score-pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
