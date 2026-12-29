@@ -108,7 +108,7 @@ class ScoresRepository(
                 flowOf(null)
             } else {
                 overrides.observe(manga.source, manga.url).flatMapLatest {
-                    flow {
+                    flow<ScoreEntry?> {
                         val query = queryResolver.resolve(manga)
                         emitAll(observeResolved(query))
                     }
