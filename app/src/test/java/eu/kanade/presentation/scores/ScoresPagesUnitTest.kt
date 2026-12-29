@@ -58,7 +58,8 @@ class ScoresPagesUnitTest {
         )
         val resolver = ScoreQueryResolver(
             overrides = overrides,
-            tracksProvider = { emptyList() },
+            getTracks = { emptyList() },
+            getMangaDexMetadata = { null },
         )
         val repo = ScoresRepository(
             preferences = prefs,
