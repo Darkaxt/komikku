@@ -560,4 +560,44 @@ class CommentsRepositoryTest {
         rLeave.await() shouldBe false
         gate.complete(Unit)
     }
+
+    @Test
+    fun `refresh completes when observeSnapshot restarts mid-flight and on back-to-back refreshes`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val tracks = MutableStateFlow<List<Track>>(emptyList())
+        val gate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val env = buildEnv(dispatcher, tracksFlow = tracks) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
+                "/comments" -> {
+                    val n = calls.incrementAndGet()
+                    if (n == 2) runBlocking { gate.await() }
+                    200 to groupJson(text = "v$n")
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+        val job = launch(dispatcher) { env.repo.observe(subject).collect { } }
+        advanceUntilIdle()
+
+        // Start forced refresh (call #2 blocks on gate), then restart snapshot via trackIds change
+        val r1 = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        tracks.value = listOf(Track.create(ScoreQueryResolver.TRACKER_MAL).copy(mangaId = 1L, remoteId = 99L))
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        r1.await() shouldBe true
+
+        // Two refreshes in quick succession: both return true
+        val r2 = async(dispatcher) { env.repo.refresh(subject) }
+        val r3 = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        r2.await() shouldBe true
+        r3.await() shouldBe true
+        job.cancel()
+    }
 }

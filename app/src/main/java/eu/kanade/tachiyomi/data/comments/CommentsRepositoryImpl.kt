@@ -290,7 +290,7 @@ class CommentsRepositoryImpl(
                 .flatMapLatest { (cfg, sub) ->
                     val server = cfg.server
                     if (server == null || cfg.unsupported == server.address || !cfg.enabled) {
-                        completeRefresh(subjectKey, sub.refreshTick, answered = false)
+                        completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
                         return@flatMapLatest flowOf(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
                     }
                     observeSnapshot(subject, subjectKey, server, cfg, sub, consumedRefresh)
@@ -453,7 +453,7 @@ class CommentsRepositoryImpl(
         )
         if (built == null) {
             emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
-            completeRefresh(subjectKey, sub.refreshTick, answered = false)
+            completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
             return@flow
         }
 
@@ -469,7 +469,10 @@ class CommentsRepositoryImpl(
                     phase = if (fresh) CommentsState.Phase.DONE else CommentsState.Phase.PARTIAL,
                 ),
             )
-            if (fresh) return@flow
+            if (fresh) {
+                completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = true)
+                return@flow
+            }
         } else {
             emit(CommentsState(phase = CommentsState.Phase.LOADING))
         }
@@ -482,7 +485,7 @@ class CommentsRepositoryImpl(
                     phase = CommentsState.Phase.OFFLINE,
                 ),
             )
-            completeRefresh(subjectKey, sub.refreshTick, answered = false)
+            completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
             return@flow
         }
 
@@ -490,7 +493,7 @@ class CommentsRepositoryImpl(
             refreshSites()
             if (unsupportedServer.value == server.address) {
                 emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
-                completeRefresh(subjectKey, sub.refreshTick, answered = false)
+                completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
                 return@flow
             }
         }
@@ -504,7 +507,7 @@ class CommentsRepositoryImpl(
                     phase = CommentsState.Phase.UNREACHABLE,
                 ),
             )
-            completeRefresh(subjectKey, sub.refreshTick, answered = false)
+            completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
             return@flow
         }
 
@@ -523,8 +526,8 @@ class CommentsRepositoryImpl(
         )
         flightFlow.collect { state ->
             emit(state)
-            if (forceRefresh && isTerminalPhase(state.phase)) {
-                completeRefresh(subjectKey, sub.refreshTick, answered = state.phase == CommentsState.Phase.DONE)
+            if (isTerminalPhase(state.phase)) {
+                completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = state.phase == CommentsState.Phase.DONE)
             }
         }
     }
@@ -540,9 +543,13 @@ class CommentsRepositoryImpl(
         -> false
     }
 
-    private fun completeRefresh(subjectKey: String, tick: Long, answered: Boolean) {
+    private fun completeRefreshesUpTo(subjectKey: String, tick: Long, answered: Boolean) {
         if (tick <= 0L) return
-        pendingRefreshes.remove(subjectKey to tick)?.complete(answered)
+        for (k in pendingRefreshes.keys.toList()) {
+            if (k.first == subjectKey && k.second <= tick) {
+                pendingRefreshes.remove(k)?.complete(answered)
+            }
+        }
     }
 
     private fun failPendingRefreshesFor(subjectKey: String) {
