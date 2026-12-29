@@ -1,0 +1,66 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/page",
+    "body": {
+      "ref": "reviews::7",
+      "order": "newest",
+      "cursor": null
+    }
+  },
+  "status": 200,
+  "answer": {
+    "ref": "reviews::7",
+    "order": "newest",
+    "items": [
+      {
+        "id": "7",
+        "author": "reader7",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "Last of the best"
+              }
+            ]
+          }
+        ],
+        "url": "https://reader.test/comment/7",
+        "created": 1797408000.0,
+        "language": "en",
+        "likes": 5,
+        "score": null,
+        "recommendation": null,
+        "spoiler": false,
+        "replies": 0
+      },
+      {
+        "id": "1",
+        "author": "reader1",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "A tower worth climbing"
+              }
+            ]
+          }
+        ],
+        "url": "https://reader.test/comment/1",
+        "created": 1797408000.0,
+        "language": "en",
+        "likes": 5,
+        "score": null,
+        "recommendation": null,
+        "spoiler": false,
+        "replies": 0
+      }
+    ],
+    "next": "new2",
+    "fetched": 1800000000.8000002,
+    "fresh_until": 1800021600.8000002,
+    "stale": false
+  }
+}

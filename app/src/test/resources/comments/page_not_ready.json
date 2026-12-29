@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/page",
+    "body": {
+      "ref": "toons:en:95:e2",
+      "order": "best"
+    }
+  },
+  "status": 503,
+  "answer": {
+    "error": "Not ready yet",
+    "retry_after": 3
+  }
+}

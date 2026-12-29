@@ -1,0 +1,69 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/translate",
+    "body": {
+      "ref": "reviews::7",
+      "items": [
+        {
+          "id": "2",
+          "reveal": [
+            1
+          ]
+        },
+        {
+          "id": "3",
+          "reveal": [
+            0
+          ]
+        }
+      ],
+      "target": "fr"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "2",
+        "state": "ok",
+        "from": "en",
+        "passages": [
+          {
+            "n": 1,
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "fr: the king falls"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "3",
+        "state": "ok",
+        "from": "en",
+        "passages": [
+          {
+            "n": 0,
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "fr: The whole ending in one line"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

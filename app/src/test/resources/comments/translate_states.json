@@ -1,0 +1,57 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/translate",
+    "body": {
+      "ref": "reviews::7",
+      "items": [
+        {
+          "id": "4"
+        },
+        {
+          "id": "5"
+        },
+        {
+          "id": "6"
+        },
+        {
+          "id": "99"
+        }
+      ],
+      "target": "fr"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "4",
+        "state": "ok",
+        "from": "ko",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "fr: 정말 재미있어요"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "5",
+        "state": "unsure"
+      },
+      {
+        "id": "6",
+        "state": "unsupported",
+        "from": "zu"
+      },
+      {
+        "id": "99",
+        "state": "gone"
+      }
+    ]
+  }
+}

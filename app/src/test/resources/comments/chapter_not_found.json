@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments",
+    "body": {
+      "mode": "auto",
+      "title": "Secret Tower",
+      "author": "Lee Writer",
+      "scope": "chapter",
+      "off": [],
+      "order": [],
+      "target": "en",
+      "chapter": {
+        "name": "Chapter 2",
+        "number": 2
+      }
+    }
+  },
+  "status": 200,
+  "answer": {
+    "groups": [],
+    "sites": [
+      {
+        "site": "toons",
+        "state": "no_chapter",
+        "pick": {
+          "series": "95",
+          "edition": "en"
+        }
+      }
+    ]
+  }
+}

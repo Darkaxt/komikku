@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/page",
+    "body": {
+      "ref": "reviews::7",
+      "order": "best"
+    }
+  },
+  "status": 502,
+  "answer": {
+    "error": "Site failed",
+    "retry_after": 90
+  }
+}

@@ -1,0 +1,204 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments",
+    "body": {
+      "mode": "auto",
+      "title": "Secret Tower",
+      "author": "Lee Writer",
+      "scope": "title",
+      "off": [],
+      "order": [],
+      "target": "en"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "groups": [
+      {
+        "ref": "toons:en:95:e1",
+        "site": "toons",
+        "name": "Toons",
+        "scope": "chapter",
+        "label": "Prologue",
+        "language": "en",
+        "count": 40,
+        "url": "https://toons.test/95/e1",
+        "orders": [
+          "best",
+          "newest"
+        ],
+        "order": "best",
+        "items": [
+          {
+            "id": "1",
+            "author": "reader1",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e1"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/1",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "2",
+            "author": "reader2",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e1"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/2",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "3",
+            "author": "reader3",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e1"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/3",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          }
+        ],
+        "next": null,
+        "fetched": 1800000000.4,
+        "fresh_until": 1800086400.4,
+        "stale": false
+      },
+      {
+        "ref": "reviews::7",
+        "site": "reviews",
+        "name": "Reviews",
+        "scope": "title",
+        "label": "",
+        "language": null,
+        "count": null,
+        "url": "https://reviews.test/7/",
+        "orders": [
+          "best",
+          "newest"
+        ],
+        "order": "best",
+        "items": [
+          {
+            "id": "1",
+            "author": "reader1",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "Good"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/1",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "2",
+            "author": "reader2",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "Good"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/2",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "3",
+            "author": "reader3",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "Good"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/3",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          }
+        ],
+        "next": null,
+        "fetched": 1800000000.0,
+        "fresh_until": 1800021600.0,
+        "stale": false
+      }
+    ],
+    "sites": [
+      {
+        "site": "toons",
+        "state": "ok"
+      },
+      {
+        "site": "reviews",
+        "state": "ok"
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/page",
+    "body": {
+      "ref": "reviews::7",
+      "order": "best",
+      "cursor": "spent"
+    }
+  },
+  "status": 409,
+  "answer": {
+    "error": "Cursor gone"
+  }
+}

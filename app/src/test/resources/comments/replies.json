@@ -1,0 +1,68 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/page",
+    "body": {
+      "ref": "reviews::7",
+      "order": "best",
+      "cursor": null,
+      "parent": "1"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "ref": "reviews::7",
+    "order": "best",
+    "parent": "1",
+    "items": [
+      {
+        "id": "1-1",
+        "author": "reader1-1",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "Agreed"
+              }
+            ]
+          }
+        ],
+        "url": "https://reader.test/comment/1-1",
+        "created": 1797408000.0,
+        "language": "en",
+        "likes": 2,
+        "score": null,
+        "recommendation": null,
+        "spoiler": false,
+        "replies": 0
+      },
+      {
+        "id": "1-2",
+        "author": "reader1-2",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "Not at all"
+              }
+            ]
+          }
+        ],
+        "url": "https://reader.test/comment/1-2",
+        "created": 1797408000.0,
+        "language": "en",
+        "likes": 0,
+        "score": null,
+        "recommendation": null,
+        "spoiler": false,
+        "replies": 0
+      }
+    ],
+    "next": null,
+    "fetched": 1800000001.0000002,
+    "fresh_until": 1800021601.0000002,
+    "stale": false
+  }
+}

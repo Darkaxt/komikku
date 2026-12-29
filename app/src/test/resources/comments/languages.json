@@ -1,0 +1,33 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/comments/languages"
+  },
+  "status": 200,
+  "answer": {
+    "from": [
+      "en",
+      "zh-Hans",
+      "zh-Hant",
+      "th",
+      "id",
+      "es",
+      "fr",
+      "de",
+      "ko",
+      "ja"
+    ],
+    "to": [
+      "en",
+      "zh-Hans",
+      "zh-Hant",
+      "th",
+      "id",
+      "es",
+      "fr",
+      "de",
+      "ko",
+      "ja"
+    ]
+  }
+}

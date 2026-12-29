@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments",
+    "body": {
+      "mode": "auto",
+      "title": "Secret Tower",
+      "author": "Lee Writer",
+      "scope": "title",
+      "off": [],
+      "order": [],
+      "target": "en"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "groups": [],
+    "sites": [
+      {
+        "site": "reviews",
+        "state": "empty"
+      }
+    ]
+  }
+}

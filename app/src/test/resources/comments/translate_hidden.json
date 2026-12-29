@@ -1,0 +1,57 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/translate",
+    "body": {
+      "ref": "reviews::7",
+      "items": [
+        {
+          "id": "2"
+        },
+        {
+          "id": "3"
+        }
+      ],
+      "target": "fr"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "2",
+        "state": "ok",
+        "from": "en",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "fr: Slow start, but once "
+              },
+              {
+                "hidden": 1,
+                "spans": []
+              },
+              {
+                "text": " fr: it is great. Then "
+              },
+              {
+                "hidden": 2,
+                "spans": []
+              },
+              {
+                "text": "."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "3",
+        "state": "same",
+        "from": "en"
+      }
+    ]
+  }
+}

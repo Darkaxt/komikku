@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/translate",
+    "body": {
+      "ref": "reviews::7",
+      "items": [
+        {
+          "id": "5"
+        }
+      ],
+      "target": "fr",
+      "source": "ja"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "5",
+        "state": "ok",
+        "from": "ja",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "fr: Hmm"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

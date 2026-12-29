@@ -1,0 +1,69 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/translate",
+    "body": {
+      "ref": "reviews::7",
+      "items": [
+        {
+          "id": "8"
+        }
+      ],
+      "target": "fr"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "8",
+        "state": "ok",
+        "from": "en",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "fr: Read "
+              },
+              {
+                "text": "fr: the author's page",
+                "link": "https://author.test/tower"
+              },
+              {
+                "text": " fr: first.\nfr: Then it is clear why "
+              },
+              {
+                "hidden": 1,
+                "spans": []
+              },
+              {
+                "text": " fr: here:"
+              },
+              {
+                "image": true
+              }
+            ]
+          },
+          {
+            "kind": "quote",
+            "spans": [
+              {
+                "text": "fr: Nobody climbs twice.",
+                "bold": true
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "10/10 😂"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

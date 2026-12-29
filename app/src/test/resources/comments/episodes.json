@@ -1,0 +1,35 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/episodes",
+    "body": {
+      "site": "toons",
+      "series": "95",
+      "edition": "en",
+      "near": 2
+    }
+  },
+  "status": 200,
+  "answer": {
+    "episodes": [
+      {
+        "id": "e1",
+        "number": 1,
+        "name": "Prologue",
+        "date": 1792224000.0
+      },
+      {
+        "id": "e2",
+        "number": 2,
+        "name": "The Gate",
+        "date": 1793088000.0
+      },
+      {
+        "id": "e3",
+        "number": 3,
+        "name": "The Fall",
+        "date": 1799913600.0
+      }
+    ]
+  }
+}

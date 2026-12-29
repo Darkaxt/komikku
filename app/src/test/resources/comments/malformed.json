@@ -1,0 +1,14 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/page",
+    "body": {
+      "ref": "reviews::../7",
+      "order": "best"
+    }
+  },
+  "status": 422,
+  "answer": {
+    "error": "Invalid request"
+  }
+}

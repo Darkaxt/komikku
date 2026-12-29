@@ -1,0 +1,446 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments",
+    "body": {
+      "mode": "auto",
+      "title": "Secret Tower",
+      "author": "Lee Writer",
+      "scope": "title",
+      "off": [],
+      "order": [],
+      "target": "en"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "groups": [
+      {
+        "ref": "toons:en:95:e1",
+        "site": "toons",
+        "name": "Toons",
+        "scope": "chapter",
+        "label": "Prologue",
+        "language": "en",
+        "count": 40,
+        "url": "https://toons.test/95/e1",
+        "orders": [
+          "best",
+          "newest"
+        ],
+        "order": "best",
+        "items": [
+          {
+            "id": "1",
+            "author": "reader1",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e1"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/1",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "2",
+            "author": "reader2",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e1"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/2",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "3",
+            "author": "reader3",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "On e1"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/3",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          }
+        ],
+        "next": null,
+        "fetched": 1800000000.4,
+        "fresh_until": 1800086400.4,
+        "stale": false
+      },
+      {
+        "ref": "toons:ko:95:e1",
+        "site": "toons",
+        "name": "Toons",
+        "scope": "chapter",
+        "label": "Prologue",
+        "language": "ko",
+        "count": 40,
+        "url": "https://toons.test/95/e1",
+        "orders": [
+          "best",
+          "newest"
+        ],
+        "order": "best",
+        "items": [
+          {
+            "id": "4",
+            "author": "reader4",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "정말 재미있어요"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/4",
+            "created": 1797408000.0,
+            "language": "ko",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "5",
+            "author": "reader5",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "정말 재미있어요"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/5",
+            "created": 1797408000.0,
+            "language": "ko",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "6",
+            "author": "reader6",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "정말 재미있어요"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/6",
+            "created": 1797408000.0,
+            "language": "ko",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          }
+        ],
+        "next": null,
+        "fetched": 1800000000.6000001,
+        "fresh_until": 1800086400.6000001,
+        "stale": false
+      },
+      {
+        "ref": "reviews::7",
+        "site": "reviews",
+        "name": "Reader Reviews",
+        "scope": "title",
+        "label": "",
+        "language": null,
+        "count": 8,
+        "url": "https://reviews.test/7/",
+        "orders": [
+          "best",
+          "newest"
+        ],
+        "order": "best",
+        "items": [
+          {
+            "id": "1",
+            "author": "reader1",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "A tower worth climbing"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/1",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 31,
+            "score": 90.0,
+            "recommendation": "yes",
+            "spoiler": false,
+            "replies": 2
+          },
+          {
+            "id": "2",
+            "author": "reader2",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "Slow start, but once "
+                  },
+                  {
+                    "hidden": 1,
+                    "spans": [
+                      {
+                        "text": "the king falls"
+                      }
+                    ]
+                  },
+                  {
+                    "text": " it is "
+                  },
+                  {
+                    "text": "great",
+                    "bold": true
+                  },
+                  {
+                    "text": ". Then "
+                  },
+                  {
+                    "hidden": 2,
+                    "spans": [
+                      {
+                        "text": "his brother returns"
+                      }
+                    ]
+                  },
+                  {
+                    "text": "."
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/2",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 12,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "3",
+            "author": "reader3",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "The whole ending in one line"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/3",
+            "created": null,
+            "language": "en",
+            "likes": null,
+            "score": null,
+            "recommendation": null,
+            "spoiler": true,
+            "replies": 0
+          },
+          {
+            "id": "4",
+            "author": "reader4",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "정말 재미있어요"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/4",
+            "created": 1797408000.0,
+            "language": "ko",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "5",
+            "author": "reader5",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "Hmm"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/5",
+            "created": 1797408000.0,
+            "language": null,
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "6",
+            "author": "reader6",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "Sawubona"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/6",
+            "created": 1797408000.0,
+            "language": "zu",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          },
+          {
+            "id": "8",
+            "author": "reader8",
+            "text": [
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "Read "
+                  },
+                  {
+                    "text": "the author's page",
+                    "link": "https://author.test/tower"
+                  },
+                  {
+                    "text": " first.\nThen it is clear why "
+                  },
+                  {
+                    "hidden": 1,
+                    "spans": [
+                      {
+                        "text": "the king falls"
+                      }
+                    ]
+                  },
+                  {
+                    "text": " here:"
+                  },
+                  {
+                    "image": true
+                  }
+                ]
+              },
+              {
+                "kind": "quote",
+                "spans": [
+                  {
+                    "text": "Nobody climbs twice.",
+                    "bold": true
+                  }
+                ]
+              },
+              {
+                "kind": "text",
+                "spans": [
+                  {
+                    "text": "10/10 😂"
+                  }
+                ]
+              }
+            ],
+            "url": "https://reader.test/comment/8",
+            "created": 1797408000.0,
+            "language": "en",
+            "likes": 5,
+            "score": null,
+            "recommendation": null,
+            "spoiler": false,
+            "replies": 0
+          }
+        ],
+        "next": "page2",
+        "fetched": 1800000000.2,
+        "fresh_until": 1800021600.2,
+        "stale": false
+      }
+    ],
+    "sites": [
+      {
+        "site": "toons",
+        "state": "ok"
+      },
+      {
+        "site": "reviews",
+        "state": "ok"
+      }
+    ]
+  }
+}

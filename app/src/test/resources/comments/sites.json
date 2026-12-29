@@ -1,0 +1,35 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/comments/sites"
+  },
+  "status": 200,
+  "answer": [
+    {
+      "site": "toons",
+      "name": "Toons",
+      "scopes": [
+        "chapter"
+      ],
+      "official": true,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "reviews",
+      "name": "Reader Reviews",
+      "scopes": [
+        "title"
+      ],
+      "official": false,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": false
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/translate",
+    "body": {
+      "ref": "reviews::7",
+      "items": [
+        {
+          "id": "1"
+        },
+        {
+          "id": "2"
+        }
+      ],
+      "target": "fr"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "items": [
+      {
+        "id": "1",
+        "state": "failed"
+      },
+      {
+        "id": "2",
+        "state": "pending",
+        "retry_after": 3
+      }
+    ]
+  }
+}

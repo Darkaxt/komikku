@@ -1,0 +1,44 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/comments/page",
+    "body": {
+      "ref": "reviews::7",
+      "order": "best",
+      "cursor": "page2"
+    }
+  },
+  "status": 200,
+  "answer": {
+    "ref": "reviews::7",
+    "order": "best",
+    "items": [
+      {
+        "id": "7",
+        "author": "reader7",
+        "text": [
+          {
+            "kind": "text",
+            "spans": [
+              {
+                "text": "Last of the best"
+              }
+            ]
+          }
+        ],
+        "url": "https://reader.test/comment/7",
+        "created": 1797408000.0,
+        "language": "en",
+        "likes": 5,
+        "score": null,
+        "recommendation": null,
+        "spoiler": false,
+        "replies": 0
+      }
+    ],
+    "next": null,
+    "fetched": 1800000000.6000001,
+    "fresh_until": 1800021600.6000001,
+    "stale": false
+  }
+}
