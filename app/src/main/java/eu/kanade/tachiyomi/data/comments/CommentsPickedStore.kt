@@ -179,8 +179,9 @@ class CommentsPickedStore(
 
     private fun update(transform: (MutableMap<String, MutableMap<String, MutableList<StoredPick>>>) -> Unit) {
         synchronized(lock) {
-            val current = readMap().mapValuesTo(LinkedHashMap()) { (_, bySite) ->
-                bySite.mapValuesTo(LinkedHashMap()) { (_, list) -> list.toMutableList() }
+            val current = LinkedHashMap<String, MutableMap<String, MutableList<StoredPick>>>()
+            for ((title, bySite) in readMap()) {
+                current[title] = bySite.mapValuesTo(LinkedHashMap()) { (_, list) -> list.toMutableList() }
             }
             transform(current)
             val encoded = if (current.isEmpty()) "" else json.encodeToString(current)

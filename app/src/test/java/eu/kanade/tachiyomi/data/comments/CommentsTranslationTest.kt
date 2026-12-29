@@ -38,7 +38,11 @@ class CommentsTranslationTest {
             handler(it.body)
         }
 
-        val dir = File.createTempFile("comments-tr-test", "").apply { delete(); mkdirs(); deleteOnExit() }
+        val dir = File.createTempFile("comments-tr-test", "").apply {
+            delete()
+            mkdirs()
+            deleteOnExit()
+        }
         val overrides = ScoreOverridesStore(scoresPrefs)
         val repo = CommentsRepositoryImpl(
             scoresPreferences = scoresPrefs,

@@ -140,7 +140,7 @@ class CommentsRepositoryImpl(
         modeFlow = preferences.translateMode.changes().map { CommentsTranslateMode.fromId(it) }.distinctUntilChanged(),
         currentServer = { scoresPreferences.server() },
         currentServerGen = { serverGeneration.get() },
-        currentTarget = { preferences.resolveTargetLanguage(_languages.value.to, appLocale()) },
+        currentTarget = ::currentTarget,
         currentMode = { preferences.getTranslateMode() },
         clock = clock,
     )
@@ -271,8 +271,8 @@ class CommentsRepositoryImpl(
             preferences.enabled.changes(),
             _sites,
             targetLanguageFlow,
-        ) { server, unsupported, enabled, sitesList, target ->
-            ObserveConfig(server, unsupported, enabled, sitesList, target)
+        ) { server, unsupported, enabled, _, _ ->
+            ObserveConfig(server, unsupported, enabled)
         }
 
         val subjectFlow = combine(
@@ -293,7 +293,7 @@ class CommentsRepositoryImpl(
                         completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
                         return@flatMapLatest flowOf(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
                     }
-                    observeSnapshot(subject, subjectKey, server, cfg, sub, consumedRefresh)
+                    observeSnapshot(subject, subjectKey, server, sub, consumedRefresh)
                 },
         )
     }.onCompletion {
@@ -425,8 +425,6 @@ class CommentsRepositoryImpl(
         val server: ScoreServer?,
         val unsupported: String?,
         val enabled: Boolean,
-        val sites: List<CommentSite>,
-        val target: String,
     )
 
     private data class SubjectSnapshot(
@@ -440,16 +438,17 @@ class CommentsRepositoryImpl(
         subject: CommentsSubject,
         subjectKey: String,
         server: ScoreServer,
-        cfg: ObserveConfig,
         sub: SubjectSnapshot,
         consumedRefresh: AtomicLong,
     ): Flow<CommentsState> = flow {
+        val sites = _sites.value
+        val target = currentTarget()
         val built = requestBuilder.build(
             subject = subject,
             override = sub.override,
             trackIds = sub.trackIds,
-            sites = cfg.sites,
-            target = cfg.target,
+            sites = sites,
+            target = target,
         )
         if (built == null) {
             emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
@@ -511,9 +510,11 @@ class CommentsRepositoryImpl(
             return@flow
         }
 
-        // The sites or languages that just arrived begin a new snapshot: only that one asks, with the user's switches
-        val currentTarget = preferences.resolveTargetLanguage(_languages.value.to, appLocale())
-        if (cfg.sites != _sites.value || cfg.target != currentTarget) return@flow
+        // Other sites or languages have arrived: ask only with these, so that the user's switches count
+        if (sites != _sites.value || target != currentTarget()) {
+            emitAll(observeSnapshot(subject, subjectKey, server, sub, consumedRefresh))
+            return@flow
+        }
 
         if (forceRefresh) {
             consumedRefresh.set(sub.refreshTick)
@@ -527,6 +528,7 @@ class CommentsRepositoryImpl(
             cached = cached,
             refreshTick = sub.refreshTick,
             forceNew = forceRefresh,
+            isMatchCurrent = { overrides.get(subject.manga.source, subject.manga.url) == sub.override },
         )
         flightFlow.collect { state ->
             emit(state)
@@ -535,6 +537,8 @@ class CommentsRepositoryImpl(
             }
         }
     }
+
+    private fun currentTarget(): String = preferences.resolveTargetLanguage(_languages.value.to, appLocale())
 
     private fun isTerminalPhase(phase: CommentsState.Phase): Boolean = when (phase) {
         CommentsState.Phase.DONE,

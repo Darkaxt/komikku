@@ -395,7 +395,9 @@ class CommentsDiskCache(
     )
 
     private fun CommentSiteState.toStored(): StoredSiteState = StoredSiteState(
-        site = site, name = name, result = result.name,
+        site = site,
+        name = name,
+        result = result.name,
         pick = pick?.let { StoredPickFrom(it.site, it.series, it.edition) },
     )
 

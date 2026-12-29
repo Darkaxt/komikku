@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -47,6 +48,9 @@ internal class CommentsFlightCoordinator(
         val replacedBy: MutableStateFlow<Flight?> = MutableStateFlow(null),
         val collectors: AtomicInteger = AtomicInteger(0),
     ) {
+        /** One for each who asked. Several titles can share a question, and a correction of one is none of the others. */
+        val matchChecks = CopyOnWriteArrayList<() -> Boolean>()
+
         @Volatile
         var retrySleepJob: Job? = null
 
@@ -65,6 +69,7 @@ internal class CommentsFlightCoordinator(
         cached: CommentsDiskCache.CachedComments?,
         refreshTick: Long = 0L,
         forceNew: Boolean = false,
+        isMatchCurrent: () -> Boolean = { true },
     ): Flow<CommentsState> {
         val key = FlightKey(server.address, cacheKey)
         val flight = synchronized(lock) {
@@ -72,6 +77,7 @@ internal class CommentsFlightCoordinator(
             val canJoin = existing != null && (!forceNew || existing.refreshTick >= refreshTick)
             if (canJoin) {
                 existing!!.collectors.incrementAndGet()
+                existing.matchChecks += isMatchCurrent
                 existing
             } else {
                 val initial = if (cached != null) {
@@ -88,7 +94,9 @@ internal class CommentsFlightCoordinator(
                     collectors = AtomicInteger(1),
                 )
                 activeFlights[key] = created
+                created.matchChecks += isMatchCurrent
                 if (existing != null) {
+                    created.matchChecks += existing.matchChecks
                     existing.replacedBy.value = created
                 }
                 created.job = scope.launch {
@@ -121,9 +129,12 @@ internal class CommentsFlightCoordinator(
             }
     }
 
-    private fun isCurrentFlight(flight: Flight): Boolean = synchronized(lock) {
-        activeFlights[flight.key] === flight && currentServer()?.address == flight.server.address
-    }
+    private fun isCurrentFlight(flight: Flight): Boolean = synchronized(lock) { isCurrentLocked(flight) }
+
+    /** False after another flight took over, for another server, and once the title's match was corrected. */
+    private fun isCurrentLocked(flight: Flight): Boolean = activeFlights[flight.key] === flight &&
+        currentServer()?.address == flight.server.address &&
+        flight.matchChecks.any { it() }
 
     private fun finishFlight(
         flight: Flight,
@@ -133,8 +144,7 @@ internal class CommentsFlightCoordinator(
         storeFreshUntil: Long = 0L,
     ) {
         val shouldStore = synchronized(lock) {
-            val isCurrent = activeFlights[flight.key] === flight &&
-                currentServer()?.address == flight.server.address
+            val isCurrent = isCurrentLocked(flight)
             if (activeFlights[flight.key] === flight) {
                 activeFlights.remove(flight.key)
             }
@@ -155,8 +165,7 @@ internal class CommentsFlightCoordinator(
     ): Boolean {
         val stoppedAndCurrent = synchronized(lock) {
             if (flight.collectors.get() > 0) return false
-            val isCurrent = activeFlights[flight.key] === flight &&
-                currentServer()?.address == flight.server.address
+            val isCurrent = isCurrentLocked(flight)
             if (activeFlights[flight.key] === flight) {
                 activeFlights.remove(flight.key)
             }

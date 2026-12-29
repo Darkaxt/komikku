@@ -96,7 +96,7 @@ class CommentsRepositoryTest {
         networkOnline: MutableStateFlow<Boolean> = MutableStateFlow(true),
         tracksFlow: MutableStateFlow<List<Track>> = MutableStateFlow(emptyList()),
         sourceBaseUrl: (Long) -> String? = { "https://www.webtoons.com" },
-        appLocale: Locale = Locale.ENGLISH,
+        appLocale: () -> Locale = { Locale.ENGLISH },
         handler: suspend (String, String, String) -> Pair<Int, String>,
     ): TestEnv {
         val clock = dispatcher.scheduler::currentTime
@@ -108,7 +108,11 @@ class CommentsRepositoryTest {
         val pickedStore = CommentsPickedStore(commentsPrefs)
         val server = FakeCommentsServer(dispatcher) { handler(it.host, it.path, it.body) }
         val client = CommentsClient(scoresPrefs, clientFactory = { server.client }, clock = clock)
-        val dir = File.createTempFile("comments-dir", "").apply { delete(); mkdirs(); deleteOnExit() }
+        val dir = File.createTempFile("comments-dir", "").apply {
+            delete()
+            mkdirs()
+            deleteOnExit()
+        }
         val cacheFile = File(dir, "comments_cache.json")
         val diskCache = CommentsDiskCache(commentsFile = cacheFile, persistDelayMillis = 0L, clock = clock)
         val resolver = ScoreQueryResolver(
@@ -130,7 +134,7 @@ class CommentsRepositoryTest {
             pendingRetryMillis = 100L,
             initialBackoffMillis = 5000L,
             clock = clock,
-            appLocale = { appLocale },
+            appLocale = appLocale,
             dispatcher = dispatcher,
         )
         return TestEnv(scoresPrefs, commentsPrefs, overrides, pickedStore, diskCache, repo, server.questions, cacheFile)
@@ -178,7 +182,7 @@ class CommentsRepositoryTest {
     }
 
     @Test
-    fun `late answer after server change or match correction is neither shown nor stored`() = runTest {
+    fun `late answer after server change is neither shown nor stored`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val gate = CompletableDeferred<Unit>()
         val env = buildEnv(dispatcher) { host, path, body ->
@@ -214,6 +218,69 @@ class CommentsRepositoryTest {
         } shouldBe true
         env.questions.size shouldBe 2
         env.cacheFile.readText().contains("STALE_AUTO") shouldBe false
+        job.cancel()
+    }
+
+    @Test
+    fun `late answer to the match before a correction is neither shown nor stored`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gate = CompletableDeferred<Unit>()
+        val env = buildEnv(dispatcher) { _, path, body ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
+                "/comments" -> if (body.contains(""""mode":"auto"""")) {
+                    gate.await()
+                    200 to groupJson(text = "OLD_MATCH")
+                } else {
+                    200 to groupJson(text = "CORRECTED")
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val manga = testManga()
+        val states = mutableListOf<CommentsState>()
+        val job = launch(dispatcher) { env.repo.observe(CommentsSubject.Title(manga)).collect { states.add(it) } }
+        advanceUntilIdle()
+        env.questions.size shouldBe 1
+
+        env.overrides.link(manga.source, manga.url, 42L)
+        advanceUntilIdle()
+        env.questions.size shouldBe 2
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("CORRECTED")
+        states.none { it.toString().contains("OLD_MATCH") } shouldBe true
+        env.cacheFile.readText().contains("CORRECTED") shouldBe true
+        env.cacheFile.readText().contains("OLD_MATCH") shouldBe false
+        job.cancel()
+    }
+
+    @Test
+    fun `after the app's language changed a refresh asks in it and ends`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var locale = Locale.ENGLISH
+        val env = buildEnv(dispatcher, appLocale = { locale }) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en","fr"]}"""
+                "/comments" -> 200 to groupJson()
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+        val states = mutableListOf<CommentsState>()
+        val job = launch(dispatcher) { env.repo.observe(subject).collect { states.add(it) } }
+        advanceUntilIdle()
+
+        locale = Locale.FRENCH
+        val refreshed = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        refreshed.isCompleted shouldBe true
+        refreshed.await() shouldBe true
+        states.last().phase shouldBe CommentsState.Phase.DONE
+        env.questions.map { it.body.contains(""""target":"fr"""") } shouldBe listOf(false, true)
         job.cancel()
     }
 
@@ -372,7 +439,11 @@ class CommentsRepositoryTest {
 
     @Test
     fun `disk cache writes two separate files and enforces byte size limit`() {
-        val dir = File.createTempFile("comments-cache-test", "").apply { delete(); mkdirs(); deleteOnExit() }
+        val dir = File.createTempFile("comments-cache-test", "").apply {
+            delete()
+            mkdirs()
+            deleteOnExit()
+        }
         val commentsFile = File(dir, "comments_cache.json")
         val translationsFile = File(dir, "comments_translations.json")
         val cache = CommentsDiskCache(
@@ -393,7 +464,7 @@ class CommentsRepositoryTest {
     @Test
     fun `refreshSites completes getLanguages even when sites emit and preserves forced refresh`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val env = buildEnv(dispatcher, appLocale = Locale.FRENCH) { _, path, _ ->
+        val env = buildEnv(dispatcher, appLocale = { Locale.FRENCH }) { _, path, _ ->
             when (path) {
                 "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
                 "/comments/languages" -> 200 to """{"from":["en","ko"],"to":["en","fr"]}"""
