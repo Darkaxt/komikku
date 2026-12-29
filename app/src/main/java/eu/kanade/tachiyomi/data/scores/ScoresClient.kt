@@ -33,14 +33,34 @@ import java.util.concurrent.TimeUnit
  * the API key only via the `X-Api-Key` header to the configured server origin.
  */
 class ScoresClient(
-    private val addressProvider: () -> String,
-    private val apiKeyProvider: () -> String,
+    private val serverProvider: () -> ScoreServer?,
     private val clientFactory: () -> OkHttpClient = ::defaultClient,
 ) {
+    constructor(
+        preferences: ScoresPreferences,
+        clientFactory: () -> OkHttpClient = ::defaultClient,
+    ) : this(
+        serverProvider = { preferences.server() },
+        clientFactory = clientFactory,
+    )
+
+    constructor(
+        addressProvider: () -> String,
+        apiKeyProvider: () -> String,
+        clientFactory: () -> OkHttpClient = ::defaultClient,
+    ) : this(
+        serverProvider = {
+            val base = normalizeAddress(addressProvider())
+            val key = apiKeyProvider().trim()
+            if (base != null && key.isNotEmpty()) ScoreServer(base, key) else null
+        },
+        clientFactory = clientFactory,
+    )
+
     private val client: OkHttpClient by lazy(clientFactory)
 
     val isConfigured: Boolean
-        get() = normalizeAddress(addressProvider()) != null && apiKeyProvider().isNotBlank()
+        get() = serverProvider() != null
 
     suspend fun match(items: List<MatchRequestItem>): Map<String, ScoreEntry> {
         if (items.isEmpty()) return emptyMap()
@@ -133,9 +153,14 @@ class ScoresClient(
         }
     }
 
+    suspend fun isValid(): Boolean {
+        val server = serverProvider() ?: throw ScoresException(NOT_CONFIGURED)
+        return isValid(server.address, server.apiKey)
+    }
+
     suspend fun isValid(
-        address: String = addressProvider(),
-        apiKey: String = apiKeyProvider(),
+        address: String,
+        apiKey: String,
     ): Boolean {
         val base = normalizeAddress(address) ?: throw ScoresException(NOT_CONFIGURED)
         val key = apiKey.trim()
@@ -183,8 +208,9 @@ class ScoresClient(
     }
 
     private fun requireCredentials(): Pair<String, String> {
-        val base = normalizeAddress(addressProvider()) ?: throw ScoresException(NOT_CONFIGURED)
-        val key = apiKeyProvider().trim()
+        val server = serverProvider() ?: throw ScoresException(NOT_CONFIGURED)
+        val base = normalizeAddress(server.address) ?: throw ScoresException(NOT_CONFIGURED)
+        val key = server.apiKey.trim()
         if (key.isEmpty()) throw ScoresException(NOT_CONFIGURED)
         if (!isHeaderSafe(key)) {
             throw ScoresException("invalid api key", httpCode = 403, isAuthError = true)

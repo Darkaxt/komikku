@@ -110,10 +110,9 @@ class ScoresRepository(
 
     private val isActiveFlow: Flow<Boolean> = combine(
         preferences.enabled.changes(),
-        preferences.serverAddress.changes(),
-        preferences.apiKey.changes(),
-    ) { enabled, address, key ->
-        enabled && ScoresClient.normalizeAddress(address) != null && key.isNotBlank()
+        preferences.serverChanges(),
+    ) { enabled, server ->
+        enabled && server != null
     }.distinctUntilChanged()
 
     init {
@@ -339,48 +338,69 @@ class ScoresRepository(
         client.search(query, limit)
     }
 
+    suspend fun testConnection(): Boolean = withContext(dispatcher) {
+        client.isValid()
+    }
+
     suspend fun testConnection(
-        address: String = preferences.serverAddress.get(),
-        apiKey: String = preferences.apiKey.get(),
+        address: String,
+        apiKey: String,
     ): Boolean = withContext(dispatcher) {
         client.isValid(address, apiKey)
     }
 
-    fun link(sourceId: Long, url: String, mangabakaId: Long) {
+    suspend fun link(sourceId: Long, url: String, mangabakaId: Long) = withContext(dispatcher) {
         overrides.link(sourceId, url, mangabakaId)
-        val cacheKey = ScoreKey(sourceId, url).serialize()
-        diskCache.remove(cacheKey)
-    }
-
-    fun suppress(sourceId: Long, url: String) {
-        overrides.suppress(sourceId, url)
         val cacheKey = ScoreKey(sourceId, url).serialize()
         diskCache.remove(cacheKey)
         activeSlots[cacheKey]?.state?.value = null
     }
 
-    fun automatic(sourceId: Long, url: String) {
+    suspend fun suppress(sourceId: Long, url: String) = withContext(dispatcher) {
+        overrides.suppress(sourceId, url)
+        val cacheKey = ScoreKey(sourceId, url).serialize()
+        diskCache.remove(cacheKey)
+        activeSlots[cacheKey]?.state?.value = ScoreEntry(status = ScoreStatus.NONE)
+    }
+
+    suspend fun automatic(sourceId: Long, url: String) = withContext(dispatcher) {
         overrides.automatic(sourceId, url)
         val cacheKey = ScoreKey(sourceId, url).serialize()
         diskCache.remove(cacheKey)
+        activeSlots[cacheKey]?.state?.value = null
     }
+
+    fun configuration(): Long = configGeneration.get()
 
     fun isBackingOff(): Boolean = clock() < backoffUntilMillis
 
     internal fun nowMillis(): Long = clock()
 
-    fun recordCoverSuccess() {
+    fun recordCoverSuccess(configuration: Long) {
+        if (configGeneration.get() != configuration) return
         recordSuccess()
     }
 
-    fun recordCoverFailure() {
-        recordFailure(configGeneration.get(), clock())
+    fun recordCoverFailure(error: Throwable, requestStartedAtMillis: Long, configuration: Long) {
+        if (configGeneration.get() != configuration) return
+        if (isBackoffFailure(error)) {
+            recordFailure(configuration, requestStartedAtMillis)
+        }
     }
 
+    // TODO(covers-merge): remove legacy overloads once covers branch is merged.
+    fun recordCoverSuccess() {
+        recordCoverSuccess(configuration())
+    }
+
+    // TODO(covers-merge): remove legacy overloads once covers branch is merged.
+    fun recordCoverFailure() {
+        recordFailure(configuration(), clock())
+    }
+
+    // TODO(covers-merge): remove legacy overloads once covers branch is merged.
     internal fun recordCoverFailure(error: Throwable, requestStartedAtMillis: Long) {
-        if (isBackoffFailure(error)) {
-            recordFailure(configGeneration.get(), requestStartedAtMillis)
-        }
+        recordCoverFailure(error, requestStartedAtMillis, configuration())
     }
 
     fun onServerConfigChanged() {

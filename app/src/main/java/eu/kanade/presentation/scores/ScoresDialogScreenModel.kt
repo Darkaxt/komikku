@@ -199,15 +199,20 @@ class ScoresDialogScreenModel(
         searchJob?.cancel()
         searchSeq++
         detailJob?.cancel()
-        detailSeq++
-        repository.link(sourceId, mangaUrl, result.id)
+        val seq = ++detailSeq
         mutableState.update {
             it.copy(
                 mode = ScoresDialogMode.DETAIL,
+                detailState = ScoresDetailState.Loading,
                 hasOverride = true,
             )
         }
-        loadDetail()
+        detailJob = screenModelScope.launch(ioDispatcher) {
+            repository.link(sourceId, mangaUrl, result.id)
+            if (seq == detailSeq) {
+                loadDetail()
+            }
+        }
     }
 
     fun suppressScores() {
@@ -215,7 +220,6 @@ class ScoresDialogScreenModel(
         searchSeq++
         detailJob?.cancel()
         detailSeq++
-        repository.suppress(sourceId, mangaUrl)
         mutableState.update {
             it.copy(
                 mode = ScoresDialogMode.DETAIL,
@@ -223,21 +227,29 @@ class ScoresDialogScreenModel(
                 hasOverride = true,
             )
         }
+        screenModelScope.launch(ioDispatcher) {
+            repository.suppress(sourceId, mangaUrl)
+        }
     }
 
     fun backToAutomatic() {
         searchJob?.cancel()
         searchSeq++
         detailJob?.cancel()
-        detailSeq++
-        repository.automatic(sourceId, mangaUrl)
+        val seq = ++detailSeq
         mutableState.update {
             it.copy(
                 mode = ScoresDialogMode.DETAIL,
+                detailState = ScoresDetailState.Loading,
                 hasOverride = false,
             )
         }
-        loadDetail()
+        detailJob = screenModelScope.launch(ioDispatcher) {
+            repository.automatic(sourceId, mangaUrl)
+            if (seq == detailSeq) {
+                loadDetail()
+            }
+        }
     }
 
     fun coverUrlFor(

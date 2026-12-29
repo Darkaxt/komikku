@@ -169,6 +169,13 @@ data class ScoreQuery(
     val suppressed: Boolean = false,
 )
 
+data class ScoreServer(
+    val address: String,
+    val apiKey: String,
+) {
+    override fun toString(): String = "ScoreServer(address=$address)"
+}
+
 data class RatedCoverModel(
     val ratedUrl: String,
 )
