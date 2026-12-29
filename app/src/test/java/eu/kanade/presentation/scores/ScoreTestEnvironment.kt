@@ -45,6 +45,8 @@ import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.repository.CustomMangaRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Lets the compose rule start its activity, which is in no manifest, and gives models what they read from Injekt. */
@@ -182,40 +184,73 @@ private fun ratedCover(context: Context, url: HttpUrl): Bitmap {
         .mapNotNull { ratings[it] }
         .take(url.queryParameter("maxRatings")!!.toInt())
 
-    val canvas = Canvas(bitmap)
-    val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = maxOf(11f, width * 0.064f)
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(204, 15, 17, 22) }
-    val logo = text.textSize * 1.15f
-    val inner = text.textSize * 0.28f
-    val padX = width * 0.022f
-    val chipHeight = logo + width * 0.03f
-    val gap = width * 0.018f
-    val margin = width * 0.028f
-    val widths = chips.map { padX * 2 + logo + inner + text.measureText(it.formatPercent()) }
-
     val column = url.queryParameter("ratingBarPos") == "left-center"
-    var x = if (column) margin else (width - widths.sum() - gap * (chips.size - 1)) / 2
-    var y = if (column) {
-        (height - chipHeight * chips.size - gap * (chips.size - 1)) / 2
-    } else {
-        height - margin - chipHeight
-    }
-    chips.forEachIndexed { index, rating ->
-        canvas.drawRoundRect(RectF(x, y, x + widths[index], y + chipHeight), chipHeight * 0.3f, chipHeight * 0.3f, chip)
-        val top = y + (chipHeight - logo) / 2
+    val fontScale = url.queryParameter("fontScale")?.toFloat() ?: 1f
+    val layout = layoutChips(width, height, chips.map { it.formatPercent() }, column, fontScale) ?: return bitmap
+
+    val canvas = Canvas(bitmap)
+    val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(204, 15, 17, 22) }
+    val text = chipText(layout.fontPx)
+    layout.boxes.zip(chips).forEach { (box, rating) ->
+        val radius = box.height() * 0.3f
+        canvas.drawRoundRect(box, radius, radius, chip)
+        val left = box.left + layout.padX
+        val top = box.centerY() - layout.logo / 2f
         ContextCompat.getDrawable(context, logoOf(ScoreSite.fromId(rating.source)!!))!!.apply {
-            setBounds((x + padX).toInt(), top.toInt(), (x + padX + logo).toInt(), (top + logo).toInt())
+            setBounds(left.toInt(), top.toInt(), (left + layout.logo).toInt(), (top + layout.logo).toInt())
             draw(canvas)
         }
-        val baseline = y + chipHeight / 2 - (text.ascent() + text.descent()) / 2
-        canvas.drawText(rating.formatPercent(), x + padX + logo + inner, baseline, text)
-        if (column) y += chipHeight + gap else x += widths[index] + gap
+        val baseline = box.centerY() - (text.ascent() + text.descent()) / 2
+        canvas.drawText(rating.formatPercent(), left + layout.logo + layout.inner, baseline, text)
     }
     return bitmap
+}
+
+private class ChipLayout(val boxes: List<RectF>, val fontPx: Int, val logo: Int, val inner: Int, val padX: Int)
+
+private fun chipText(size: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = Color.WHITE
+    textSize = size.toFloat()
+    typeface = Typeface.DEFAULT_BOLD
+}
+
+/** The same steps as the server's `layout_chips`: chips that don't fit get smaller, then the last ones go. */
+private fun layoutChips(w: Int, h: Int, texts: List<String>, column: Boolean, fontScale: Float): ChipLayout? {
+    val margin = min(max(4, (w * 0.028f).roundToInt()), max(2, min(w, h) / 10))
+    val availableWidth = w - 2 * margin
+    val availableHeight = h - 2 * margin
+    for (count in texts.size downTo 1) {
+        var font = max(11, (w * 0.064f * fontScale).roundToInt())
+        var padX = max(4, (w * 0.022f).roundToInt())
+        var padY = max(3, (w * 0.015f).roundToInt())
+        var gap = max(3, (w * 0.018f).roundToInt())
+        repeat(28) {
+            val logo = max(8, (font * 1.15f).roundToInt())
+            val inner = max(2, (font * 0.28f).roundToInt())
+            val paint = chipText(font)
+            val widths = texts.take(count).map { padX * 2 + logo + inner + paint.measureText(it).roundToInt() }
+            val chipHeight = logo + padY * 2
+            val gaps = gap * (count - 1)
+            val totalWidth = if (column) widths.max() else widths.sum() + gaps
+            val totalHeight = if (column) chipHeight * count + gaps else chipHeight
+            if (totalWidth <= availableWidth && totalHeight <= availableHeight) {
+                var x = if (column) margin else margin + (availableWidth - totalWidth) / 2
+                var y = if (column) margin + (availableHeight - totalHeight) / 2 else h - margin - chipHeight
+                val boxes = widths.map { width ->
+                    val boxWidth = if (column) totalWidth else width
+                    val box = RectF(x.toFloat(), y.toFloat(), (x + boxWidth).toFloat(), (y + chipHeight).toFloat())
+                    if (column) y += chipHeight + gap else x += width + gap
+                    box
+                }
+                return ChipLayout(boxes, font, logo, inner, padX)
+            }
+            if (font > 8) font = max(8, if (font > 11) (font * 0.88f).toInt() else font - 1)
+            padX = max(1, (padX * 0.85f).toInt())
+            padY = max(1, (padY * 0.88f).toInt())
+            gap = max(1, (gap * 0.85f).toInt())
+        }
+    }
+    return null
 }
 
 private fun logoOf(site: ScoreSite) = when (site) {

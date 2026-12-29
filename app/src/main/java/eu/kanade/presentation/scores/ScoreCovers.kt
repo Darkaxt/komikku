@@ -108,7 +108,8 @@ class ScoreCovers internal constructor(
     private val hasCustomCover: (Manga) -> Boolean,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private data class TitleKey(val key: ScoreKey, val coverLastModified: Long)
+    /** Apart for lists, which also have scores for titles that keep their own cover. */
+    private data class TitleKey(val key: ScoreKey, val coverLastModified: Long, val withPicture: Boolean)
     private data class AddressKey(val title: TitleKey, val settings: ScoreDisplaySettings, val place: CoverPlace)
     private class Known(val entry: ScoreEntry, val override: ScoreOverride?)
     private class Address(val entry: ScoreEntry, val url: String)
@@ -164,15 +165,16 @@ class ScoreCovers internal constructor(
     }
 
     /**
-     * The entry of a title, null when it has none or keeps its own cover. While the title is asked for again, the entry
-     * that is known stays.
+     * The entry of a title, null when it has none. While the title is asked for again, the entry that is known stays.
+     *
+     * @param withPicture true where the rated cover replaces the source's: null for titles that keep their own cover
      */
-    internal fun observe(title: ScoredTitle): Flow<ScoreEntry?> = flow {
-        if (!title.manga.mayHaveRatedCover() || hasCustomCover(title.manga)) {
+    internal fun observe(title: ScoredTitle, withPicture: Boolean): Flow<ScoreEntry?> = flow {
+        if (!title.manga.mayHaveScores(withPicture) || (withPicture && hasCustomCover(title.manga))) {
             emit(null)
             return@flow
         }
-        val titleKey = title.titleKey()
+        val titleKey = title.titleKey(withPicture)
         observeScores(title.manga).collect { entry ->
             val override = getOverride(title.key)
             if (entry != null) {
@@ -192,7 +194,8 @@ class ScoreCovers internal constructor(
         .flowOn(dispatcher)
 
     /** What [observe] said last about this title, without waiting. */
-    internal fun recall(title: ScoredTitle): ScoreEntry? = known[title.titleKey()]?.entry
+    internal fun recall(title: ScoredTitle, withPicture: Boolean): ScoreEntry? =
+        known[title.titleKey(withPicture)]?.entry
 
     internal suspend fun address(
         title: ScoredTitle,
@@ -221,7 +224,8 @@ class ScoreCovers internal constructor(
         place: CoverPlace,
     ): String? = addresses[AddressKey(title.titleKey(), settings, place)]?.takeIf { it.entry == entry }?.url
 
-    private fun ScoredTitle.titleKey() = TitleKey(key, manga.coverLastModified)
+    private fun ScoredTitle.titleKey(withPicture: Boolean = true) =
+        TitleKey(key, manga.coverLastModified, withPicture)
 
     companion object {
         internal fun create(): ScoreCovers {
@@ -239,8 +243,9 @@ class ScoreCovers internal constructor(
     }
 }
 
-/** Local titles and titles whose cover address the user changed keep their cover. */
-internal fun Manga.mayHaveRatedCover(): Boolean = !isLocal() && thumbnailUrl == ogThumbnailUrl
+/** Local titles have no scores. Titles whose cover address the user changed keep their cover. */
+internal fun Manga.mayHaveScores(withPicture: Boolean): Boolean =
+    !isLocal() && (!withPicture || thumbnailUrl == ogThumbnailUrl)
 
 internal val LocalScoreCovers = staticCompositionLocalOf { ScoreCovers.create() }
 

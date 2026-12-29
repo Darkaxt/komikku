@@ -42,8 +42,9 @@ class ScoredTile internal constructor(
     private val covers: ScoreCovers,
     private val settings: ScoreDisplaySettings,
     internal var title: ScoredTitle,
+    withPicture: Boolean,
 ) {
-    internal var entry by mutableStateOf(covers.recall(title))
+    internal var entry by mutableStateOf(covers.recall(title, withPicture))
     internal var place by mutableStateOf<CoverPlace?>(null)
         private set
 
@@ -113,16 +114,18 @@ internal fun rememberScoredTile(title: ScoredTitle?, withPicture: Boolean = true
     val covers = LocalScoreCovers.current
     val currentSettings by covers.settings.collectAsState()
     val settings = currentSettings ?: return null
-    if (title.placement !in settings.placements || !title.manga.mayHaveRatedCover()) return null
+    if (title.placement !in settings.placements || !title.manga.mayHaveScores(withPicture)) return null
 
-    val tile = remember(covers, title.key, settings) { ScoredTile(covers, settings, title) }
+    val tile = remember(covers, title.key, settings, withPicture) {
+        ScoredTile(covers, settings, title, withPicture)
+    }
     SideEffect { tile.title = title }
 
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(tile, title, lifecycle, withPicture) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch { covers.observe(title).collect { tile.entry = it } }
+            launch { covers.observe(title, withPicture).collect { tile.entry = it } }
             if (withPicture) {
                 snapshotFlow { tile.entry to tile.place }.collectLatest { (entry, place) ->
                     tile.load(entry, place, context)

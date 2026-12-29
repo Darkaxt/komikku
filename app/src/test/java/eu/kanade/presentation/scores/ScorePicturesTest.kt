@@ -185,6 +185,23 @@ class ScorePicturesTest {
         }
     }
 
+    /** Covers of exactly these widths, to see whether the scores can be read. */
+    @Test
+    fun narrowBottom() = draw("narrow-bottom", ScorePlacement.BROWSE) {
+        BrowseTiles(NARROW_WIDTHS) { manga, selected ->
+            BrowseSourceComfortableGridItem(
+                manga = manga,
+                metadata = rank,
+                isSelected = selected,
+                usePanoramaCover = false,
+                scorePlacement = ScorePlacement.BROWSE,
+            )
+        }
+    }
+
+    @Test
+    fun narrowColumn() = libraryCompact("narrow-column", showTitle = true, widths = NARROW_WIDTHS)
+
     private fun recommendationsPage(name: String, mode: LibraryDisplayMode) =
         draw("recommendations-$name", ScorePlacement.RECOMMENDATIONS, isList = mode == LibraryDisplayMode.List) {
             Box(Modifier.size(412.dp, 640.dp)) {
@@ -203,8 +220,12 @@ class ScorePicturesTest {
             }
         }
 
-    private fun libraryCompact(name: String, showTitle: Boolean) = draw(name, ScorePlacement.LIBRARY) {
-        LibraryTiles { item, padding ->
+    private fun libraryCompact(
+        name: String,
+        showTitle: Boolean,
+        widths: List<Dp> = TILE_WIDTHS,
+    ) = draw(name, ScorePlacement.LIBRARY) {
+        LibraryTiles(widths) { item, padding ->
             LibraryCompactGrid(
                 items = listOf(item),
                 showTitle = showTitle,
@@ -323,8 +344,8 @@ class ScorePicturesTest {
         File("build/score-pictures/$name-${round.name.lowercase().replace('_', '-')}.png")
 
     @Composable
-    private fun BrowseTiles(tile: @Composable (Manga, Boolean) -> Unit) {
-        TILE_WIDTHS.forEach { width ->
+    private fun BrowseTiles(widths: List<Dp> = TILE_WIDTHS, tile: @Composable (Manga, Boolean) -> Unit) {
+        widths.forEach { width ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 browseCases.take(if (width == FULL_WIDTH) 2 else 4).forEach { (manga, selected) ->
                     Box(Modifier.width(width)) { tile(manga, selected) }
@@ -335,8 +356,11 @@ class ScorePicturesTest {
 
     /** A grid of its own for each tile, without the padding around it. */
     @Composable
-    private fun LibraryTiles(grid: @Composable (LibraryItem, PaddingValues) -> Unit) {
-        TILE_WIDTHS.forEach { width ->
+    private fun LibraryTiles(
+        widths: List<Dp> = TILE_WIDTHS,
+        grid: @Composable (LibraryItem, PaddingValues) -> Unit,
+    ) {
+        widths.forEach { width ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 libraryCases.take(if (width == FULL_WIDTH) 2 else 4).forEach { item ->
                     Box(Modifier.width(width + 16.dp).height(width * 1.5f + 64.dp)) { grid(item, PaddingValues(0.dp)) }
@@ -431,5 +455,8 @@ class ScorePicturesTest {
         private val ALL_IDS = 1L..4L
         private val FULL_WIDTH: Dp = 380.dp
         private val TILE_WIDTHS = listOf(96.dp, 205.dp, FULL_WIDTH)
+
+        /** Covers of 96, 128, 150 and 215 dp: a tile has 4 dp on both sides of its cover. */
+        private val NARROW_WIDTHS = listOf(96, 128, 150, 215).map { (it + 8).dp }
     }
 }

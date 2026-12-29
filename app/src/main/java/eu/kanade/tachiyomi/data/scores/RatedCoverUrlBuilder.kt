@@ -19,6 +19,11 @@ object RatedCoverUrlBuilder {
 
     const val THREE_CHIPS_MIN_WIDTH_DP = 130f
 
+    /** The server writes the scores as high as this share of the cover's width. */
+    private const val TEXT_SHARE_OF_WIDTH = 0.064f
+    private const val READABLE_TEXT_DP = 9.5f
+    private const val MAX_FONT_SCALE = 1.5f
+
     private val ALLOWED_SOURCE_HEADERS = setOf(
         "user-agent",
         "accept",
@@ -86,6 +91,8 @@ object RatedCoverUrlBuilder {
             .addQueryParameter("width", safeWidth.toString())
             .addQueryParameter("fallback", "true")
 
+        fontScale(widthDp)?.let { builder.addQueryParameter("fontScale", it) }
+
         entry.cover?.takeIf { it.isNotBlank() }?.let {
             builder.addQueryParameter("v", it)
         }
@@ -98,6 +105,16 @@ object RatedCoverUrlBuilder {
         }
 
         return builder.build().toString()
+    }
+
+    /**
+     * Larger text for small covers, null where it is large enough. The server takes steps of 0.1 up to 1.5 and refuses
+     * anything else. It makes chips that don't fit smaller by itself.
+     */
+    internal fun fontScale(widthDp: Float): String? {
+        if (!widthDp.isFinite() || widthDp <= 0f) return null
+        val scale = (READABLE_TEXT_DP / (TEXT_SHARE_OF_WIDTH * widthDp)).coerceIn(1f, MAX_FONT_SCALE)
+        return String.format(Locale.US, "%.1f", scale).takeIf { it != "1.0" }
     }
 
     /**

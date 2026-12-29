@@ -367,6 +367,48 @@ class ScoredTileTest {
     }
 
     @Test
+    fun `a title with a cover set by hand has scores in lists, but no rated cover in grids`() {
+        var list by mutableStateOf(true)
+        environment.customCovers += first.id
+        setTile(width = 400.dp) {
+            if (list) {
+                MangaListItem(
+                    coverData = it.asMangaCover(),
+                    title = it.title,
+                    onClick = {},
+                    onLongClick = {},
+                    badge = {},
+                    scoredTitle = it.scoredIn(ScorePlacement.LIBRARY),
+                )
+            } else {
+                MangaCompactGridItem(
+                    coverData = it.asMangaCover(),
+                    title = it.title,
+                    onClick = {},
+                    onLongClick = {},
+                    scoredTitle = it.scoredIn(ScorePlacement.LIBRARY),
+                )
+            }
+        }
+        show(first)
+        spoken() shouldBe "MyAnimeList 87 percent, AniList 86 percent"
+
+        // What the list knows must not reach the grid
+        rule.runOnIdle { list = false }
+        rule.waitForIdle()
+        spoken() shouldBe ""
+        environment.askedCovers.shouldBeEmpty()
+    }
+
+    @Test
+    fun `local titles have no scores in lists`() {
+        setListTile(width = 400.dp)
+        show(first.copy(source = LocalSource.ID))
+        spoken() shouldBe ""
+        environment.askedTitles.shouldBeEmpty()
+    }
+
+    @Test
     fun `a narrow list row has fewer scores`() {
         var width by mutableStateOf(360.dp)
         setTile(width = 1000.dp) {
