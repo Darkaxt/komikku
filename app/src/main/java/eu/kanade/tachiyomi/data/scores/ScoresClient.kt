@@ -146,7 +146,7 @@ class ScoresClient(
             .get()
             .build()
         val (code, body) = executeRaw(request)
-        if (code == 403) return false
+        if (code == 401 || code == 403) return false
         checkHttpCode(code)
         val obj = parseJsonObject(body)
         return (obj["valid"] as? JsonPrimitive)?.booleanOrNull == true
@@ -220,7 +220,7 @@ class ScoresClient(
     private fun checkHttpCode(code: Int) {
         when (code) {
             in 200..299 -> Unit
-            403 -> throw ScoresException("invalid api key", httpCode = 403, isAuthError = true)
+            401, 403 -> throw ScoresException("invalid api key", httpCode = code, isAuthError = true)
             429 -> throw ScoresException("rate limited", httpCode = 429, isRateLimited = true)
             else -> throw ScoresException("HTTP $code", httpCode = code)
         }

@@ -32,7 +32,7 @@ class RatedCoverFetcher(
 
     private val diskCacheKey: String = "rated:${data.ratedUrl}"
 
-    override suspend fun fetch(): FetchResult {
+    override suspend fun fetch(): FetchResult? {
         var snapshot = readFromDiskCache()
         if (snapshot != null) {
             return SourceFetchResult(
@@ -71,7 +71,7 @@ class RatedCoverFetcher(
         }
     }
 
-    private suspend fun fetchFallback(): FetchResult {
+    private suspend fun fetchFallback(): FetchResult? {
         val pair = imageLoader.components.newFetcher(data.fallback, options, imageLoader)
             ?: error("No fetcher for fallback MangaCover")
         return pair.first.fetch()
