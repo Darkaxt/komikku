@@ -455,16 +455,6 @@ class ScoresRepository(
         }
     }
 
-    // TODO(covers-merge): remove once covers branch is merged (needed only for unmerged RatedCoverFetcher on this branch).
-    fun recordCoverSuccess() {
-        recordCoverSuccess(configuration())
-    }
-
-    // TODO(covers-merge): remove once covers branch is merged (needed only for unmerged RatedCoverFetcher on this branch).
-    internal fun recordCoverFailure(error: Throwable, requestStartedAtMillis: Long) {
-        recordCoverFailure(error, requestStartedAtMillis, configuration())
-    }
-
     fun onServerConfigChanged() {
         onServerChanged(preferences.server(), forceIncrement = true)
     }

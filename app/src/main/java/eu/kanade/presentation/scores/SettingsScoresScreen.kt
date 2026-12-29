@@ -6,7 +6,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,14 +20,12 @@ import eu.kanade.tachiyomi.data.scores.RatedCoverModel
 import eu.kanade.tachiyomi.data.scores.RatedCoverUrlBuilder
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreTheme
-import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableMap
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.padding
@@ -81,17 +78,10 @@ object SettingsScoresScreen : SearchableSettings {
         val apiKey by preferences.apiKey.collectAsState()
         val server by remember(preferences) { preferences.serverChanges() }
             .collectFlowAsState(initial = preferences.server())
-        var testResult by remember { mutableStateOf<ScoresTestResult>(ScoresTestResult.Idle) }
-        var testJob by remember { mutableStateOf<Job?>(null) }
-        var testSeq by remember { mutableLongStateOf(0L) }
+        // Another server, also one from a sync or a restored backup, starts anew: a test that still runs ends in the
+        // state of the server it was started for
+        var testResult by remember(server) { mutableStateOf<ScoresTestResult>(ScoresTestResult.Idle) }
         var showKeyDialog by remember { mutableStateOf(false) }
-
-        fun cancelTest() {
-            testJob?.cancel()
-            testJob = null
-            testSeq++
-            testResult = ScoresTestResult.Idle
-        }
 
         if (showKeyDialog) {
             ScoresApiKeyDialog(
@@ -99,7 +89,6 @@ object SettingsScoresScreen : SearchableSettings {
                 onDismiss = { showKeyDialog = false },
                 onConfirm = { newKey ->
                     preferences.setServer(address, newKey)
-                    cancelTest()
                     showKeyDialog = false
                 },
             )
@@ -113,14 +102,12 @@ object SettingsScoresScreen : SearchableSettings {
                 Preference.PreferenceItem.EditTextPreference(
                     preference = preferences.serverAddress,
                     title = stringResource(KMR.strings.scores_server_address),
-                    subtitle = address.ifBlank { stringResource(KMR.strings.scores_server_address_summary) },
+                    subtitle = address.ifBlank { stringResource(KMR.strings.scores_server_address_summary) }
+                        .replace("%", "%%"),
                     onValueChanged = { raw ->
-                        if (applyServerAddressChange(preferences, raw)) {
-                            cancelTest()
-                        } else {
-                            context.toast(KMR.strings.scores_server_address_invalid)
-                        }
-                        false
+                        val isValid = applyServerAddressChange(preferences, raw)
+                        if (!isValid) context.toast(KMR.strings.scores_server_address_invalid)
+                        isValid
                     },
                 ),
             )
@@ -159,14 +146,9 @@ object SettingsScoresScreen : SearchableSettings {
                     enabled = server != null && testResult !is ScoresTestResult.Testing,
                     onClick = {
                         val target = server ?: return@TextPreference
-                        testJob?.cancel()
-                        val seq = ++testSeq
                         testResult = ScoresTestResult.Testing
-                        testJob = scope.launch {
-                            val result = runScoresConnectionTest(repository, target.address, target.apiKey)
-                            if (seq == testSeq && preferences.server() == target) {
-                                testResult = result
-                            }
+                        scope.launch {
+                            testResult = runScoresConnectionTest(repository, target.address, target.apiKey)
                         }
                     },
                 ),

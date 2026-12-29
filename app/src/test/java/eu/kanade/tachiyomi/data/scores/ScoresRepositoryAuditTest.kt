@@ -544,8 +544,7 @@ class ScoresRepositoryAuditTest {
 
         // Release old request started before backoff -> must NOT cancel backoff or strand skipped observer
         releaseLateOld.countDown()
-        testScheduler.advanceTimeBy(50L)
-        testScheduler.runCurrent()
+        awaitCondition(testScheduler) { cache.get(ScoreKey(1L, "/late-old").serialize()) != null }
         repo.isBackingOff() shouldBe true
 
         // Advance past backoff -> wake timer fires and skipped observer receives its score

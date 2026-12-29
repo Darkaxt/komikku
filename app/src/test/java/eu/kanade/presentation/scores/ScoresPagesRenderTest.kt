@@ -24,11 +24,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -49,11 +51,14 @@ import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.Call
+import okhttp3.EventListener
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -67,6 +72,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Draws title page rows, dialog states, and real SettingsScoresScreen states into build/score-pictures. */
 @RunWith(RobolectricTestRunner::class)
@@ -268,6 +274,10 @@ class ScoresPagesRenderTest {
             }
         }
         val serverB = MockWebServer()
+        serverB.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(200).body("{}").build()
+        }
+        val answersRead = AtomicInteger()
         serverA.start()
         serverB.start()
         try {
@@ -282,10 +292,25 @@ class ScoresPagesRenderTest {
             val cacheDir = Files.createTempDirectory("scores-switch-test").toFile().apply { deleteOnExit() }
             val repo = ScoresRepository(
                 preferences = prefs,
-                client = ScoresClient(preferences = prefs),
+                client = ScoresClient(
+                    preferences = prefs,
+                    clientFactory = {
+                        ScoresClient.defaultClient().newBuilder()
+                            .eventListener(
+                                object : EventListener() {
+                                    override fun callEnd(call: Call) {
+                                        answersRead.incrementAndGet()
+                                    }
+                                },
+                            )
+                            .build()
+                    },
+                ),
                 diskCache = ScoresDiskCache(cacheDir),
                 queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
                 overrides = overrides,
+                // An answer that was read has then also reached the screen when the main thread is idle
+                dispatcher = Dispatchers.Main.immediate,
             )
             Injekt.addSingleton<ScoresPreferences>(prefs)
             Injekt.addSingleton<ScoresRepository>(repo)
@@ -306,12 +331,17 @@ class ScoresPagesRenderTest {
             composeRule.onNodeWithText("Test connection").performClick()
             testStarted.await(5, TimeUnit.SECONDS) shouldBe true
 
-            // Switch address to B while A's test is still in flight
-            applyServerAddressChange(prefs, urlB) shouldBe true
+            // Switch address to B in the dialog while A's test is still in flight
+            composeRule.onNodeWithText("Server address").performClick()
+            composeRule.onNode(hasSetTextAction()).performTextReplacement(urlB)
+            composeRule.onNodeWithText("OK").performClick()
             composeRule.waitForIdle()
+            composeRule.onAllNodesWithText("OK").fetchSemanticsNodes().isEmpty() shouldBe true
+            composeRule.onAllNodesWithText("Testing connection…").fetchSemanticsNodes().isEmpty() shouldBe true
 
-            // Release A's delayed test response
+            // Release A's delayed test response and wait until the app has read it
             releaseTest.countDown()
+            composeRule.waitUntil(5_000) { answersRead.get() == 1 }
             composeRule.waitForIdle()
 
             // Delayed success from A must NOT appear, B must receive zero requests, and key row must say "Not set"

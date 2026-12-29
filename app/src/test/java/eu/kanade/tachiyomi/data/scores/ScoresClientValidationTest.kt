@@ -4,7 +4,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.Dispatcher
@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import tachiyomi.domain.manga.model.Manga
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -145,11 +147,19 @@ class ScoresClientValidationTest {
         // Restore cached entry and trigger batch with malformed reply -> old record must remain
         cache.put(key.serialize(), existing, ScoreQuery(key, "Old"))
         testScheduler.advanceTimeBy(ScoresDiskCache.DEFAULT_TTL_MILLIS + 1L)
-        val emitted = repo.observe(ScoreQuery(key, "Old")).first { it != null }
-        emitted shouldBe existing
+        val emissions = CopyOnWriteArrayList<ScoreEntry?>()
+        val job = launch(dispatcher) { repo.observe(ScoreQuery(key, "Old")).collect { emissions.add(it) } }
         testScheduler.advanceTimeBy(ScoresRepository.DEFAULT_BATCH_WINDOW_MILLIS + 1L)
-        testScheduler.runCurrent()
+        // The rest begins once the malformed reply was read
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!repo.isBackingOff()) {
+            check(System.nanoTime() < deadline) { "The malformed reply was not treated as a failure" }
+            testScheduler.runCurrent()
+            Thread.yield()
+        }
         cache.get(key.serialize())?.entry shouldBe existing
+        emissions.last() shouldBe existing
+        job.cancel()
     }
 
     @Test

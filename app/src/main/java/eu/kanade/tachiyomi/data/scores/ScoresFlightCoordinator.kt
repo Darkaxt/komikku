@@ -68,7 +68,7 @@ internal class ScoresFlightCoordinator(
             if (batchJob == null || batchJob?.isCompleted == true) {
                 scope.launch(start = CoroutineStart.LAZY) {
                     delay(batchWindowMillis)
-                    drainBatches(executeBatch)
+                    drainBatches(coroutineContext[Job], executeBatch)
                 }.also { batchJob = it }
             } else {
                 null
@@ -186,6 +186,7 @@ internal class ScoresFlightCoordinator(
     }
 
     private suspend fun drainBatches(
+        self: Job?,
         executeBatch: suspend (
             batch: List<Pair<String, ScoreQuery>>,
             generation: Long,
@@ -202,6 +203,8 @@ internal class ScoresFlightCoordinator(
             var requestSeq = 0L
 
             val batch: List<Pair<String, ScoreQuery>> = synchronized(lock) {
+                // Cancelled just after its answer came: what is pending now belongs to the next job
+                if (batchJob !== self) return
                 if (!isActive() || isBackingOff()) {
                     pending.clear()
                     batchJob = null

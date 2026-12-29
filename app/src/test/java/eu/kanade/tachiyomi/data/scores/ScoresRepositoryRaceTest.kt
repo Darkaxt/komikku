@@ -16,6 +16,8 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.Call
+import okhttp3.EventListener
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -190,6 +192,7 @@ class ScoresRepositoryRaceTest {
     fun `old server response returning after setServer before onServerChanged runs is not written to new server cache`(
         @TempDir tempDir: File,
     ) = runTest {
+        val answersRead = AtomicInteger()
         val matchStarted = CountDownLatch(1)
         val releaseMatch = CountDownLatch(1)
         val serverA = startServer {
@@ -208,7 +211,20 @@ class ScoresRepositoryRaceTest {
         val overrides = ScoreOverridesStore(prefs)
         val repo = ScoresRepository(
             preferences = prefs,
-            client = ScoresClient(prefs),
+            client = ScoresClient(
+                preferences = prefs,
+                clientFactory = {
+                    ScoresClient.defaultClient().newBuilder()
+                        .eventListener(
+                            object : EventListener() {
+                                override fun callEnd(call: Call) {
+                                    answersRead.incrementAndGet()
+                                }
+                            },
+                        )
+                        .build()
+                },
+            ),
             diskCache = cache,
             queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
             overrides = overrides,
@@ -231,7 +247,7 @@ class ScoresRepositoryRaceTest {
         releaseMatch.countDown()
 
         // Let the old server A response finish; it must NOT be stored into server B's cache
-        testScheduler.advanceTimeBy(50L)
+        awaitCondition(testScheduler) { answersRead.get() == 1 }
         testScheduler.runCurrent()
         cache.get(key.serialize()) shouldBe null
         job.cancel()
