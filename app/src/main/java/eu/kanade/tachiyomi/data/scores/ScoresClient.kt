@@ -190,22 +190,28 @@ class ScoresClient(
      * (scheme, host, port) does not match the configured server address so the API key
      * is never sent elsewhere.
      */
-    suspend fun fetchRatedCover(ratedUrl: String): Response {
+    suspend fun fetchRatedCover(ratedUrl: String, etag: String? = null): Response {
         val (base, key) = requireCredentials()
         val baseHttp = base.toHttpUrlOrNull() ?: throw ScoresException(NOT_CONFIGURED)
         val targetHttp = ratedUrl.toHttpUrlOrNull() ?: throw ScoresException("invalid cover url")
         if (!isUnderBaseUrl(baseHttp, targetHttp, ratedUrl)) {
             throw ScoresException("refused non-server cover url")
         }
-        val request = Request.Builder()
+        val cleanEtag = etag?.takeIf { it.isNotBlank() }
+        val requestBuilder = Request.Builder()
             .url(targetHttp)
             .header(HEADER_API_KEY, key)
             .get()
-            .build()
+        if (cleanEtag != null) {
+            requestBuilder.header("If-None-Match", cleanEtag)
+        }
         val response = try {
-            client.newCall(request).await()
+            client.newCall(requestBuilder.build()).await()
         } catch (e: IOException) {
             throw mapIoException(e)
+        }
+        if (cleanEtag != null && response.code == 304) {
+            return response
         }
         if (!response.isSuccessful) {
             val code = response.code

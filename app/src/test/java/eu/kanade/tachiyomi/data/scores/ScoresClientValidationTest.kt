@@ -194,4 +194,30 @@ class ScoresClientValidationTest {
         refreshed.score shouldBe null
         refreshed.scoreAverage shouldBe null
     }
+
+    @Test
+    fun `fetchRatedCover sends If-None-Match and returns 304 only when etag is provided`() = runTest {
+        val seenIfNoneMatch = mutableListOf<String?>()
+        val server = startServer { req ->
+            seenIfNoneMatch.add(req.headers["If-None-Match"])
+            MockResponse.Builder().code(304).build()
+        }
+        val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+            setServer(server.url("/").toString(), "k")
+        }
+        val client = ScoresClient(prefs)
+        val coverUrl = server.url("/-/mangabaka/rating-order/42.jpg").toString()
+
+        // With etag: sends If-None-Match and returns 304 response without throwing
+        client.fetchRatedCover(coverUrl, etag = "\"abc123\"").use { resp ->
+            resp.code shouldBe 304
+        }
+        seenIfNoneMatch.last() shouldBe "\"abc123\""
+
+        // Without etag: does not send If-None-Match and throws on 304
+        shouldThrow<ScoresException> {
+            client.fetchRatedCover(coverUrl)
+        }.httpCode shouldBe 304
+        seenIfNoneMatch.last() shouldBe null
+    }
 }

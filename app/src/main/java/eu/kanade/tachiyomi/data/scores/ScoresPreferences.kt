@@ -21,8 +21,8 @@ class ScoresPreferences(
         "",
     )
 
-    val apiKeyServerAddress: Preference<String> = preferenceStore.getString(
-        Preference.privateKey("scores_api_key_server_address"),
+    val confirmedServer: Preference<String> = preferenceStore.getString(
+        Preference.privateKey("scores_confirmed_server"),
         "",
     )
 
@@ -50,50 +50,43 @@ class ScoresPreferences(
         synchronized(serverLock) {
             val normalized = ScoresClient.normalizeAddress(address)
             val trimmedKey = apiKey.trim()
-            val currentNormalized = ScoresClient.normalizeAddress(serverAddress.get())
-            val currentKeyAddress = ScoresClient.normalizeAddress(apiKeyServerAddress.get())
-            if (normalized != null &&
-                trimmedKey.isNotEmpty() &&
-                currentNormalized == normalized &&
-                currentKeyAddress == normalized
-            ) {
-                this.apiKey.set(trimmedKey)
-                return
-            }
-            // Invalidate the address-key binding first so no intermediate state pairs an old key with a new server.
-            apiKeyServerAddress.set("")
+            // Clear confirmedServer first and write it last (even when only the key changes)
+            // so no intermediate state ever pairs an address with another server's key.
+            confirmedServer.set("")
             serverAddress.set(normalized ?: address.trim())
             this.apiKey.set(trimmedKey)
             if (normalized != null && trimmedKey.isNotEmpty()) {
-                apiKeyServerAddress.set(normalized)
+                confirmedServer.set(encodeConfirmedServer(normalized, trimmedKey))
             }
         }
     }
 
     fun server(): ScoreServer? = synchronized(serverLock) {
-        serverFrom(serverAddress.get(), apiKey.get(), apiKeyServerAddress.get())
+        serverFrom(serverAddress.get(), apiKey.get(), confirmedServer.get())
     }
 
     fun serverChanges(): Flow<ScoreServer?> = combine(
         serverAddress.changes(),
         apiKey.changes(),
-        apiKeyServerAddress.changes(),
-    ) { address, key, keyAddress ->
-        serverFrom(address, key, keyAddress)
+        confirmedServer.changes(),
+    ) { address, key, confirmed ->
+        serverFrom(address, key, confirmed)
     }.distinctUntilChanged()
 
     fun isConfigured(): Boolean = server() != null
 
     fun isActive(): Boolean = isConfigured() && enabled.get()
 
-    private fun serverFrom(address: String, key: String, keyAddress: String): ScoreServer? {
+    private fun serverFrom(address: String, key: String, confirmed: String): ScoreServer? {
         val normalized = ScoresClient.normalizeAddress(address) ?: return null
         val trimmedKey = key.trim()
         if (trimmedKey.isEmpty()) return null
-        val normalizedKeyAddress = ScoresClient.normalizeAddress(keyAddress) ?: return null
-        if (normalizedKeyAddress != normalized) return null
+        if (confirmed != encodeConfirmedServer(normalized, trimmedKey)) return null
         return ScoreServer(address = normalized, apiKey = trimmedKey)
     }
+
+    private fun encodeConfirmedServer(normalizedAddress: String, trimmedKey: String): String =
+        "$normalizedAddress\n$trimmedKey"
 
     fun isEnabledFor(placement: ScorePlacement): Boolean {
         if (!isActive()) return false

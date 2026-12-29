@@ -270,7 +270,9 @@ class MangaScreen(
             (successState.source.isEhBasedSource() && isHentaiEnabled)
 
         val scoresPrefs = screenModel.scoresPreferences
-        val scoresServer by scoresPrefs.serverChanges().collectAsStateWithLifecycle(initialValue = scoresPrefs.server())
+        val scoresServer by remember(scoresPrefs) {
+            scoresPrefs.serverChanges()
+        }.collectAsStateWithLifecycle(initialValue = scoresPrefs.server())
         val scoresEnabled by scoresPrefs.enabled.collectPrefAsState()
         val scoresShowOnTitlePage by scoresPrefs.showOnTitlePage.collectPrefAsState()
         val scoresSitesConfig by scoresPrefs.sitesConfig.collectPrefAsState()

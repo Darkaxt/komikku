@@ -136,14 +136,14 @@ class ScoresPreferencesAndOverridesTest {
         val publicKeys = creator.createApp(includePrivatePreferences = false).map { it.key }
         publicKeys shouldNotContain prefs.serverAddress.key()
         publicKeys shouldNotContain prefs.apiKey.key()
-        publicKeys shouldNotContain prefs.apiKeyServerAddress.key()
+        publicKeys shouldNotContain prefs.confirmedServer.key()
         publicKeys shouldContain prefs.enabled.key()
         publicKeys shouldContain prefs.overrides.key()
 
         val privateKeys = creator.createApp(includePrivatePreferences = true).map { it.key }
         privateKeys shouldContain prefs.serverAddress.key()
         privateKeys shouldContain prefs.apiKey.key()
-        privateKeys shouldContain prefs.apiKeyServerAddress.key()
+        privateKeys shouldContain prefs.confirmedServer.key()
         privateKeys shouldContain prefs.overrides.key()
     }
 
@@ -186,32 +186,50 @@ class ScoresPreferencesAndOverridesTest {
     }
 
     @Test
-    fun `server pair requires matching key address and hides key from toString`() {
-        val store = InMemoryPreferenceStore()
-        val prefs = ScoresPreferences(store)
+    fun `confirmedServer binds address and key across every write order from A to B`() {
+        val pairA = ScoreServer("https://scores-a.example.com", "secret-a")
+        val pairB = ScoreServer("https://scores-b.example.com", "secret-b")
+        val confirmedB = "${pairB.address}\n${pairB.apiKey}"
 
-        prefs.setServer("https://scores-a.example.com/", "secret-a")
-        val server = prefs.server()
-        server shouldBe ScoreServer("https://scores-a.example.com", "secret-a")
-        server.toString().contains("secret-a") shouldBe false
-        prefs.isConfigured() shouldBe true
-        prefs.isActive() shouldBe true
+        // Test every permutation of writing the 3 preferences when restoring/syncing from A to B.
+        val permutations = listOf(
+            listOf("addr", "key", "confirmed"),
+            listOf("addr", "confirmed", "key"),
+            listOf("key", "addr", "confirmed"),
+            listOf("key", "confirmed", "addr"),
+            listOf("confirmed", "addr", "key"),
+            listOf("confirmed", "key", "addr"),
+        )
+        for (order in permutations) {
+            val prefs = ScoresPreferences(InMemoryPreferenceStore())
+            prefs.setServer("https://scores-a.example.com/", "secret-a")
+            val initial = prefs.server()
+            initial shouldBe pairA
+            initial.toString().contains("secret-a") shouldBe false
 
-        // Partial restore or raw address change without matching key address invalidates the pair
-        prefs.serverAddress.set("https://scores-b.example.com")
-        prefs.server() shouldBe null
-        prefs.isConfigured() shouldBe false
-        prefs.isActive() shouldBe false
-        ScoresClient(prefs).isConfigured shouldBe false
-
-        // Restoring the matching key address activates the pair again
-        prefs.apiKey.set("secret-b")
-        prefs.apiKeyServerAddress.set("https://scores-b.example.com")
-        prefs.server() shouldBe ScoreServer("https://scores-b.example.com", "secret-b")
-        prefs.isConfigured() shouldBe true
+            for (step in order) {
+                when (step) {
+                    "addr" -> prefs.serverAddress.set(pairB.address)
+                    "key" -> prefs.apiKey.set(pairB.apiKey)
+                    "confirmed" -> prefs.confirmedServer.set(confirmedB)
+                }
+                val current = prefs.server()
+                // Must NEVER be a mixed pair (e.g. A's address with B's key or B's address with A's key)
+                (current == null || current == pairA || current == pairB) shouldBe true
+                if (current == null) {
+                    prefs.isConfigured() shouldBe false
+                    prefs.isActive() shouldBe false
+                    ScoresClient(prefs).isConfigured shouldBe false
+                }
+            }
+            prefs.server() shouldBe pairB
+            prefs.isConfigured() shouldBe true
+        }
 
         // Clearing via setServer invalidates cleanly
-        prefs.setServer("https://scores-b.example.com", "")
+        val prefs = ScoresPreferences(InMemoryPreferenceStore())
+        prefs.setServer(pairB.address, pairB.apiKey)
+        prefs.setServer(pairB.address, "")
         prefs.server() shouldBe null
         prefs.isConfigured() shouldBe false
     }
