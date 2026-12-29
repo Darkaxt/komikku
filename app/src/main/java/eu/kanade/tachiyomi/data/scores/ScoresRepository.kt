@@ -98,8 +98,8 @@ class ScoresRepository(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher + exceptionHandler)
     private val activeSlots = ConcurrentHashMap<String, ObserverSlot>()
 
-    private val _configuration = MutableStateFlow(0L)
-    val configurationFlow: StateFlow<Long> = _configuration.asStateFlow()
+    private val configState = MutableStateFlow(0L)
+    val configurationFlow: StateFlow<Long> = configState.asStateFlow()
 
     private val automaticGeneration = AtomicLong(0L)
     private val writeSeq = AtomicLong(0L)
@@ -119,7 +119,7 @@ class ScoresRepository(
         initialBackoffMillis = initialBackoffMillis,
         maxBackoffMillis = maxBackoffMillis,
         clock = clock,
-        currentGeneration = _configuration::value,
+        currentGeneration = configState::value,
         hasActiveObservers = { activeSlots.isNotEmpty() },
         onWake = ::requeueActiveObservers,
     )
@@ -130,7 +130,7 @@ class ScoresRepository(
         isActive = preferences::isActive,
         isBackingOff = backoff::isBackingOff,
         ensureBackoffWakeTimer = backoff::ensureWakeTimer,
-        currentGeneration = _configuration::value,
+        currentGeneration = configState::value,
         currentAutoGeneration = automaticGeneration::get,
         nextRequestSeq = writeSeq::incrementAndGet,
         hasActiveSlot = { activeSlots[it] != null },
@@ -250,7 +250,7 @@ class ScoresRepository(
                         slot.state.value = cached.entry
                     } else {
                         val seq = writeSeq.incrementAndGet()
-                        latestStoredSeq.merge(cacheKey, seq, ::maxOf)
+                        latestStoredSeq.merge(cacheKey, seq) { a, b -> maxOf(a, b) }
                         diskCache.remove(cacheKey)
                         slot.state.value = ScoreEntry(status = ScoreStatus.NONE)
                     }
@@ -309,7 +309,7 @@ class ScoresRepository(
         val query = queryResolver.resolve(manga)
         if (query.suppressed) return@withContext DialogLookupResult.Suppressed
         synchronized(writeLock) { ensureCacheForCurrentServerLocked() }
-        val generation = _configuration.value
+        val generation = configState.value
         val autoGeneration = automaticGeneration.get()
 
         try {
@@ -353,7 +353,7 @@ class ScoresRepository(
             return null
         }
         synchronized(writeLock) { ensureCacheForCurrentServerLocked() }
-        val generation = _configuration.value
+        val generation = configState.value
         val autoGeneration = automaticGeneration.get()
         val startedAt = clock()
 
@@ -380,9 +380,9 @@ class ScoresRepository(
 
     suspend fun search(query: String, limit: Int = 20): List<ScoreSearchResult> = withContext(dispatcher) {
         if (!preferences.isConfigured()) return@withContext emptyList()
-        val config = _configuration.value
+        val config = configState.value
         val results = client.search(query, limit)
-        if (_configuration.value != config || preferences.server() != lastServer) return@withContext emptyList()
+        if (configState.value != config || preferences.server() != lastServer) return@withContext emptyList()
         results
     }
 
@@ -416,7 +416,7 @@ class ScoresRepository(
     private suspend fun submitCorrection(sourceId: Long, url: String, applyOverrideWrite: () -> Unit) {
         val cacheKey = ScoreKey(sourceId, url).serialize()
         val seq = writeSeq.incrementAndGet()
-        latestStoredSeq.merge(cacheKey, seq, ::maxOf)
+        latestStoredSeq.merge(cacheKey, seq) { a, b -> maxOf(a, b) }
         val deferred = synchronized(correctionLock) {
             val previous = lastCorrectionJob
             scope.async {
@@ -424,7 +424,7 @@ class ScoresRepository(
                     previous?.join()
                     applyOverrideWrite()
                     synchronized(writeLock) {
-                        latestStoredSeq.merge(cacheKey, seq, ::maxOf)
+                        latestStoredSeq.merge(cacheKey, seq) { a, b -> maxOf(a, b) }
                         diskCache.remove(cacheKey)
                         activeSlots[cacheKey]?.state?.value = ScoreEntry(status = ScoreStatus.NONE)
                     }
@@ -438,7 +438,7 @@ class ScoresRepository(
         deferred.await()
     }
 
-    fun configuration(): Long = _configuration.value
+    fun configuration(): Long = configState.value
 
     fun isBackingOff(): Boolean = backoff.isBackingOff()
 
@@ -449,10 +449,20 @@ class ScoresRepository(
     }
 
     fun recordCoverFailure(error: Throwable, requestStartedAtMillis: Long, configuration: Long) {
-        if (_configuration.value != configuration) return
+        if (configState.value != configuration) return
         if (isBackoffFailure(error)) {
             backoff.recordFailure(configuration, requestStartedAtMillis)
         }
+    }
+
+    // TODO(covers-merge): remove once covers branch is merged (needed only for unmerged RatedCoverFetcher on this branch).
+    fun recordCoverSuccess() {
+        recordCoverSuccess(configuration())
+    }
+
+    // TODO(covers-merge): remove once covers branch is merged (needed only for unmerged RatedCoverFetcher on this branch).
+    internal fun recordCoverFailure(error: Throwable, requestStartedAtMillis: Long) {
+        recordCoverFailure(error, requestStartedAtMillis, configuration())
     }
 
     fun onServerConfigChanged() {
@@ -470,7 +480,7 @@ class ScoresRepository(
             if (!forceIncrement && newServer == lastServer) return
             addressChanged = lastServer?.address != newServer?.address
             lastServer = newServer
-            _configuration.update { it + 1L }
+            configState.update { it + 1L }
         }
         backoff.reset()
         flights.clearPending()
@@ -526,7 +536,7 @@ class ScoresRepository(
     }
 
     private fun isBatchActive(generation: Long, autoGeneration: Long): Boolean =
-        _configuration.value == generation &&
+        configState.value == generation &&
             preferences.server() == lastServer &&
             automaticGeneration.get() == autoGeneration &&
             preferences.isActive()
@@ -538,7 +548,7 @@ class ScoresRepository(
         autoGeneration: Long,
         explicit: Boolean,
     ): Boolean {
-        if (_configuration.value != generation || preferences.server() != lastServer) return false
+        if (configState.value != generation || preferences.server() != lastServer) return false
         if (!explicit && (automaticGeneration.get() != autoGeneration || !preferences.isActive())) {
             return false
         }
@@ -576,7 +586,7 @@ class ScoresRepository(
         synchronized(writeLock) {
             if (!isStillCurrent(cacheKey, query, generation, autoGeneration, explicit)) return
             if ((latestStoredSeq[cacheKey] ?: 0L) >= requestSeq) return
-            latestStoredSeq.merge(cacheKey, requestSeq, ::maxOf)
+            latestStoredSeq.merge(cacheKey, requestSeq) { a, b -> maxOf(a, b) }
             diskCache.put(cacheKey, entry, query)
             val slot = activeSlots[cacheKey]
             val best = slot?.bestQuery()
@@ -599,7 +609,7 @@ class ScoresRepository(
                 val (entry, query) = pair
                 if (!isStillCurrent(cacheKey, query, generation, autoGeneration, explicit = false)) continue
                 if ((latestStoredSeq[cacheKey] ?: 0L) >= requestSeq) continue
-                latestStoredSeq.merge(cacheKey, requestSeq, ::maxOf)
+                latestStoredSeq.merge(cacheKey, requestSeq) { a, b -> maxOf(a, b) }
                 surviving[cacheKey] = entry to query
             }
             if (surviving.isEmpty()) return
