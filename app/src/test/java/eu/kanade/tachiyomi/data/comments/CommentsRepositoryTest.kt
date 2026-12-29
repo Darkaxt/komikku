@@ -381,4 +381,90 @@ class CommentsRepositoryTest {
         commentsFile.exists() shouldBe false
         (translationsFile.length() <= 600L) shouldBe true
     }
+
+    @Test
+    fun `refreshSites completes getLanguages even when sites emit and preserves forced refresh`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val env = buildEnv(dispatcher) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en","ko"],"to":["en","fr"]}"""
+                "/comments" -> 200 to groupJson()
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+        val job = launch(dispatcher) { env.repo.observe(subject).collect { } }
+        advanceUntilIdle()
+
+        // Item 1: getLanguages must NOT be cancelled when _sites updates
+        env.requests.any { it.second == "/comments/languages" } shouldBe true
+        env.repo.languages.value.to shouldBe listOf("en", "fr")
+        job.cancel()
+    }
+
+    @Test
+    fun `backoff wake timer wakes UNREACHABLE page automatically`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val commentsCalls = AtomicInteger(0)
+        val env = buildEnv(dispatcher) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
+                "/comments" -> {
+                    if (commentsCalls.incrementAndGet() == 1) -1 to "" else 200 to groupJson(text = "RECOVERED")
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+        val states = mutableListOf<CommentsState>()
+        val job = launch(dispatcher) { env.repo.observe(subject).collect { states.add(it) } }
+        advanceUntilIdle()
+        states.last().phase shouldBe CommentsState.Phase.UNREACHABLE
+
+        // Item 2: advancing past initialBackoffMillis (5000ms) wakes the UNREACHABLE page
+        advanceTimeBy(6000L)
+        advanceUntilIdle()
+        states.last().phase shouldBe CommentsState.Phase.DONE
+        states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("RECOVERED")
+        job.cancel()
+    }
+
+    @Test
+    fun `replaced flight after refresh does not overwrite newer answer`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val firstGate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val env = buildEnv(dispatcher) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
+                "/comments" -> {
+                    if (calls.incrementAndGet() == 1) {
+                        runBlocking { firstGate.await() }
+                        200 to groupJson(text = "OLD_FLIGHT")
+                    } else {
+                        200 to groupJson(text = "NEW_REFRESH")
+                    }
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+        val states = mutableListOf<CommentsState>()
+        val job = launch(dispatcher) { env.repo.observe(subject).collect { states.add(it) } }
+        advanceUntilIdle()
+
+        // Trigger refresh while first flight is still blocked -> second flight finishes first
+        env.repo.refresh(subject)
+        advanceUntilIdle()
+        states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("NEW_REFRESH")
+
+        // Item 4: release old flight -> must NOT overwrite newer answer in state or cache
+        firstGate.complete(Unit)
+        advanceUntilIdle()
+        states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("NEW_REFRESH")
+        job.cancel()
+    }
 }

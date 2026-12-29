@@ -10,14 +10,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Coordinates in-flight `/comments` requests: deduplication across concurrent collectors,
- * per-flight collector counting (stopping `pending` retries when the last collector leaves while
- * letting an active HTTP call finish and store), per-key `finally` removal, and server-bound
- * late-answer filtering.
+ * Coordinates in-flight `/comments` requests:
+ * - Deduplicates concurrent collectors per `(serverAddress, cacheKey)`.
+ * - Decides termination and removes from [activeFlights] atomically under [lock] so a joining
+ *   collector never attaches to a flight that is exiting.
+ * - A replaced flight (e.g. after `refresh`) neither emits nor stores over the newer flight.
+ * - Stopping the last collector cancels pending-retry sleep while letting an active HTTP call
+ *   finish and store its result.
  */
 internal class CommentsFlightCoordinator(
     private val scope: CoroutineScope,
@@ -49,9 +51,7 @@ internal class CommentsFlightCoordinator(
     }
 
     private val lock = Any()
-    private val activeFlights = ConcurrentHashMap<FlightKey, Flight>()
-
-    fun hasActiveFlights(): Boolean = activeFlights.values.any { it.collectors.get() > 0 }
+    private val activeFlights = HashMap<FlightKey, Flight>()
 
     fun collectFlight(
         server: ScoreServer,
@@ -91,10 +91,60 @@ internal class CommentsFlightCoordinator(
         return flight.state.onCompletion {
             val remaining = flight.collectors.decrementAndGet()
             if (remaining <= 0) {
-                // Stop waiting for next pending retry, but let an in-flight HTTP call finish & store
                 flight.retrySleepJob?.cancel()
             }
         }
+    }
+
+    private fun isCurrentFlight(flight: Flight): Boolean = synchronized(lock) {
+        activeFlights[flight.key] === flight && currentServer()?.address == flight.server.address
+    }
+
+    private fun finishFlight(
+        flight: Flight,
+        finalState: CommentsState? = null,
+        storeGroups: List<CommentGroup>? = null,
+        storeSites: List<CommentSiteState>? = null,
+        storeFreshUntil: Long = 0L,
+    ) {
+        val shouldStore = synchronized(lock) {
+            val isCurrent = activeFlights[flight.key] === flight &&
+                currentServer()?.address == flight.server.address
+            if (activeFlights[flight.key] === flight) {
+                activeFlights.remove(flight.key)
+            }
+            if (isCurrent && finalState != null) {
+                flight.state.value = finalState
+            }
+            isCurrent
+        }
+        if (shouldStore && storeGroups != null && storeSites != null) {
+            diskCache.put(flight.key.cacheKey, storeGroups, storeSites, storeFreshUntil)
+        }
+    }
+
+    /**
+     * Atomically checks if no collectors remain; if so, removes the flight from [activeFlights]
+     * and returns true (caller should stop). If a collector joined in the meantime, returns false.
+     */
+    private fun stopIfNoCollectors(
+        flight: Flight,
+        groups: List<CommentGroup>,
+        sites: List<CommentSiteState>,
+    ): Boolean {
+        val stoppedAndCurrent = synchronized(lock) {
+            if (flight.collectors.get() > 0) return false
+            val isCurrent = activeFlights[flight.key] === flight &&
+                currentServer()?.address == flight.server.address
+            if (activeFlights[flight.key] === flight) {
+                activeFlights.remove(flight.key)
+            }
+            isCurrent
+        }
+        if (stoppedAndCurrent) {
+            diskCache.put(flight.key.cacheKey, groups, sites, freshUntilMillis = 0L)
+        }
+        return true
     }
 
     private suspend fun runFlight(
@@ -105,12 +155,11 @@ internal class CommentsFlightCoordinator(
         var latestGroups = cached?.groups.orEmpty()
         var latestSites = cached?.sites.orEmpty()
         var hasFreshResponse = false
-        var latestFreshUntil = 0L
 
         try {
             var attempt = 0
             while (attempt <= MAX_PENDING_RETRIES) {
-                if (currentServer()?.address != flight.server.address) return
+                if (!isCurrentFlight(flight)) return
 
                 val startedAt = clock()
                 val res = try {
@@ -118,38 +167,38 @@ internal class CommentsFlightCoordinator(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: CommentsNotSupportedException) {
-                    if (currentServer()?.address == flight.server.address) {
+                    if (isCurrentFlight(flight)) {
                         onUnsupportedServer(flight.server.address)
-                        flight.state.value = CommentsState(phase = CommentsState.Phase.UNAVAILABLE)
                     }
+                    finishFlight(flight, CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
                     return
                 } catch (e: Exception) {
-                    if (currentServer()?.address != flight.server.address) return
-                    if (!isOnline()) {
-                        flight.state.value = CommentsState(
-                            groups = latestGroups,
-                            sites = latestSites,
-                            phase = CommentsState.Phase.OFFLINE,
-                        )
+                    if (!isCurrentFlight(flight)) {
+                        finishFlight(flight)
+                        return
+                    }
+                    val phase = if (!isOnline()) {
+                        CommentsState.Phase.OFFLINE
                     } else {
                         if (isCommentsBackoffFailure(e)) {
                             backoff.recordFailure(flight.serverGen, startedAt)
                         }
-                        flight.state.value = CommentsState(
-                            groups = latestGroups,
-                            sites = latestSites,
-                            phase = CommentsState.Phase.UNREACHABLE,
-                        )
+                        CommentsState.Phase.UNREACHABLE
                     }
-                    if (hasFreshResponse) {
-                        // Store partial result as non-fresh so next look asks again
-                        diskCache.put(flight.key.cacheKey, latestGroups, latestSites, freshUntilMillis = 0L)
-                    }
+                    finishFlight(
+                        flight = flight,
+                        finalState = CommentsState(latestGroups, latestSites, phase),
+                        storeGroups = if (hasFreshResponse) latestGroups else null,
+                        storeSites = if (hasFreshResponse) latestSites else null,
+                        storeFreshUntil = 0L,
+                    )
                     return
                 }
 
-                // Discard late answer if server changed while in flight
-                if (currentServer()?.address != flight.server.address) return
+                if (!isCurrentFlight(flight)) {
+                    finishFlight(flight)
+                    return
+                }
                 backoff.recordSuccess(flight.serverGen, startedAt)
 
                 val siteNames = siteNameLookup()
@@ -164,19 +213,32 @@ internal class CommentsFlightCoordinator(
                 val groups = CommentsRequestBuilder.annotatePickedGroups(res.groups, req)
                 latestGroups = groups
                 latestSites = siteStates
-                latestFreshUntil = res.freshUntilMillis
                 hasFreshResponse = true
 
                 val hasPending = siteStates.any { it.result == CommentSiteState.Result.PENDING }
-                val willRetry = hasPending && attempt < MAX_PENDING_RETRIES && flight.collectors.get() > 0
-                val phase = if (willRetry) CommentsState.Phase.PARTIAL else CommentsState.Phase.DONE
-                flight.state.value = CommentsState(groups = groups, sites = siteStates, phase = phase)
+                val canRetry = hasPending && attempt < MAX_PENDING_RETRIES
 
-                if (!willRetry) {
-                    // Never store an answer with pending sites as fresh
-                    val storeFreshUntil = if (hasPending) 0L else latestFreshUntil
-                    diskCache.put(flight.key.cacheKey, groups, siteStates, storeFreshUntil)
+                if (!canRetry) {
+                    val storeFreshUntil = if (hasPending) 0L else res.freshUntilMillis
+                    finishFlight(
+                        flight = flight,
+                        finalState = CommentsState(groups, siteStates, CommentsState.Phase.DONE),
+                        storeGroups = groups,
+                        storeSites = siteStates,
+                        storeFreshUntil = storeFreshUntil,
+                    )
                     return
+                }
+
+                // Atomically check if any collector is still watching before sleeping for retry
+                if (stopIfNoCollectors(flight, groups, siteStates)) return
+
+                synchronized(lock) {
+                    if (activeFlights[flight.key] === flight) {
+                        flight.state.value = CommentsState(groups, siteStates, CommentsState.Phase.PARTIAL)
+                    } else {
+                        return
+                    }
                 }
 
                 attempt++
@@ -185,24 +247,19 @@ internal class CommentsFlightCoordinator(
                 try {
                     sleepJob.join()
                 } catch (_: CancellationException) {
-                    // Collector left during sleep: store as non-fresh and stop retrying
-                    if (currentServer()?.address == flight.server.address) {
-                        diskCache.put(flight.key.cacheKey, latestGroups, latestSites, freshUntilMillis = 0L)
-                    }
-                    return
+                    // Collector left during sleep
                 } finally {
                     flight.retrySleepJob = null
                 }
-                if (flight.collectors.get() <= 0) {
-                    if (currentServer()?.address == flight.server.address) {
-                        diskCache.put(flight.key.cacheKey, latestGroups, latestSites, freshUntilMillis = 0L)
-                    }
-                    return
-                }
+
+                if (stopIfNoCollectors(flight, groups, siteStates)) return
             }
         } finally {
-            // Remove only ourselves, never a newer flight for the same key
-            activeFlights.remove(flight.key, flight)
+            synchronized(lock) {
+                if (activeFlights[flight.key] === flight) {
+                    activeFlights.remove(flight.key)
+                }
+            }
         }
     }
 

@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -19,7 +20,9 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommentsTranslationTest {
@@ -27,6 +30,7 @@ class CommentsTranslationTest {
     private fun buildRepo(
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         mode: CommentsTranslateMode = CommentsTranslateMode.AUTO,
+        networkOnline: MutableStateFlow<Boolean> = MutableStateFlow(true),
         handler: (String) -> Pair<Int, String>,
     ): Triple<CommentsPreferences, CommentsRepositoryImpl, CopyOnWriteArrayList<String>> {
         val store = InMemoryPreferenceStore()
@@ -44,6 +48,7 @@ class CommentsTranslationTest {
                 val body = buf.readUtf8()
                 if (req.url.encodedPath == "/comments/translate") bodies.add(body)
                 val (code, resp) = handler(body)
+                if (code == -1) throw IOException("Network failure")
                 Response.Builder()
                     .request(req)
                     .protocol(Protocol.HTTP_1_1)
@@ -64,6 +69,8 @@ class CommentsTranslationTest {
             queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
             overrides = overrides,
             pickedStore = CommentsPickedStore(commentsPrefs),
+            networkOnline = networkOnline,
+            initialBackoffMillis = 5000L,
             dispatcher = dispatcher,
         )
         return Triple(commentsPrefs, repo, bodies)
@@ -95,10 +102,14 @@ class CommentsTranslationTest {
     }
 
     @Test
-    fun `revealing passage under ON_TAP keeps original visible text and empties other hidden spans`() = runTest {
+    fun `ON_TAP reveal only records number until user taps translate, then translates both`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.ON_TAP) { _ ->
-            200 to """{"items":[{"id":"c1","state":"ok","from":"ko","passages":[{"n":1,"text":[{"kind":"text","spans":[{"text":"tr1"}]}]}]}]}"""
+        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.ON_TAP) { body ->
+            if (body.contains("reveal")) {
+                200 to """{"items":[{"id":"c1","state":"ok","from":"ko","passages":[{"n":1,"text":[{"kind":"text","spans":[{"text":"tr1"}]}]}]}]}"""
+            } else {
+                200 to """{"items":[{"id":"c1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"trVisible "},{"hidden":1,"spans":[]},{"hidden":2,"spans":[]}]}]}]}"""
+            }
         }
         val comment = sampleComment()
         val states = mutableListOf<Translation>()
@@ -106,14 +117,22 @@ class CommentsTranslationTest {
         advanceUntilIdle()
         states.last() shouldBe Translation.Offered(chooseLanguage = false)
 
-        // Reveal passage 1 without translating visible text (Item 14)
+        // Item 9: reveal in ON_TAP before translate must NOT send a request or hide "Translate"
         repo.reveal("ref1", comment, 1)
         advanceTimeBy(200L)
         advanceUntilIdle()
+        bodies.size shouldBe 0
+        states.last() shouldBe Translation.Offered(chooseLanguage = false)
 
+        // Now user taps Translate -> translates visible text AND passage 1 (with source="ko")
+        repo.translate("ref1", comment)
+        advanceTimeBy(500L)
+        advanceUntilIdle()
+        bodies.size shouldBe 2
+        bodies[1].contains(""""source":"ko"""") shouldBe true
         val done = states.last() as Translation.Done
         val spans = done.text.first().spans
-        (spans[0] as CommentSpan.Text).text shouldBe "Visible "
+        (spans[0] as CommentSpan.Text).text shouldBe "trVisible "
         ((spans[1] as CommentSpan.Hidden).spans.first() as CommentSpan.Text).text shouldBe "tr1"
         (spans[2] as CommentSpan.Hidden).spans.isEmpty() shouldBe true
         job.cancel()
@@ -122,12 +141,17 @@ class CommentsTranslationTest {
     @Test
     fun `multi-block passage distributes blocks across spans instead of duplicating`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.ON_TAP) { _ ->
-            200 to """{"items":[{"id":"c1","state":"ok","from":"ko","passages":[{"n":1,"text":[{"kind":"text","spans":[{"text":"partA"}]},{"kind":"text","spans":[{"text":"partB"}]}]}]}]}"""
+        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
+            if (body.contains("reveal")) {
+                200 to """{"items":[{"id":"c1","state":"ok","from":"ko","passages":[{"n":1,"text":[{"kind":"text","spans":[{"text":"partA"}]},{"kind":"text","spans":[{"text":"partB"}]}]}]}]}"""
+            } else {
+                200 to """{"items":[{"id":"c1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"trIntro "},{"hidden":1,"spans":[]}]},{"kind":"text","spans":[{"hidden":1,"spans":[]}]}]}]}"""
+            }
         }
         val comment = sampleComment(multiBlockHidden = true)
         val states = mutableListOf<Translation>()
         val job = launch(dispatcher) { repo.translation("ref1", comment).collect { states.add(it) } }
+        advanceTimeBy(200L)
         advanceUntilIdle()
 
         repo.reveal("ref1", comment, 1)
@@ -222,5 +246,86 @@ class CommentsTranslationTest {
         advanceUntilIdle()
         states.last() shouldBe Translation.None
         job.cancel()
+    }
+
+    @Test
+    fun `scrolling away while Running or pending resumes on return`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val calls = AtomicInteger(0)
+        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
+            if (calls.incrementAndGet() == 1) {
+                200 to """{"items":[{"id":"c1","state":"pending","retry_after":3}]}"""
+            } else {
+                200 to """{"items":[{"id":"c1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"DONE"}]}]}]}"""
+            }
+        }
+        val comment = sampleComment()
+        val j1 = launch(dispatcher) { repo.translation("ref1", comment).collect { } }
+        advanceTimeBy(100L)
+        advanceUntilIdle()
+        // Scroll away during pending sleep (cancels retryJob)
+        j1.cancel()
+
+        // Item 6: scroll back -> must re-queue and finish instead of staying at Running
+        val states2 = mutableListOf<Translation>()
+        val j2 = launch(dispatcher) { repo.translation("ref1", comment).collect { states2.add(it) } }
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        (states2.last() is Translation.Done) shouldBe true
+        j2.cancel()
+    }
+
+    @Test
+    fun `offline translation wakes automatically when connection returns`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val online = MutableStateFlow(false)
+        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.AUTO, online) { _ ->
+            200 to """{"items":[{"id":"c1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"ONLINE_TR"}]}]}]}"""
+        }
+        val comment = sampleComment()
+        val states = mutableListOf<Translation>()
+        val job = launch(dispatcher) { repo.translation("ref1", comment).collect { states.add(it) } }
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        states.last() shouldBe Translation.Failed
+
+        // Item 7: connection returns -> wakes translator automatically
+        online.value = true
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        (states.last() is Translation.Done) shouldBe true
+        job.cancel()
+    }
+
+    @Test
+    fun `unsure passage keeps visible Done and reveal on same language asks nothing`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
+            if (body.contains("reveal")) {
+                200 to """{"items":[{"id":"c1","state":"unsure"}]}"""
+            } else {
+                200 to """{"items":[{"id":"c1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"trVisible "},{"hidden":1,"spans":[]}]}]}]}"""
+            }
+        }
+        val comment = sampleComment()
+        val states = mutableListOf<Translation>()
+        val job = launch(dispatcher) { repo.translation("ref1", comment).collect { states.add(it) } }
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+
+        // Item 8: passage returns unsure -> must stay Done (not downgrade to Offered)
+        repo.reveal("ref1", comment, 1)
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        (states.last() is Translation.Done) shouldBe true
+        job.cancel()
+
+        // Item 10: reveal on comment already in target language ("en") asks nothing
+        val callsBefore = bodies.size
+        val enComment = comment.copy(id = "c2", language = "en")
+        repo.reveal("ref1", enComment, 1)
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        bodies.size shouldBe callsBefore
     }
 }
