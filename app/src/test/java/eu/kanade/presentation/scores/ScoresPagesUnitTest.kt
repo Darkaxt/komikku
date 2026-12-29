@@ -20,11 +20,11 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.Test
@@ -112,13 +112,11 @@ class ScoresPagesUnitTest {
     }
 
     @Test
-    fun `dialog model link suppress and automatic actions update overrides and state`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(dispatcher)
+    fun `dialog model link suppress and automatic actions update overrides and state`() = runBlocking {
         val server = MockWebServer()
         server.start()
         try {
-            val (prefs, overrides, repo) = createEnv(server, dispatcher)
+            val (prefs, overrides, repo) = createEnv(server, Dispatchers.IO)
             val manga = testManga()
 
             val detailJson = """
@@ -145,15 +143,23 @@ class ScoresPagesUnitTest {
                 preferences = prefs,
                 overridesStore = overrides,
                 getManga = { manga },
-                ioDispatcher = dispatcher,
+                ioDispatcher = Dispatchers.IO,
             )
-            advanceUntilIdle()
+            withTimeout(5_000) {
+                while (model.state.value.detailState is ScoresDetailState.Loading) {
+                    delay(10)
+                }
+            }
             model.state.value.detailState.shouldBeInstanceOf<ScoresDetailState.Matched>()
             model.state.value.hasOverride shouldBe false
 
             // Link another entry
             model.linkEntry(ScoreSearchResult(id = 200L, title = "Chosen Entry"))
-            advanceUntilIdle()
+            withTimeout(5_000) {
+                while ((model.state.value.detailState as? ScoresDetailState.Matched)?.entry?.id != 200L) {
+                    delay(10)
+                }
+            }
             overrides.get(manga.source, manga.url) shouldBe ScoreOverride.Link(200L)
             model.state.value.hasOverride shouldBe true
             (model.state.value.detailState as ScoresDetailState.Matched).entry.id shouldBe 200L
@@ -166,13 +172,16 @@ class ScoresPagesUnitTest {
 
             // Back to automatic
             model.backToAutomatic()
-            advanceUntilIdle()
+            withTimeout(5_000) {
+                while ((model.state.value.detailState as? ScoresDetailState.Matched)?.entry?.id != 100L) {
+                    delay(10)
+                }
+            }
             overrides.get(manga.source, manga.url) shouldBe null
             model.state.value.hasOverride shouldBe false
             (model.state.value.detailState as ScoresDetailState.Matched).entry.id shouldBe 100L
         } finally {
             server.close()
-            Dispatchers.resetMain()
         }
     }
 

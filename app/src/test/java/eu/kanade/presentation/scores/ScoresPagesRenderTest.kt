@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreRating
@@ -103,7 +105,10 @@ class ScoresPagesRenderTest {
     private fun capture(name: String, content: @Composable () -> Unit) {
         composeRule.setContent(content)
         composeRule.waitForIdle()
-        composeRule.onRoot().captureRoboImage("$outputDir/$name.png")
+        composeRule.onRoot().captureRoboImage(
+            filePath = "$outputDir/$name.png",
+            roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
+        )
     }
 
     @Test
