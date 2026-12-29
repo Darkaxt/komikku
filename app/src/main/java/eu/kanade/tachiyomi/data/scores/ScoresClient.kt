@@ -161,7 +161,7 @@ class ScoresClient(
         val (base, key) = requireCredentials()
         val baseHttp = base.toHttpUrlOrNull() ?: throw ScoresException(NOT_CONFIGURED)
         val targetHttp = ratedUrl.toHttpUrlOrNull() ?: throw ScoresException("invalid cover url")
-        if (!sameOrigin(baseHttp, targetHttp)) {
+        if (!isUnderBaseUrl(baseHttp, targetHttp, ratedUrl)) {
             throw ScoresException("refused non-server cover url")
         }
         val request = Request.Builder()
@@ -186,6 +186,9 @@ class ScoresClient(
         val base = normalizeAddress(addressProvider()) ?: throw ScoresException(NOT_CONFIGURED)
         val key = apiKeyProvider().trim()
         if (key.isEmpty()) throw ScoresException(NOT_CONFIGURED)
+        if (!isHeaderSafe(key)) {
+            throw ScoresException("invalid api key", httpCode = 403, isAuthError = true)
+        }
         return base to key
     }
 
@@ -323,5 +326,24 @@ class ScoresClient(
             a.scheme.equals(b.scheme, ignoreCase = true) &&
                 a.host.equals(b.host, ignoreCase = true) &&
                 a.port == b.port
+
+        fun isHeaderSafe(value: String): Boolean =
+            value.isNotEmpty() && value.all { it == '\t' || it in '\u0020'..'\u007E' }
+
+        fun isUnderBaseUrl(base: HttpUrl, target: HttpUrl, rawTarget: String): Boolean {
+            if (!sameOrigin(base, target)) return false
+            // Refuse percent-encoded slashes or dot segments in the raw path
+            val rawPath = rawTarget.substringBefore('?').substringBefore('#').lowercase()
+            if ("%2f" in rawPath || "%2e" in rawPath || "%5c" in rawPath || "\\\\" in rawPath) {
+                return false
+            }
+            val baseSegments = base.pathSegments.filter { it.isNotEmpty() }
+            val targetSegments = target.pathSegments
+            if (targetSegments.size < baseSegments.size) return false
+            for (i in baseSegments.indices) {
+                if (targetSegments[i] != baseSegments[i]) return false
+            }
+            return true
+        }
     }
 }

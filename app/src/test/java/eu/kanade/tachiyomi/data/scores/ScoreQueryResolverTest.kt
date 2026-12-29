@@ -124,11 +124,15 @@ class ScoreQueryResolverTest {
     }
 
     @Test
-    fun `extracts ids from MAL and MangaUpdates recommendation urls and MangaDex metadata`() = runTest {
+    fun `extracts ids from MAL and MangaUpdates base36 urls and ignores legacy MU decimal id`() = runTest {
         ScoreQueryResolver.extractIdsFromUrl("https://myanimelist.net/manga/54321/Some_Title") shouldBe
             ScoreIds(mal = 54321L)
+        ScoreQueryResolver.extractIdsFromUrl("https://www.mangaupdates.com/series/n50wl4o/some-name") shouldBe
+            ScoreIds(mangaupdates = "n50wl4o".toLong(36))
+        ScoreQueryResolver.extractIdsFromUrl("https://www.mangaupdates.com/series/12345/digits-only") shouldBe
+            ScoreIds(mangaupdates = "12345".toLong(36))
         ScoreQueryResolver.extractIdsFromUrl("https://www.mangaupdates.com/series.html?id=76543") shouldBe
-            ScoreIds(mangaupdates = 76543L)
+            ScoreIds(mangaupdates = null)
 
         val prefs = ScoresPreferences(InMemoryPreferenceStore())
         val resolver = ScoreQueryResolver(

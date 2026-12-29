@@ -39,7 +39,9 @@ import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.AndroidSourceManager
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
+import eu.kanade.tachiyomi.util.system.networkStateFlow
 import exh.eh.EHentaiUpdateHelper
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.core.archive.CbzCrypto
@@ -229,6 +231,7 @@ class AppModule(val app: Application) : InjektModule {
                 diskCache = get(),
                 queryResolver = get(),
                 overrides = get(),
+                networkOnline = app.networkStateFlow().map { it.isOnline },
             )
         }
         // KMK <--

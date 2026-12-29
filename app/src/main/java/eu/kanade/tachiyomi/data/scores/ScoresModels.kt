@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.scores
 
 import kotlinx.serialization.Serializable
-import tachiyomi.domain.manga.model.MangaCover
 import java.io.IOException
 
 enum class ScoreSite(val id: String) {
@@ -157,7 +156,6 @@ data class ScoreQuery(
 
 data class RatedCoverModel(
     val ratedUrl: String,
-    val fallback: MangaCover,
 )
 
 class ScoresException(

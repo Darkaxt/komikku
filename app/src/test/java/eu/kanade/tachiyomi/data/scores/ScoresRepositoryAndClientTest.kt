@@ -9,8 +9,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -367,5 +369,241 @@ class ScoresRepositoryAndClientTest {
         cache.get("k2") shouldBe null
         cache.get("k1")?.entry shouldBe e1
         cache.get("k3")?.entry shouldBe e3
+    }
+
+    @Test
+    fun `cache survives app restart and key change, clears only on address change`(
+        @TempDir tempDir: File,
+    ) = runBlocking {
+        val server = startServer {
+            jsonResponse(
+                200,
+                """{"items":[{"ref":"0","status":"matched","id":42,"title":"T","ratings":[{"source":"anilist","value":80,"score":80}],"cover":"c1"}]}""",
+            )
+        }
+        val cacheFile = File(tempDir, "persist.json")
+        val store = InMemoryPreferenceStore()
+        val prefs = ScoresPreferences(store).apply {
+            serverAddress.set(server.url("/").toString())
+            apiKey.set("key1")
+        }
+        val overrides = ScoreOverridesStore(prefs)
+        val q = ScoreQuery(ScoreKey(1L, "/m"), "T")
+
+        val repo1 = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = ScoresDiskCache(cacheFile),
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            batchWindowMillis = 10L,
+            dispatcher = Dispatchers.IO,
+        )
+        repo1.observe(q).first { it != null }?.id shouldBe 42L
+
+        // Cache file stores a non-reversible fingerprint, not the raw server address
+        cacheFile.readText() shouldNotContain server.hostName
+
+        // App restart with same address keeps cached score
+        val cache2 = ScoresDiskCache(cacheFile)
+        val repo2 = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = cache2,
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            batchWindowMillis = 10L,
+            dispatcher = Dispatchers.IO,
+        )
+        delay(50L)
+        cache2.get(q.key.serialize())?.entry?.id shouldBe 42L
+
+        // Key change alone keeps cached score
+        prefs.apiKey.set("key2")
+        delay(50L)
+        cache2.get(q.key.serialize())?.entry?.id shouldBe 42L
+
+        // Address change clears cached score
+        prefs.serverAddress.set("https://other-scores.example.com")
+        delay(50L)
+        cache2.get(q.key.serialize()) shouldBe null
+    }
+
+    @Test
+    fun `invalid header api key fails cleanly without leaking key and fetchRatedCover enforces base path`() = runBlocking {
+        val badKey = "bad\nkey\u00FF"
+        val client = ScoresClient(
+            addressProvider = { "https://host.example.com/scores" },
+            apiKeyProvider = { badKey },
+        )
+        val ex = shouldThrow<ScoresException> {
+            client.match(listOf(MatchRequestItem("0", "T")))
+        }
+        ex.isAuthError shouldBe true
+        ex.message!! shouldNotContain badKey
+
+        val goodClient = ScoresClient(
+            addressProvider = { "https://host.example.com/scores" },
+            apiKeyProvider = { "good-key" },
+        )
+        shouldThrow<ScoresException> {
+            goodClient.fetchRatedCover("https://host.example.com/other/1.jpg")
+        }
+        shouldThrow<ScoresException> {
+            goodClient.fetchRatedCover("https://host.example.com/scores/../other/1.jpg")
+        }
+        shouldThrow<ScoresException> {
+            goodClient.fetchRatedCover("https://host.example.com/scores/%2e%2e/other/1.jpg")
+        }
+    }
+
+    @Test
+    fun `observe runs work on repository dispatcher, reacts to live overrides and enabled toggle`(
+        @TempDir tempDir: File,
+    ) = runBlocking {
+        val server = startServer { req ->
+            val body = req.body?.utf8().orEmpty()
+            val items = Json.parseToJsonElement(body).jsonObject["items"]!!.jsonArray
+            val first = items[0].jsonObject
+            val mbId = first["ids"]?.jsonObject?.get("mangabaka")?.jsonPrimitive?.content?.toLong() ?: 10L
+            jsonResponse(
+                200,
+                """{"items":[{"ref":"0","status":"matched","id":$mbId,"title":"T","ratings":[{"source":"anilist","value":80,"score":80}],"cover":"c$mbId"}]}""",
+            )
+        }
+
+        val repoDispatcher = newSingleThreadContext("scores-repo-test")
+        try {
+            val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+                serverAddress.set(server.url("/").toString())
+                apiKey.set("k")
+                enabled.set(false)
+            }
+            val overrides = ScoreOverridesStore(prefs)
+            val cache = ScoresDiskCache(File(tempDir, "live.json"))
+            val repo = ScoresRepository(
+                preferences = prefs,
+                client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+                diskCache = cache,
+                queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+                overrides = overrides,
+                batchWindowMillis = 15L,
+                dispatcher = repoDispatcher,
+            )
+
+            val query = ScoreQuery(ScoreKey(1L, "/live"), "T")
+            val emissions = CopyOnWriteArrayList<ScoreEntry?>()
+            val job = launch {
+                repo.observe(query).collect { emissions.add(it) }
+            }
+            delay(50L)
+            emissions.last() shouldBe null
+
+            // Turn on scores while on screen -> fetches without reopening
+            prefs.enabled.set(true)
+            delay(150L)
+            emissions.last()?.id shouldBe 10L
+
+            // Link while on screen -> fetches linked id immediately
+            repo.link(1L, "/live", 999L)
+            delay(150L)
+            emissions.last()?.id shouldBe 999L
+
+            // Suppress while on screen -> emits null
+            repo.suppress(1L, "/live")
+            delay(100L)
+            emissions.last() shouldBe null
+
+            job.cancel()
+        } finally {
+            repoDispatcher.close()
+        }
+    }
+
+    @Test
+    fun `cached answer is stale when author or ids become known, refresh 404 rematches, and failed fallback stores nothing`(
+        @TempDir tempDir: File,
+    ) = runBlocking {
+        var failFallback = true
+        val calls = AtomicInteger(0)
+        val server = startServer { req ->
+            calls.incrementAndGet()
+            when {
+                req.url.encodedPath == "/mangabaka/manga/50/" -> jsonResponse(404, """{"error":"gone"}""")
+                req.url.encodedPath == "/mangabaka/manga/60/" -> jsonResponse(
+                    200,
+                    """{"id":60,"title":"New","ratings":[{"source":"anilist","value":90,"score":90}],"cover":"c60"}""",
+                )
+                req.url.encodedPath == "/match" -> {
+                    val body = req.body?.utf8().orEmpty()
+                    val title = Json.parseToJsonElement(body).jsonObject["items"]!!.jsonArray[0]
+                        .jsonObject["title"]!!.jsonPrimitive.content
+                    when (title) {
+                        "Orig" -> jsonResponse(200, """{"items":[{"ref":"0","status":"none"}]}""")
+                        "Renamed" -> if (failFallback) {
+                            jsonResponse(500, """{"error":"boom"}""")
+                        } else {
+                            jsonResponse(
+                                200,
+                                """{"items":[{"ref":"0","status":"matched","id":70,"title":"Renamed","ratings":[{"source":"anilist","value":75,"score":75}],"cover":"c70"}]}""",
+                            )
+                        }
+                        else -> jsonResponse(
+                            200,
+                            """{"items":[{"ref":"0","status":"matched","id":60,"title":"New","ratings":[{"source":"anilist","value":85,"score":85}],"cover":"c60"}]}""",
+                        )
+                    }
+                }
+                else -> jsonResponse(404, "{}")
+            }
+        }
+
+        val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+            serverAddress.set(server.url("/").toString())
+            apiKey.set("k")
+        }
+        val cache = ScoresDiskCache(File(tempDir, "stale.json"))
+        val overrides = ScoreOverridesStore(prefs)
+        val online = MutableStateFlow(true)
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = cache,
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            networkOnline = online,
+            batchWindowMillis = 15L,
+            dispatcher = Dispatchers.IO,
+        )
+
+        // Failed fallback must NOT store NONE in cache
+        val renameQuery = ScoreQuery(ScoreKey(1L, "/ren"), title = "Orig", fallbackTitle = "Renamed")
+        val j = launch { repo.observe(renameQuery).collect {} }
+        delay(150L)
+        j.cancel()
+        cache.get(renameQuery.key.serialize()) shouldBe null
+
+        // Reset backoff and test refresh 404 -> rematch -> 60
+        repo.onConnectivityRestored()
+        val key404 = ScoreKey(1L, "/gone")
+        val q404 = ScoreQuery(key404, title = "SomeTitle")
+        cache.put(key404.serialize(), ScoreEntry(ScoreStatus.MATCHED, id = 50L), q404)
+        val refreshed = repo.refresh(q404)
+        refreshed?.id shouldBe 60L
+
+        // Query with author is not satisfied by cached answer without author; query without author keeps answer with author
+        val recWithAuthor = ScoresDiskCache.CachedRecord(
+            entry = ScoreEntry(ScoreStatus.MATCHED, id = 1L),
+            fetchedAt = 0L,
+            lastAccessedAt = 0L,
+            query = ScoresDiskCache.QuerySnapshot(title = "T", author = "Auth", ids = null),
+        )
+        cache.isSatisfiedBy(recWithAuthor, ScoreQuery(ScoreKey(1L, "/a"), "T", author = null)) shouldBe true
+        cache.isSatisfiedBy(recWithAuthor, ScoreQuery(ScoreKey(1L, "/a"), "T", author = "Auth")) shouldBe true
+        cache.isSatisfiedBy(recWithAuthor, ScoreQuery(ScoreKey(1L, "/a"), "T", author = "Other")) shouldBe false
+        cache.isSatisfiedBy(
+            recWithAuthor.copy(query = ScoresDiskCache.QuerySnapshot(title = "T", author = null, ids = null)),
+            ScoreQuery(ScoreKey(1L, "/a"), "T", author = "Auth"),
+        ) shouldBe false
     }
 }

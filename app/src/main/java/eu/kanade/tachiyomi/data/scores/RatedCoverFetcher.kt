@@ -9,6 +9,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import kotlinx.coroutines.CancellationException
 import okio.FileSystem
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -20,19 +21,22 @@ class RatedCoverKeyer : Keyer<RatedCoverModel> {
 /**
  * Fetches rated covers from the user's Manga Scores server with the `X-Api-Key` header,
  * caching them only in Coil's normal disk cache (never in [CoverCache], never altering
- * cover colors or the title's cover URL), and falling back to the normal [MangaCover]
- * fetcher on any failure.
+ * cover colors or the title's cover URL).
+ *
+ * Fails without falling back inside the fetcher so the source cover is never cached under
+ * the rated URL; callers keep showing the source cover until this load succeeds.
  */
 class RatedCoverFetcher(
     private val data: RatedCoverModel,
     private val options: Options,
     private val imageLoader: ImageLoader,
     private val scoresClient: ScoresClient,
+    private val repository: ScoresRepository,
 ) : Fetcher {
 
     private val diskCacheKey: String = "rated:${data.ratedUrl}"
 
-    override suspend fun fetch(): FetchResult? {
+    override suspend fun fetch(): FetchResult {
         var snapshot = readFromDiskCache()
         if (snapshot != null) {
             return SourceFetchResult(
@@ -42,39 +46,51 @@ class RatedCoverFetcher(
             )
         }
 
-        return try {
-            val response = scoresClient.fetchRatedCover(data.ratedUrl)
-            val body = response.body
-            try {
-                snapshot = writeToDiskCache(body.source())
-                if (snapshot != null) {
-                    body.close()
-                    SourceFetchResult(
-                        source = snapshot.toImageSource(),
-                        mimeType = "image/jpeg",
-                        dataSource = DataSource.NETWORK,
-                    )
-                } else {
-                    SourceFetchResult(
-                        source = ImageSource(source = body.source(), fileSystem = FileSystem.SYSTEM),
-                        mimeType = "image/jpeg",
-                        dataSource = DataSource.NETWORK,
-                    )
-                }
-            } catch (e: Exception) {
-                body.close()
-                snapshot?.close()
-                throw e
-            }
-        } catch (_: Exception) {
-            fetchFallback()
+        if (repository.isBackingOff()) {
+            throw ScoresException("scores server is backing off")
         }
-    }
 
-    private suspend fun fetchFallback(): FetchResult? {
-        val pair = imageLoader.components.newFetcher(data.fallback, options, imageLoader)
-            ?: error("No fetcher for fallback MangaCover")
-        return pair.first.fetch()
+        val response = try {
+            scoresClient.fetchRatedCover(data.ratedUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ScoresException) {
+            if (e.httpCode != 404) {
+                repository.recordCoverFailure()
+            }
+            throw e
+        } catch (e: Throwable) {
+            repository.recordCoverFailure()
+            throw e
+        }
+
+        repository.recordCoverSuccess()
+        val body = response.body
+        return try {
+            snapshot = writeToDiskCache(body.source())
+            if (snapshot != null) {
+                body.close()
+                SourceFetchResult(
+                    source = snapshot.toImageSource(),
+                    mimeType = "image/jpeg",
+                    dataSource = DataSource.NETWORK,
+                )
+            } else {
+                SourceFetchResult(
+                    source = ImageSource(source = body.source(), fileSystem = FileSystem.SYSTEM),
+                    mimeType = "image/jpeg",
+                    dataSource = DataSource.NETWORK,
+                )
+            }
+        } catch (e: CancellationException) {
+            body.close()
+            snapshot?.close()
+            throw e
+        } catch (e: Throwable) {
+            body.close()
+            snapshot?.close()
+            throw e
+        }
     }
 
     private fun readFromDiskCache(): DiskCache.Snapshot? {
@@ -94,7 +110,7 @@ class RatedCoverFetcher(
                 source.readAll(this)
             }
             editor.commitAndOpenSnapshot()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             runCatching { editor.abort() }
             throw e
         }
@@ -111,6 +127,7 @@ class RatedCoverFetcher(
 
     class Factory(
         private val scoresClientLazy: Lazy<ScoresClient> = lazy { Injekt.get() },
+        private val repositoryLazy: Lazy<ScoresRepository> = lazy { Injekt.get() },
     ) : Fetcher.Factory<RatedCoverModel> {
         override fun create(data: RatedCoverModel, options: Options, imageLoader: ImageLoader): Fetcher {
             return RatedCoverFetcher(
@@ -118,6 +135,7 @@ class RatedCoverFetcher(
                 options = options,
                 imageLoader = imageLoader,
                 scoresClient = scoresClientLazy.value,
+                repository = repositoryLazy.value,
             )
         }
     }

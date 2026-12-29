@@ -15,6 +15,9 @@ class ScoreOverridesStore(
     private val preferences: ScoresPreferences,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val lock = Any()
+    private var cachedRaw: String? = null
+    private var cachedMap: Map<String, StoredOverride> = emptyMap()
 
     @Serializable
     private data class StoredOverride(
@@ -56,16 +59,28 @@ class ScoreOverridesStore(
     }
 
     private fun update(transform: (MutableMap<String, StoredOverride>) -> Unit) {
-        val map = readMap().toMutableMap()
-        transform(map)
-        if (map.isEmpty()) {
-            preferences.overrides.set("")
-        } else {
-            preferences.overrides.set(json.encodeToString(map))
+        synchronized(lock) {
+            val map = readMapLocked().toMutableMap()
+            transform(map)
+            val encoded = if (map.isEmpty()) "" else json.encodeToString(map)
+            cachedRaw = encoded
+            cachedMap = map
+            preferences.overrides.set(encoded)
         }
     }
 
-    private fun readMap(): Map<String, StoredOverride> = parseMap(preferences.overrides.get())
+    private fun readMap(): Map<String, StoredOverride> = synchronized(lock) {
+        readMapLocked()
+    }
+
+    private fun readMapLocked(): Map<String, StoredOverride> {
+        val raw = preferences.overrides.get()
+        if (raw == cachedRaw) return cachedMap
+        val parsed = parseMap(raw)
+        cachedRaw = raw
+        cachedMap = parsed
+        return parsed
+    }
 
     private fun parseMap(raw: String): Map<String, StoredOverride> {
         if (raw.isBlank()) return emptyMap()

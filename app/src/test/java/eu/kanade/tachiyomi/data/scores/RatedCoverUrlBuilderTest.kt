@@ -89,7 +89,9 @@ class RatedCoverUrlBuilderTest {
             "http://[::1]/1.jpg",
             "http://[fc00::1]/1.jpg",
             "http://nas/1.jpg",
+            "http://nas./1.jpg",
             "http://komga.local/1.jpg",
+            "https://mybox.tailnet.ts.net/1.jpg",
         )
         for (url in privateUrls) {
             RatedCoverUrlBuilder.isSourceCoverEligible(url, cleanSource) shouldBe false
@@ -125,8 +127,8 @@ class RatedCoverUrlBuilderTest {
 
         // Byparr active for host refused
         val byparrInterceptor = mockk<ByparrInterceptor> {
-            every { usesByparr("covers.example.org") } returns true
             every { usesByparr(any()) } returns false
+            every { usesByparr("covers.example.org") } returns true
         }
         val byparrClient = OkHttpClient.Builder().addInterceptor(byparrInterceptor).build()
         val byparrSource = cleanHttpSource(client = byparrClient)

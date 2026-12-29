@@ -132,20 +132,18 @@ class ScoreQueryResolver(
 
         private val ANILIST_URL_REGEX = Regex("""https?://(?:www\.)?anilist\.co/manga/(\d+)""", RegexOption.IGNORE_CASE)
         private val MAL_URL_REGEX = Regex("""https?://(?:www\.)?myanimelist\.net/manga/(\d+)""", RegexOption.IGNORE_CASE)
-        private val MU_LEGACY_URL_REGEX = Regex(
-            """https?://(?:www\.)?mangaupdates\.com/series\.html\?[^#]*\bid=(\d+)""",
-            RegexOption.IGNORE_CASE,
-        )
-        private val MU_SERIES_NUMERIC_REGEX = Regex(
-            """https?://(?:www\.)?mangaupdates\.com/series/(\d+)(?:/|$|\?)""",
+        private val MU_SERIES_BASE36_REGEX = Regex(
+            """https?://(?:www\.)?mangaupdates\.com/series/([0-9a-zA-Z]+)(?:/|$|\?)""",
             RegexOption.IGNORE_CASE,
         )
 
         fun extractIdsFromUrl(url: String): ScoreIds {
             val anilist = ANILIST_URL_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
             val mal = MAL_URL_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
-            val mu = MU_LEGACY_URL_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
-                ?: MU_SERIES_NUMERIC_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
+            val mu = MU_SERIES_BASE36_REGEX.find(url)?.groupValues?.get(1)
+                ?.lowercase()
+                ?.toLongOrNull(36)
+                ?.takeIf { it > 0L }
             return ScoreIds(
                 anilist = anilist,
                 mal = mal,

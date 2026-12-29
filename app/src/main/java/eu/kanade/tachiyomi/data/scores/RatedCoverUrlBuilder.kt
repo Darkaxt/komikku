@@ -49,6 +49,7 @@ object RatedCoverUrlBuilder {
         ".home",
         ".arpa",
         ".localdomain",
+        ".ts.net",
     )
 
     fun build(
@@ -149,7 +150,7 @@ object RatedCoverUrlBuilder {
     }
 
     internal fun isPrivateOrLocalHost(rawHost: String): Boolean {
-        val host = rawHost.trim().lowercase(Locale.US).trim('[', ']')
+        val host = rawHost.trim().lowercase(Locale.US).trim('[', ']').trimEnd('.')
         if (host.isEmpty() || host == "localhost") return true
         if (PRIVATE_HOST_SUFFIXES.any { host.endsWith(it) }) return true
 
