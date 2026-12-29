@@ -30,7 +30,7 @@ class CommentsDecoderAndClientTest {
     fun `decodes every example file in test resources`() {
         val dir = File("src/test/resources/comments")
         val files = dir.listFiles { f -> f.extension == "json" }?.sortedBy { it.name } ?: emptyList()
-        files.size shouldBe 32
+        files.size shouldBe 33
 
         for (file in files) {
             val root = json.parseToJsonElement(file.readText()).jsonObject

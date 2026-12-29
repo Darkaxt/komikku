@@ -6,9 +6,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import tachiyomi.domain.chapter.model.Chapter as DomainChapter
 import kotlin.math.abs
 import kotlin.math.floor
+import tachiyomi.domain.chapter.model.Chapter as DomainChapter
 
 /**
  * Persists user-picked episodes per title (sourceId, mangaUrl) and site in [CommentsPreferences.pickedEpisodes].

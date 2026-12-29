@@ -58,7 +58,7 @@ import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.api.addFactory
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 
@@ -100,16 +100,23 @@ class ReaderCommentsTest(private val mode: Mode) {
     fun setUp() {
         val store = Injekt.get<PreferenceStore>()
         preferences = ReaderPreferences(store).apply {
+            // Kept from one test to the next, as Injekt keeps the store it was given first
+            alwaysShowChapterTransition.set(true)
             showNavigationOverlayNewUser.set(false)
             pageTransitionsPager.set(false)
             pageTransitionsWebtoon.set(false)
         }
-        Injekt.addSingleton(preferences)
-        Injekt.addSingleton(BasePreferences(composeRule.activity, store))
-        Injekt.addSingleton(ConnectionsPreferences(store))
-        Injekt.addSingleton<SourceManager>(mockk(relaxed = true))
-        Injekt.addSingleton<DownloadManager>(mockk(relaxed = true))
-        Injekt.addSingleton<CommentsRepository>(repository)
+        val basePreferences = BasePreferences(composeRule.activity, store)
+        val connectionsPreferences = ConnectionsPreferences(store)
+        val sourceManager = mockk<SourceManager>(relaxed = true)
+        val downloadManager = mockk<DownloadManager>(relaxed = true)
+        // Not addSingleton, which keeps the instance of an earlier test in the same JVM
+        Injekt.addFactory<ReaderPreferences> { preferences }
+        Injekt.addFactory<BasePreferences> { basePreferences }
+        Injekt.addFactory<ConnectionsPreferences> { connectionsPreferences }
+        Injekt.addFactory<SourceManager> { sourceManager }
+        Injekt.addFactory<DownloadManager> { downloadManager }
+        Injekt.addFactory<CommentsRepository> { repository }
 
         val chapters = mockk<ChapterRepository> {
             coEvery { getChapterByMangaId(any(), any()) } answers { stored.filter { it.mangaId == firstArg<Long>() } }

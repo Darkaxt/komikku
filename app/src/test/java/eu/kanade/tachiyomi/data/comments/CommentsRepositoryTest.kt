@@ -41,7 +41,7 @@ class CommentsRepositoryTest {
         id: Long = 1L,
         url: String = "/en/fantasy/tower/list?title_no=95",
         title: String = "Secret Tower",
-    ): Manga = Manga.create().copy(id = id, source = 10L, url = url, title = title, author = "Lee Writer")
+    ): Manga = Manga.create().copy(id = id, source = 10L, url = url, ogTitle = title, ogAuthor = "Lee Writer")
 
     private fun groupJson(
         ref: String = "toons:en:95:e1",

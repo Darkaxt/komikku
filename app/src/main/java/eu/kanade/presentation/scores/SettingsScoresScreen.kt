@@ -63,7 +63,7 @@ object SettingsScoresScreen : SearchableSettings {
                 add(getSitesGroup(preferences = preferences, enabled = true))
                 add(getAppearanceGroup(preferences = preferences, repository = repository, enabled = true))
             }
-            addAll(commentsSettingsGroups(scoresEnabled))
+            addAll(commentsSettingsGroups())
             add(getCreditGroup())
         }
     }

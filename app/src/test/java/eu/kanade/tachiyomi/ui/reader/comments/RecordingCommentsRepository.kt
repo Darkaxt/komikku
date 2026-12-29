@@ -43,7 +43,7 @@ class RecordingCommentsRepository : CommentsRepository {
     override val sites = MutableStateFlow(emptyList<CommentSite>())
     override val languages = MutableStateFlow(TranslationLanguages(emptyList(), emptyList()))
     override suspend fun refreshSites() = Unit
-    override suspend fun refresh(subject: CommentsSubject) = Unit
+    override suspend fun refresh(subject: CommentsSubject): Boolean = false
     override suspend fun page(
         subject: CommentsSubject,
         group: CommentGroup,
