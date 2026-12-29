@@ -318,11 +318,17 @@ class ScoresRepositoryAuditTest {
             dispatcher = dispatcher,
         )
 
-        val manga = testManga(title = "Orig Title", author = "Some Author").copy(title = "Renamed Title")
+        val manga = testManga(title = "Orig Title", author = "Some Author")
+        val queryWithFallback = ScoreQuery(
+            key = ScoreKey(manga.source, manga.url),
+            title = "Orig Title",
+            fallbackTitle = "Renamed Title",
+            author = "Some Author",
+        )
         repo.link(manga.source, manga.url, 777L)
 
         val emissions = CopyOnWriteArrayList<ScoreEntry?>()
-        val job = launch(dispatcher) { repo.observe(manga).collect { emissions.add(it) } }
+        val job = launch(dispatcher) { repo.observe(queryWithFallback).collect { emissions.add(it) } }
         testScheduler.advanceTimeBy(30L)
         awaitCondition(testScheduler) { sentBodies.isNotEmpty() && emissions.lastOrNull()?.status == ScoreStatus.NONE }
 
@@ -401,11 +407,20 @@ class ScoresRepositoryAuditTest {
         j2.cancel()
 
         // Compatible expired entry with enrichment (author + matching id added) still shows offline
-        cache.put(key.serialize(), oldEntry, ScoreQuery(key, "Same Name"))
+        cache.put(key.serialize(), oldEntry, ScoreQuery(key, "Same Name", author = "Author A"))
         testScheduler.advanceTimeBy(ScoresDiskCache.DEFAULT_TTL_MILLIS + 10L)
+        val differentAuthorQuery = ScoreQuery(
+            key,
+            "Same Name",
+            author = "Author A, Author B",
+            ids = ScoreIds(anilist = 111L),
+        )
+        // Another author alone is compatible (keeps showing offline), while isSatisfiedBy is false (re-asks online)
+        cache.isCompatibleWith(cache.get(key.serialize())!!, differentAuthorQuery) shouldBe true
+        cache.isSatisfiedBy(cache.get(key.serialize())!!, differentAuthorQuery) shouldBe false
         val enrichedEmissions = CopyOnWriteArrayList<ScoreEntry?>()
         val j3 = launch(dispatcher) {
-            repo.observe(ScoreQuery(key, "Same Name", author = "Author", ids = ScoreIds(anilist = 111L)))
+            repo.observe(differentAuthorQuery)
                 .collect { enrichedEmissions.add(it) }
         }
         testScheduler.runCurrent()

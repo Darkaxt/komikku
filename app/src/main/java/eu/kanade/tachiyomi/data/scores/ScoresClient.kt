@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit
  * Uses its own [OkHttpClient] with no cookies, no redirects, short timeouts, and sends
  * the API key only via the `X-Api-Key` header to the configured server origin.
  */
-class ScoresClient(
+class ScoresClient private constructor(
     private val serverProvider: () -> ScoreServer?,
     private val clientFactory: () -> OkHttpClient = ::defaultClient,
 ) {
