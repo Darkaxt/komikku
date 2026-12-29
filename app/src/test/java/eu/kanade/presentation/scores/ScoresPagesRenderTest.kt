@@ -198,7 +198,7 @@ class ScoresPagesRenderTest {
         }
         composeRule.waitForIdle()
 
-        val firstHandle = composeRule.onNodeWithTag("site-drag-myanimelist")
+        val firstHandle = composeRule.onNodeWithTag("site-drag-myanimelist", useUnmergedTree = true)
         firstHandle.performTouchInput {
             down(center)
             moveBy(Offset(0f, 180f), delayMillis = 200)
