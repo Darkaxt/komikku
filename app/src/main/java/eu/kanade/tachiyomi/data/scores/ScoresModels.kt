@@ -143,7 +143,7 @@ data class ScoreSearchResult(
 
 data class MatchRequestItem(
     val ref: String,
-    val title: String,
+    val title: String? = null,
     val author: String? = null,
     val ids: ScoreIds? = null,
 )
@@ -168,6 +168,13 @@ data class ScoreQuery(
     val ids: ScoreIds? = null,
     val suppressed: Boolean = false,
 )
+
+data class ScoreServer(
+    val address: String,
+    val apiKey: String,
+) {
+    override fun toString(): String = "ScoreServer(address=$address)"
+}
 
 data class RatedCoverModel(
     val ratedUrl: String,

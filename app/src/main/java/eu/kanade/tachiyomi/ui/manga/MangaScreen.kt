@@ -63,7 +63,6 @@ import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
-import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isLocalOrStub
@@ -271,14 +270,13 @@ class MangaScreen(
             (successState.source.isEhBasedSource() && isHentaiEnabled)
 
         val scoresPrefs = screenModel.scoresPreferences
-        val scoresServerAddress by scoresPrefs.serverAddress.collectPrefAsState()
-        val scoresApiKey by scoresPrefs.apiKey.collectPrefAsState()
+        val scoresServer by remember(scoresPrefs) {
+            scoresPrefs.serverChanges()
+        }.collectAsStateWithLifecycle(initialValue = scoresPrefs.server())
         val scoresEnabled by scoresPrefs.enabled.collectPrefAsState()
         val scoresShowOnTitlePage by scoresPrefs.showOnTitlePage.collectPrefAsState()
         val scoresSitesConfig by scoresPrefs.sitesConfig.collectPrefAsState()
-        val scoresServerConfigured = remember(scoresServerAddress, scoresApiKey) {
-            ScoresClient.normalizeAddress(scoresServerAddress) != null && scoresApiKey.isNotBlank()
-        }
+        val scoresServerConfigured = scoresServer != null
         val scoreEnabledSites = remember(scoresSitesConfig) {
             scoresPrefs.getEnabledSites()
         }

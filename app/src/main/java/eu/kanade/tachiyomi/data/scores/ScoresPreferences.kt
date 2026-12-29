@@ -1,11 +1,16 @@
 package eu.kanade.tachiyomi.data.scores
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 
 class ScoresPreferences(
     preferenceStore: PreferenceStore,
 ) {
+    private val serverLock = Any()
+
     val serverAddress: Preference<String> = preferenceStore.getString(
         Preference.privateKey("scores_server_address"),
         "",
@@ -13,6 +18,11 @@ class ScoresPreferences(
 
     val apiKey: Preference<String> = preferenceStore.getString(
         Preference.privateKey("scores_api_key"),
+        "",
+    )
+
+    val confirmedServer: Preference<String> = preferenceStore.getString(
+        Preference.privateKey("scores_confirmed_server"),
         "",
     )
 
@@ -36,10 +46,47 @@ class ScoresPreferences(
     // Non-private preference so user links and "no scores" choices are included in normal backups.
     val overrides: Preference<String> = preferenceStore.getString("scores_overrides", "")
 
-    fun isConfigured(): Boolean =
-        ScoresClient.normalizeAddress(serverAddress.get()) != null && apiKey.get().isNotBlank()
+    fun setServer(address: String, apiKey: String) {
+        synchronized(serverLock) {
+            val normalized = ScoresClient.normalizeAddress(address)
+            val trimmedKey = apiKey.trim()
+            // Clear confirmedServer first and write it last (even when only the key changes)
+            // so no intermediate state ever pairs an address with another server's key.
+            confirmedServer.set("")
+            serverAddress.set(normalized ?: address.trim())
+            this.apiKey.set(trimmedKey)
+            if (normalized != null && trimmedKey.isNotEmpty()) {
+                confirmedServer.set(encodeConfirmedServer(normalized, trimmedKey))
+            }
+        }
+    }
+
+    fun server(): ScoreServer? = synchronized(serverLock) {
+        serverFrom(serverAddress.get(), apiKey.get(), confirmedServer.get())
+    }
+
+    fun serverChanges(): Flow<ScoreServer?> = combine(
+        serverAddress.changes(),
+        apiKey.changes(),
+        confirmedServer.changes(),
+    ) { address, key, confirmed ->
+        serverFrom(address, key, confirmed)
+    }.distinctUntilChanged()
+
+    fun isConfigured(): Boolean = server() != null
 
     fun isActive(): Boolean = isConfigured() && enabled.get()
+
+    private fun serverFrom(address: String, key: String, confirmed: String): ScoreServer? {
+        val normalized = ScoresClient.normalizeAddress(address) ?: return null
+        val trimmedKey = key.trim()
+        if (trimmedKey.isEmpty()) return null
+        if (confirmed != encodeConfirmedServer(normalized, trimmedKey)) return null
+        return ScoreServer(address = normalized, apiKey = trimmedKey)
+    }
+
+    private fun encodeConfirmedServer(normalizedAddress: String, trimmedKey: String): String =
+        "$normalizedAddress\n$trimmedKey"
 
     fun isEnabledFor(placement: ScorePlacement): Boolean {
         if (!isActive()) return false

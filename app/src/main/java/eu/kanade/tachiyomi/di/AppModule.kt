@@ -208,11 +208,7 @@ class AppModule(val app: Application) : InjektModule {
         addSingletonFactory { LibraryUpdateStatus() }
         addSingletonFactory { ScoreOverridesStore(get()) }
         addSingletonFactory {
-            val prefs = get<ScoresPreferences>()
-            ScoresClient(
-                addressProvider = { prefs.serverAddress.get() },
-                apiKeyProvider = { prefs.apiKey.get() },
-            )
+            ScoresClient(preferences = get())
         }
         addSingletonFactory {
             ScoresDiskCache(java.io.File(app.cacheDir, "scores_cache.json"))

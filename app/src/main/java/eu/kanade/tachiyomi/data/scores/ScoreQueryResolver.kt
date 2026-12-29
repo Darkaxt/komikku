@@ -59,8 +59,8 @@ class ScoreQueryResolver(
                 return ScoreQuery(
                     key = key,
                     title = primaryTitle,
-                    fallbackTitle = fallbackTitle,
-                    author = author,
+                    fallbackTitle = null,
+                    author = null,
                     ids = ScoreIds(mangabaka = override.mangabakaId),
                 )
             }
@@ -120,7 +120,7 @@ class ScoreQueryResolver(
         return ScoreIds(
             anilist = mdMeta.anilistId?.toPositiveLong() ?: recIds.anilist,
             mal = mdMeta.myAnimeListId?.toPositiveLong() ?: recIds.mal,
-            mangaupdates = mdMeta.mangaUpdatesId?.toPositiveLong() ?: recIds.mangaupdates,
+            mangaupdates = mdMeta.mangaUpdatesId?.let(::parseMangaDexMangaUpdatesId) ?: recIds.mangaupdates,
             kitsu = mdMeta.kitsuId?.toPositiveLong() ?: recIds.kitsu,
         )
     }
@@ -149,6 +149,18 @@ class ScoreQueryResolver(
                 mal = mal,
                 mangaupdates = mu,
             )
+        }
+
+        /**
+         * Decodes a MangaDex `mu` link value. Modern MangaUpdates series IDs are base-36 strings;
+         * digits-only values are legacy sequential IDs (see MangaUpdates.searchById) and are
+         * ignored rather than sent as current numeric IDs.
+         */
+        fun parseMangaDexMangaUpdatesId(raw: String): Long? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.all(Char::isDigit)) return null
+            if (!trimmed.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' }) return null
+            return trimmed.lowercase().toLongOrNull(36)?.takeIf { it > 0L }
         }
 
         private fun String.toPositiveLong(): Long? = trim().toLongOrNull()?.takeIf { it > 0L }

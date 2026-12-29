@@ -76,16 +76,62 @@ class ScoresDiskCache(
     fun isFresh(record: CachedRecord): Boolean = (clock() - record.fetchedAt) < ttlMillis
 
     /**
-     * A remembered answer is valid for [query] only when the title and IDs match and
-     * no new/different author is now known. A question with less knowledge (no author)
-     * keeps the better answer that had an author.
+     * Whether a remembered answer may still be shown for [query] (including offline when expired,
+     * or while a compatible enriched query is re-asked).
+     *
+     * Compatible enrichment (author or matching IDs added, or a less-informed observer) keeps the
+     * known entry; contradictory IDs, another title, or a removed/changed manual link reject it.
+     */
+    fun isCompatibleWith(record: CachedRecord, query: ScoreQuery): Boolean {
+        val snap = record.query ?: return false
+        val snapManual = snap.ids?.mangabaka
+        val queryManual = query.ids?.mangabaka
+        if (snapManual != queryManual) return false
+        if (snapManual != null) return true
+
+        if (snap.title != query.title) return false
+        if (!idsCompatible(snap.ids, query.ids)) return false
+        if (snap.author != null && query.author != null && snap.author != query.author) return false
+        return true
+    }
+
+    /**
+     * A remembered answer satisfies [query] (no re-ask needed if fresh) only when it is
+     * compatible and already has all the knowledge [query] carries.
      */
     fun isSatisfiedBy(record: CachedRecord, query: ScoreQuery): Boolean {
+        if (!isCompatibleWith(record, query)) return false
         val snap = record.query ?: return false
-        if (snap.title != query.title) return false
-        if (snap.ids != query.ids) return false
+        if (query.ids?.mangabaka != null) return true
+        val queryIds = query.ids?.takeUnless { it.isEmpty() }
+        val snapIds = snap.ids?.takeUnless { it.isEmpty() }
+        if (queryIds != null && snapIds != queryIds) return false
         if (query.author != null && snap.author != query.author) return false
         return true
+    }
+
+    private fun idsCompatible(snap: ScoreIds?, query: ScoreIds?): Boolean {
+        val s = snap?.takeUnless { it.isEmpty() }
+        val q = query?.takeUnless { it.isEmpty() }
+        if (s == null || q == null) return true
+
+        // Any ID present in both must agree.
+        if (s.anilist != null && q.anilist != null && s.anilist != q.anilist) return false
+        if (s.mal != null && q.mal != null && s.mal != q.mal) return false
+        if (s.mangaupdates != null && q.mangaupdates != null && s.mangaupdates != q.mangaupdates) return false
+        if (s.kitsu != null && q.kitsu != null && s.kitsu != q.kitsu) return false
+
+        // One side must be a subset of the other (enrichment or less-informed observer),
+        // not two disjoint non-empty ID sets (e.g. switched from an AniList tracker to a different MAL tracker).
+        val sSubsetOfQ = (s.anilist == null || q.anilist == s.anilist) &&
+            (s.mal == null || q.mal == s.mal) &&
+            (s.mangaupdates == null || q.mangaupdates == s.mangaupdates) &&
+            (s.kitsu == null || q.kitsu == s.kitsu)
+        val qSubsetOfS = (q.anilist == null || s.anilist == q.anilist) &&
+            (q.mal == null || s.mal == q.mal) &&
+            (q.mangaupdates == null || s.mangaupdates == q.mangaupdates) &&
+            (q.kitsu == null || s.kitsu == q.kitsu)
+        return sSubsetOfQ || qSubsetOfS
     }
 
     fun put(key: String, entry: ScoreEntry, query: ScoreQuery? = null) {
