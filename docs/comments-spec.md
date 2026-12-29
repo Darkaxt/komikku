@@ -1,6 +1,6 @@
 # Comments and reviews: specification
 
-Komikku Byparr shows what readers say about a title and about a chapter: from the original site where it has comments, otherwise from the most relevant site, translated on the device. The user's own server, Manga Scores, collects them; it already knows which entry of which site a title is ([scores](scores-spec.md)).
+Komikku Byparr shows what readers say about a title and about a chapter: from the original site where it has comments, otherwise from the most relevant site, translated on the fly. The user's own server, Manga Scores, collects and translates them; it already knows which entry of which site a title is ([scores](scores-spec.md)).
 
 ## Request (the owner's words, 2026-12-29)
 
@@ -18,7 +18,7 @@ Komikku Byparr shows what readers say about a title and about a chapter: from th
 | 2026-12-28 | "potential battery saving gains without affecting the overall sync and performance" | Nothing is asked before it is wanted; no background work |
 | 2026-12-29 | "that way I can discern relevant from slop" | Best comments first, with likes and the score the writer gave |
 | 2026-12-29 | "that is not easy to see" | Visible on the title page without searching a menu |
-| 2026-12-29 | "I have a server on oracle and a minipc, so build a custom web server wouldn't cost that much and we could implement a proper infra" | The server does the collecting |
+| 2026-12-29 | "I have a server on oracle and a minipc, so build a custom web server wouldn't cost that much and we could implement a proper infra" | The server collects and translates |
 
 ## Sites
 
@@ -47,7 +47,7 @@ Not readable, so not included:
 | Lezhin, Shonen Jump+, Comikey, INKR, Pocket Comics, GlobalComix | No comment address found |
 | Comment boxes of scanlation sites | Each its own system, often Disqus, which needs a key |
 
-A site can be added on the server alone; the app shows sites it doesn't know by the name the server sends.
+A site can be added on the server alone: the app takes its list of sites from the server (K7) and gives a new one the same switch, place in the order and tests as the others.
 
 ## What the sites offer
 
@@ -59,7 +59,7 @@ A site can be added on the server alone; the app shows sites it doesn't know by 
 | Spoilers hidden until tapped | C3 |
 | Best and newest order | C2, where the site has it |
 | Replies | C2 |
-| Number of comments | C1, C4 |
+| Number of comments | C1, C4; where a site gives none, none is shown |
 | More pages | C2 |
 | Pictures and stickers inside a comment | C3, as a mark that opens the site |
 | Profile pictures | Not shown: the server would have to pass on strangers' pictures; the name identifies the writer |
@@ -73,7 +73,7 @@ A site can be added on the server alone; the app shows sites it doesn't know by 
 | Main switch that keeps the choices | C6 |
 | A switch per place | C6 |
 | Each site on or off, and their order | C6 |
-| Matching by link, ids, title and author; correction by hand; "no match" | The same match; a correction changes both (K2) |
+| Matching by link, ids, title and author; correction by hand; "no match" | The same match; a correction or "no scores" changes both (K2) |
 | Remembered answers, one question per title, a pause when the server is away | C5 |
 | Row on the title page, entry in its menu, phone and tablet | C1 |
 | Backup and sync of settings, private address | C6 |
@@ -91,7 +91,8 @@ A site can be added on the server alone; the app shows sites it doesn't know by 
 | End of a chapter: between chapters and after the last one, paged readers in each direction and the long strip | C4 |
 | Reader's menu bar, any time while reading | C4 |
 | Chapter picked on the comments page | C2, instead of one more entry in the actions for selected chapters, which act on many at once |
-| Local titles | As for the scores: matched by title |
+| Merged titles | Title page: the merged title's own match. Chapter: the site and address of the title the chapter really comes from, not of the merged one (K3, C4) |
+| Local titles | Title: as for the scores, matched by title. Chapter: by K3, usually none |
 | Downloaded chapters read without a connection | C5: what is remembered, otherwise one line of text |
 | Covers in Browse, search, feeds, library | Not applicable: a comment can't be read on a cover; the scores are there |
 | E-Hentai galleries | Not applicable: the request is about manga, manhwa, webtoons and comics, as with the scores; galleries are not in the data that names a title's sites, and a login to that site must not reach the server |
@@ -99,27 +100,41 @@ A site can be added on the server alone; the app shows sites it doesn't know by 
 
 ## The server
 
-**K1 Which sites.** For a title the server knows, it takes the ids of AniList, MyAnimeList, MangaUpdates and Kitsu from its data and the links to WEBTOON and Tapas that MangaBaka lists. The address of the title or chapter in the app gives the ids directly for WEBTOON, Tapas and MangaDex. Without either, it searches WEBTOON, Tapas and MangaDex for the title and takes a result only if the normalized title is equal (rules of V5) and, where the site names an author who is known, the author too. What was found, and that nothing was found, is remembered.
+**K1 Which sites.** For a title the server knows, it takes the ids of AniList, MyAnimeList, MangaUpdates and Kitsu from its data and the links to WEBTOON and Tapas that MangaBaka lists. The app gives the ids of WEBTOON, Tapas and MangaDex when the title is read there. Without either, the server searches WEBTOON, Tapas and MangaDex for the title and takes a result only if the normalized title is equal (rules of V5) and, where the site names an author who is known, the author too. What was found, and that nothing was found, is remembered. Links and ids only choose which entry is asked for: every question goes to a fixed address of that site, built from checked ids, and a redirect to another host is not followed.
 
-**K2 Same title.** Matching is that of the scores, including the user's correction, which the app sends as an id. A title marked "no scores" in the app gets comments only from the site it is read from.
+**K2 Same title.** The app says which of three modes applies, because they look alike without it: `auto` (matching of the scores), `linked` (the entry the user or a tracking service names), `source_only` (the user said "no scores for this title": only the site it is read from, no search, no other site). In `source_only` without a supported site the app asks nothing.
 
-**K3 Same chapter.** Read from WEBTOON, Tapas or MangaDex, the chapter's address names it. For another source the server compares the chapter's number with the numbers in the site's list of episodes, together with the season when both name one. If not exactly one episode fits, there are no comments for that chapter; it never guesses.
+**K3 Same chapter.** Read from WEBTOON, Tapas or MangaDex, the chapter's own ids name it. In a merged title these are the ids of the title the chapter comes from. For a chapter from another source an equal number is not enough, since one side may count a prologue or start again with each season. The server takes an episode only if
 
-**K4 Order.** First the site the title is read from; then the original's official sites, in the app's language, then English, then any other; then the other sites in the user's order. A site with fewer than three comments goes behind those with more, but isn't dropped. Every site with comments is in the answer; the first is what the title page shows.
+- its title, without number and season, is distinctive, occurs once in the site's list and equals the chapter's title; or
+- both lists plainly count alike: both start at 1, without gaps, doubles, half numbers, seasons, prologues or side stories up to that chapter, and the number occurs once.
 
-**K5 Asking the sites.** Only for a title or chapter somebody opens; no crawling. An honest User-Agent. Each site has its own rate limit, below its published one, its own pause after refusals or errors, and its own state in `/health`. One question at a time for the same thing. Answers are kept: a title's six hours, a chapter's one hour while the chapter is younger than a week, otherwise a day; older ones for up to 30 days are shown when the site fails. The store has a fixed size and can be deleted. A site that is slow or broken doesn't hold up the others: the answer comes after at most eight seconds with what is there and names the sites still open.
+Otherwise there are no comments for that chapter, and the answer says so. It never falls back to the title's comments or another chapter's. The episode's own name on the site is always shown, so a wrong one can be recognized.
+
+**K4 Order.** Sites the user switched off are neither asked nor returned; a switch counts for a site in all its languages. The rest: first the site the title is read from; then official sites (WEBTOON, Tapas), the edition in the target language first, then English, then the others by number of comments; then the remaining sites in the user's order. Within that order, groups with at least three comments go before those with fewer; where a site gives no number, the comments received count. Every group is in the answer; the first is what the title page shows.
+
+**K5 Asking the sites.** Only for a title or chapter somebody opens; no crawling. An honest User-Agent. Each site has its own rate limit, below its published one, its own pause after refusals or errors, and its own state in `/health`. One question at a time for the same thing. Answers are kept: a title's six hours, a chapter's one hour while the chapter is younger than a week, otherwise a day; older ones for up to 30 days are shown when the site fails. The store has a fixed size and can be deleted. A site that is slow or broken doesn't hold up the others: the answer comes after at most five seconds with what is there and names the sites still open (the app waits eight, so the rest is left for the way), and the open questions go on and are remembered.
 
 **K6 Text.** Each site's HTML, Markdown or BBCode becomes one small format: paragraphs, bold, italics, quotes, links (http and https only), spoilers, a mark for a picture. Deleted and blocked comments are left out. Lengths, number of replies and nesting are limited. The language is the site's own statement, otherwise empty.
 
-**K7 Calls.** Behind the key, like the others:
+**K7 Calls.** Behind the key, like the others. The bodies below are the interface of both stages: a set of example questions and answers lives in the server's repository, its tests produce them, and the app's tests read the same files.
 
-- `POST /comments`: `{ref, id?, title, author?, ids?, source_url?, chapter_url?, chapter?, season?, sites?, languages}`; without `chapter` or `chapter_url` it is about the title. Answer: `{groups: [{site, name, scope: "title"|"chapter", label, language, count|null, url, orders, items, next|null}], pending: [site]}` with up to ten comments per group.
-- `POST /comments/page`: `{site, ref, order, cursor}` for the next page, another order or a comment's replies. `ref` and `cursor` come from an earlier answer and are checked against that site's pattern; addresses are never accepted, so the server can't be sent elsewhere.
-- A comment: `{id, author, text, language|null, created, likes|null, score|null, recommendation|null, spoiler, replies, replies_ref|null, url}`.
+- `GET /comments/sites`: `[{site, name, scopes, official, orders, default_on}]`, all sites the server has.
+- `POST /comments`: `{mode, id?, title, author?, ids?, source?, scope: "title"|"chapter", chapter?, off, order, target}`.
+  - `source`: `{site, series, edition?, chapter?}`, ids only, taken by the app from the stored address, relative or whole. Raw addresses are never sent.
+  - `chapter`: `{name, number?, list: {first, last, plain}}`, where `plain` says that the source's list counts as K3 asks.
+  - Answer: `{groups, sites}`. `sites` has one entry for every site asked: `{site, state: "ok"|"empty"|"no_chapter"|"failed"|"pending", retry_after?}`.
+  - Group: `{ref, site, name, scope, label, language|null, count|null, url, orders, order, items, next|null, fetched, fresh_until, stale}` with up to ten comments. `ref` names the site, edition and title, chapter or thread, stays the same between answers, and is checked against that site's pattern.
+- `POST /comments/page`: `{ref, order, cursor|null, parent?}`: the next page, the first page of another order (`cursor` null), or the replies to the comment `parent`. Answer: `{ref, order, parent?, items, next|null, fetched, fresh_until, stale}`. A cursor the site no longer takes answers `409`, and the app starts again at the first page.
+- `POST /comments/translate`: `{ref, ids, target, source?}`: comments the server has given out, by id, so it is no translator for other text. Answer: `{items: [{id, state: "ok"|"same"|"unsure"|"unsupported"|"failed"|"gone", from?, text?}]}`.
+- `GET /comments/languages`: the languages it can translate from and to.
+- A comment: `{id, author, text, language|null, created, likes|null, score|null, recommendation|null, spoiler, replies, url}`.
 
-Titles asked for are not logged. A server without these calls answers 404, and the app hides the comments.
+`pending`: the app asks the same question again after three seconds, at most twice, then shows what there is with "Try again". `failed` and `empty` are different lines on the page. Titles asked for are not logged. A server without these calls answers 404, and the app hides the comments until its next start.
 
-For a title, a site that only has comments per chapter gives those of its first chapter, labelled so. A later one could give the story away.
+For a title, a site that only has comments per chapter gives those of the first episode in its own list, labelled with that episode's name. A later one could give the story away.
+
+**K8 Translation.** By the server, with the open translation models of Firefox, in a second container without a way in from outside. The server already has the comments, so nothing more is given away, and the phone needs no library, no language downloads and no extra battery. The models cover every language WEBTOON has (English, Chinese, Thai, Indonesian, Spanish, French, German) and Korean and Japanese, 15 to 85 MB each. A pair without English goes through English. A model is fetched from Mozilla once, when first needed, checked against its published hash and kept; the number in memory is limited. The site's own language counts, otherwise it is recognized; below a set certainty the answer is `unsure`. Only the text between marks is translated: links, names of the marks and spoiler covers stay. Finished translations are kept with the comment. Limits: 512 MB for the server as now, 1.5 GB and two processor cores for the translator, a time limit per question; translation that is slow or broken never delays or empties the comments. Its state is in `/health`.
 
 ## The app
 
@@ -129,15 +144,15 @@ For a title, a site that only has comments per chapter gives those of its first 
 
 **C3 A comment.** Name, date, likes, the score or recommendation given, and the text in the app's fonts and colours. Long reviews are folded after about twelve lines. Spoilers stay covered until tapped and a screen reader announces them as hidden; a comment marked as spoiler as a whole is covered as a whole, also on the title page and at the end of a chapter.
 
-**C4 While reading.** On the page between chapters and after the last one, a button "Comments" for the chapter just finished, with the number once known. In the reader's bar a button for the current chapter. Both open the same page as a sheet over the reader; closing it returns to the same place. The question is asked when the page between chapters is shown or the button is tapped, never while turning pages. No message, no sound, no shift of the page. The bar's button can be hidden like the others there.
+**C4 While reading.** On the page between chapters and after the last one, a button "Comments" for the chapter just finished, with the number once known; going backwards there is none. The question is asked when that page is really in view, not when the reader prepares it ahead, and never while turning pages. Where the reader is set to go from chapter to chapter without such a page, it stays so, and the button in the reader's bar is the way in. The bar's button is for the chapter whose page is in view and can be hidden like the others there. Both open the same page as a sheet over the reader; closing it, turning the device or losing the connection keeps chapter and page. Chapter and title are those of the source the chapter comes from, also in merged titles. A chapter without a match says "No comments found for this chapter" and offers the title's comments, named as such. No message, no sound, no shift of the page.
 
-**C5 Asking.** Answers are remembered on the device within a fixed size and shown at once, then refreshed when older than the server's times. The rules of the scores apply: no question twice at a time, a pause when the server doesn't answer, nothing on the main thread, nothing asked with comments off or without a server.
+**C5 Asking.** Answers are remembered on the device within a fixed size and shown at once, then refreshed after their `fresh_until`. What is remembered, open or late belongs to server, mode, entry, source, scope, sites and target language together: after a correction, "no scores", "back to automatic", a restored backup or another server, an older answer is neither shown nor stored. The rules of the scores apply: no question twice at a time, a pause when the server doesn't answer, nothing on the main thread, nothing asked with comments off or without a server.
 
-**C6 Settings.** Settings > Appearance > Scores and comments (one page, one server): "Show comments", and below it title page and reader separately, each site with a switch and their order, and translation: automatic or on tap, target language (the app's by default), "Download languages on Wi-Fi only", and the downloaded languages with their size and "Delete". The switch keeps the choices. Changes apply without a restart. Kept in backup and sync like the other settings. The settings search finds "comments", "reviews" and "translate".
+**C6 Settings.** Settings > Appearance > Scores and comments (one page, one server): "Show comments", and below it title page and reader separately; each site with a switch, and their order; "Translate comments": automatically, on tap, or never; the target language, the app's by default. The list of sites comes from the server when the page opens or comments are first asked for, and is remembered; a site the server adds later appears there before any title has comments from it, at the end of the order and on or off as the server says. Choices for a site the server no longer names are kept. The main switch keeps the choices. Changes apply without a restart. Kept in backup and sync like the other settings. The settings search finds "comments", "reviews" and "translate".
 
-**C7 Translation.** On the device, with Google ML Kit; the text is not sent anywhere. A comment in another language than the target is translated when it comes on the screen, with "Translated from Korean · Show original" below. If the site doesn't name the language, the device recognizes it; when unsure, the text stays as it is with a "Translate" button. The first comment in a new language offers the download (about 30 MB): by itself on Wi-Fi, after a tap on mobile data. Names, links and spoiler covers survive. A failure leaves the original. Finished translations are remembered with the comment. Google's library would also report usage figures to Google; its reporting service is taken out of the app, and a test of the finished manifest proves it. The privacy page names the user's own server and the language downloads from Google. Settings and README name the sites and ML Kit.
+**C7 Translation.** A comment in another language than the target is translated when it comes into view, a few at a time, with "Translated from Korean · Show original" below. With "on tap" each has a "Translate" button. When the language is unsure, the text stays as it is with "Translate", which offers a choice of the language it is in. A language the server can't translate has no button. The original is shown until the translation is there, and stays if it fails. A covered spoiler is not translated, read out or shown in a preview before it is tapped. Settings and README name the sites and the origin of the models; the privacy page says what goes to the user's own server: title, author and ids. The phone asks no one else for comments or translations.
 
-**C8 Maintainable.** As S11 of the scores: own files, small calls between `KMK -->` and `KMK <--`, no database migration. Other users of the public app see nothing until they enter a server. The app may grow by at most 15 MB per processor type (Google's two libraries hold about 7 MB for each); more needs a separate decision.
+**C8 Maintainable.** As S11 of the scores: own files, small calls between `KMK -->` and `KMK <--`, no database migration. Other users of the public app see nothing until they enter a server. No new library.
 
 ## Plan
 
@@ -145,9 +160,9 @@ Status is in this repository's issues.
 
 | Stage | Covers | Verification |
 | --- | --- | --- |
-| A. Server | K1 to K7 | First: MangaBaka's nightly file is checked for the links; if it lacks them, they are read with the title (V1's refresh). Unit tests with recorded answers of each site, and broken ones; the first chapter, a season, a missing and a doubled number; equal titles by different authors; a slow and a failing site beside good ones; addresses in `ref` and `cursor`. Then, installed, 24 known titles from outside, each site at least twice |
-| B. App | C1 to C8; needs K7 | Unit tests with a fake server and a fake translator; pictures of the title page, the comments page, the sheet and the page between chapters: phone and tablet, light and dark, large text, right to left, each empty and error state; pictures with comments off are unchanged; size of the APKs |
-| C. Release | all | Every row of the tables above compared with the finished app; audits; signed build checked as RELEASE.md says; the owner validates it on his device |
+| A. Server | K1 to K8 | First, before the sites are written: the translator runs on the server's kind of processor within its limits, with ten real comments per language read over; the example questions and answers of K7 are written. Then unit tests with recorded answers of each site, and broken ones. Chapters: equal number after a prologue, season that starts again, half and doubled numbers, no number, merged titles. Matching: equal titles by different authors, each mode, redirects and links to other hosts. Answers: two editions of a site, one page with two orders, replies, a slow beside a good site, all failed, stale, a cursor that ran out. Then audited, installed, and asked from outside: 24 known titles, each site at least twice, each language |
+| B. App | C1 to C8; needs K7 | Unit tests with the example answers and a fake server: automatic, corrected, suppressed and automatic again, with late answers, sync and restore; relative and whole addresses; a site first seen in the settings, switched off, moved, restored; pending, failed, empty, offline, 404. Reader, run on the build machine with the questions recorded: three paged and two strip modes, prepared but not seen, no page between chapters, forwards, backwards, last chapter, merged title, bar button hidden, each place switched off, closing and turning with an open question, page unchanged after. Pictures of the title page, the comments page, the sheet and the page between chapters: phone and tablet, light and dark, large text, right to left, each empty and error state; pictures with comments off are unchanged |
+| C. Release | all | The app's own decoder reads real answers of the installed server; every row of the tables above compared with the finished app; audit; signed build checked as RELEASE.md says; the owner validates it on his device |
 
 Between the stages: K7 is the interface. The server is audited and installed before the app is released, and an app without that server version hides the comments.
 
@@ -156,5 +171,5 @@ Between the stages: K7 is the interface. The server is audited and installed bef
 1. A chapter numbered differently at the source than on the official site: no comments rather than the wrong chapter's.
 2. A best comment that gives the story away on the title page or at the end of a chapter.
 3. One site changes its page: that site goes quiet and shows in `/health`, the rest works.
-4. Leaving the reader or turning the device while comments load or a language downloads.
+4. Leaving the reader or turning the device while comments or translations load.
 5. Text in several languages in one list, right to left included.
