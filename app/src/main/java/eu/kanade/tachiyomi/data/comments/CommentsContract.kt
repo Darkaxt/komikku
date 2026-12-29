@@ -206,7 +206,7 @@ interface CommentsRepository {
     /** Asks for the sites and languages: when the settings page opens, and by itself before comments are first asked. */
     suspend fun refreshSites()
 
-    /** False while comments, the scores or this place are off, without a server, and for a server without the calls. */
+    /** False while comments or this place are off, without a server, and for a server without the calls. */
     fun isShown(place: CommentsPlace): Flow<Boolean>
 
     /**
@@ -215,8 +215,8 @@ interface CommentsRepository {
      */
     fun observe(subject: CommentsSubject): Flow<CommentsState>
 
-    /** For "Try again" and pulling down. */
-    suspend fun refresh(subject: CommentsSubject)
+    /** For "Try again" and pulling down. Returns when the question has ended: true when the server answered. */
+    suspend fun refresh(subject: CommentsSubject): Boolean
 
     /** The next page ([cursor]), the first page of another order (no [cursor]) or the replies to [parent]. */
     suspend fun page(

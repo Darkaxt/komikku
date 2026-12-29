@@ -9,6 +9,7 @@ import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.core.security.PrivacyPreferences
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
+import eu.kanade.tachiyomi.data.comments.CommentsPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.network.NetworkPreferences
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
@@ -91,6 +92,9 @@ class PreferenceModule(val app: Application) : InjektModule {
         // KMK -->
         addSingletonFactory {
             ScoresPreferences(get())
+        }
+        addSingletonFactory {
+            CommentsPreferences(get())
         }
         // KMK <--
     }
