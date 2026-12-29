@@ -25,7 +25,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -46,6 +49,11 @@ import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -57,6 +65,8 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Draws title page rows, dialog states, and real SettingsScoresScreen states into build/score-pictures. */
 @RunWith(RobolectricTestRunner::class)
@@ -212,6 +222,184 @@ class ScoresPagesRenderTest {
     }
 
     @Test
+    fun switchingServerClearsKeyAndNotationOnlyKeepsIt() {
+        val env = ScoreTestEnvironment()
+        val prefs = env.preferences
+        prefs.setServer("https://first.example.org", "first-key")
+        prefs.server()?.address shouldBe "https://first.example.org"
+        prefs.server()?.apiKey shouldBe "first-key"
+
+        // Notation-only change (spaces + trailing slash) keeps the key
+        applyServerAddressChange(prefs, "  https://first.example.org/  ") shouldBe true
+        prefs.server()?.address shouldBe "https://first.example.org"
+        prefs.server()?.apiKey shouldBe "first-key"
+
+        // Switching to a different server clears the key so it is never sent to the new host
+        applyServerAddressChange(prefs, "https://second.example.org") shouldBe true
+        prefs.serverAddress.get() shouldBe "https://second.example.org"
+        prefs.apiKey.get() shouldBe ""
+        prefs.server() shouldBe null
+
+        // Entering the new key completes the pair
+        prefs.setServer("https://second.example.org", "second-key")
+        prefs.server()?.address shouldBe "https://second.example.org"
+        prefs.server()?.apiKey shouldBe "second-key"
+
+        // Clearing the address clears the key too
+        applyServerAddressChange(prefs, "   ") shouldBe true
+        prefs.serverAddress.get() shouldBe ""
+        prefs.apiKey.get() shouldBe ""
+        prefs.server() shouldBe null
+    }
+
+    @Test
+    fun switchingServerInRealSettingsCancelsInFlightTestAndBlocksRequestsToNewServerUntilKeyIsSet() {
+        val testStarted = CountDownLatch(1)
+        val releaseTest = CountDownLatch(1)
+        val serverA = MockWebServer()
+        serverA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.target.contains("isValid")) {
+                    testStarted.countDown()
+                    releaseTest.await(5, TimeUnit.SECONDS)
+                    return MockResponse.Builder().code(200).body("""{"valid":true}""").build()
+                }
+                return MockResponse.Builder().code(200).body("{}").build()
+            }
+        }
+        val serverB = MockWebServer()
+        serverA.start()
+        serverB.start()
+        try {
+            val urlA = serverA.url("").toString().trimEnd('/')
+            val urlB = serverB.url("").toString().trimEnd('/')
+            val env = ScoreTestEnvironment()
+            val prefs = env.preferences
+            prefs.setServer(urlA, "key-a")
+            prefs.enabled.set(true)
+
+            val overrides = ScoreOverridesStore(prefs)
+            val cacheDir = Files.createTempDirectory("scores-switch-test").toFile().apply { deleteOnExit() }
+            val repo = ScoresRepository(
+                preferences = prefs,
+                client = ScoresClient(preferences = prefs),
+                diskCache = ScoresDiskCache(cacheDir),
+                queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+                overrides = overrides,
+            )
+            Injekt.addSingleton<ScoresPreferences>(prefs)
+            Injekt.addSingleton<ScoresRepository>(repo)
+
+            composeRule.setContent {
+                RenderWrapper(widthDp = 380, heightDp = 1900) {
+                    Box {
+                        Navigator(SettingsScoresScreen)
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            // Sample cover for A was requested
+            env.askedCovers.any { it.toString().startsWith(urlA) } shouldBe true
+            env.askedCovers.clear()
+
+            // Start "Test connection" against A (delayed)
+            composeRule.onNodeWithText("Test connection").performClick()
+            testStarted.await(5, TimeUnit.SECONDS) shouldBe true
+
+            // Switch address to B while A's test is still in flight
+            applyServerAddressChange(prefs, urlB) shouldBe true
+            composeRule.waitForIdle()
+
+            // Release A's delayed test response
+            releaseTest.countDown()
+            composeRule.waitForIdle()
+
+            // Delayed success from A must NOT appear, B must receive zero requests, and key row must say "Not set"
+            composeRule.onAllNodesWithText("Connected to the scores server.").fetchSemanticsNodes().isEmpty() shouldBe true
+            serverB.requestCount shouldBe 0
+            env.askedCovers.none { it.toString().startsWith(urlB) } shouldBe true
+            composeRule.onAllNodesWithText("Not set").fetchSemanticsNodes().isNotEmpty() shouldBe true
+
+            // Entering B's key completes the pair and loads B's sample
+            prefs.setServer(urlB, "key-b")
+            composeRule.waitForIdle()
+            prefs.server()?.address shouldBe urlB
+            prefs.server()?.apiKey shouldBe "key-b"
+            env.askedCovers.any { it.toString().startsWith(urlB) } shouldBe true
+        } finally {
+            releaseTest.countDown()
+            serverA.close()
+            serverB.close()
+        }
+    }
+
+    @Test
+    fun dialogAndSearchHandleDuplicateIdsAndNonFiniteScoresThroughRealClient() {
+        val server = MockWebServer()
+        server.start()
+        val searchResults = try {
+            val baseUrl = server.url("").toString().trimEnd('/')
+            server.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .body(
+                        """
+                        {
+                          "search": [
+                            {"id": 42, "title": "First Copy", "year": 2021, "type": "manga", "score": "NaN"},
+                            {"id": 42, "title": "Duplicate Copy", "year": 2021, "type": "manga", "score": 85.0},
+                            {"id": 43, "title": "Second Entry", "year": 2022, "type": "manhwa", "score": 90.2}
+                          ],
+                          "total": 3
+                        }
+                        """.trimIndent(),
+                    )
+                    .build(),
+            )
+            val client = ScoresClient(addressProvider = { baseUrl }, apiKeyProvider = { "k" })
+            runBlocking { client.search("test") }
+        } finally {
+            server.close()
+        }
+
+        // Render both search list (from real client) and detail view with non-finite score without throwing
+        var mode by mutableStateOf(ScoresDialogMode.SEARCH)
+        composeRule.setContent {
+            RenderWrapper(widthDp = 380) {
+                ScoresDialogContent(
+                    state = ScoresDialogUiState(
+                        mode = mode,
+                        detailState = ScoresDetailState.Matched(
+                            ScoreEntry(
+                                status = ScoreStatus.MATCHED,
+                                id = 42L,
+                                title = "Non-finite score",
+                                score = Double.NaN,
+                                ratings = allSixRatings.take(1),
+                            ),
+                        ),
+                        searchQuery = "test",
+                        searchState = ScoresSearchState.Results(searchResults),
+                    ),
+                    coverModelProvider = { _, _, _ -> null },
+                    onOpenUrl = {},
+                    onTryAgain = {},
+                    onChooseAnother = {},
+                    onNoScores = {},
+                    onBackToAutomatic = {},
+                    onSearchQueryChange = {},
+                    onSubmitSearch = {},
+                    onSelectSearchResult = {},
+                    onCloseSearch = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        mode = ScoresDialogMode.DETAIL
+        composeRule.waitForIdle()
+    }
+
+    @Test
     fun renderTitlePageRows() {
         val shots = buildList<Pair<String, @Composable () -> Unit>> {
             for (count in listOf(1, 3, 6)) {
@@ -350,7 +538,7 @@ class ScoresPagesRenderTest {
         val cacheDir = Files.createTempDirectory("scores-settings-render").toFile().apply { deleteOnExit() }
         val repo = ScoresRepository(
             preferences = prefs,
-            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            client = ScoresClient(preferences = prefs),
             diskCache = ScoresDiskCache(cacheDir),
             queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
             overrides = overrides,
@@ -384,9 +572,19 @@ class ScoresPagesRenderTest {
         shoot("pages-settings-server-on") {
             dark = false
             fontScale = 1f
+            widthDp = 380
             heightDp = 1900
-            prefs.serverAddress.set("https://scores.example.org")
-            prefs.apiKey.set("key")
+            prefs.setServer("https://scores.example.org", "key")
+            prefs.enabled.set(true)
+            prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
+        }
+
+        shoot("pages-settings-address-no-key") {
+            dark = false
+            fontScale = 1f
+            widthDp = 380
+            heightDp = 1900
+            prefs.setServer("https://scores.example.org", "")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }
@@ -394,9 +592,9 @@ class ScoresPagesRenderTest {
         shoot("pages-settings-server-off") {
             dark = false
             fontScale = 1f
+            widthDp = 380
             heightDp = 1900
-            prefs.serverAddress.set("https://scores.example.org")
-            prefs.apiKey.set("key")
+            prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(false)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }
@@ -404,9 +602,9 @@ class ScoresPagesRenderTest {
         shoot("pages-settings-no-server") {
             dark = false
             fontScale = 1f
+            widthDp = 380
             heightDp = 1900
-            prefs.serverAddress.set("")
-            prefs.apiKey.set("")
+            prefs.setServer("", "")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }
@@ -414,9 +612,9 @@ class ScoresPagesRenderTest {
         shoot("pages-settings-http-warning") {
             dark = false
             fontScale = 1f
+            widthDp = 380
             heightDp = 1900
-            prefs.serverAddress.set("http://scores.example.org")
-            prefs.apiKey.set("key")
+            prefs.setServer("http://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }
@@ -424,9 +622,9 @@ class ScoresPagesRenderTest {
         shoot("pages-settings-source-picture") {
             dark = false
             fontScale = 1f
+            widthDp = 380
             heightDp = 1950
-            prefs.serverAddress.set("https://scores.example.org")
-            prefs.apiKey.set("key")
+            prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.SOURCE.id)
         }
@@ -436,8 +634,7 @@ class ScoresPagesRenderTest {
             fontScale = 1.5f
             widthDp = 360
             heightDp = 2300
-            prefs.serverAddress.set("https://scores.example.org")
-            prefs.apiKey.set("key")
+            prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }
@@ -447,8 +644,7 @@ class ScoresPagesRenderTest {
             fontScale = 1f
             widthDp = 380
             heightDp = 1900
-            prefs.serverAddress.set("https://scores.example.org")
-            prefs.apiKey.set("key")
+            prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }

@@ -295,7 +295,7 @@ private fun MatchedEntryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            entry.score?.let { combined ->
+            entry.score?.takeIf { it.isFinite() }?.let { combined ->
                 Text(
                     text = stringResource(KMR.strings.scores_combined_score, "${combined.roundToInt()}%"),
                     style = MaterialTheme.typography.bodyMedium,
