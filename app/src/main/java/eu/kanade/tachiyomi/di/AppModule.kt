@@ -31,6 +31,7 @@ import eu.kanade.tachiyomi.data.comments.CommentsDiskCache
 import eu.kanade.tachiyomi.data.comments.CommentsPickedStore
 import eu.kanade.tachiyomi.data.comments.CommentsRepository
 import eu.kanade.tachiyomi.data.comments.CommentsRepositoryImpl
+import eu.kanade.tachiyomi.data.comments.CommentsSourceParser
 import eu.kanade.tachiyomi.data.scores.RatedCoverFreshness
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
@@ -247,6 +248,7 @@ class AppModule(val app: Application) : InjektModule {
             CommentsPickedStore(get())
         }
         addSingletonFactory<CommentsRepository> {
+            val sourceManager: SourceManager = get()
             CommentsRepositoryImpl(
                 scoresPreferences = get(),
                 preferences = get(),
@@ -255,6 +257,7 @@ class AppModule(val app: Application) : InjektModule {
                 queryResolver = get(),
                 overrides = get(),
                 pickedStore = get(),
+                sourceBaseUrl = { id -> CommentsSourceParser.sourceBaseUrl(sourceManager, id) },
                 networkOnline = app.networkStateFlow().map { it.isOnline },
             )
         }

@@ -12,8 +12,10 @@ import kotlin.math.floor
 
 /**
  * Persists user-picked episodes per title (sourceId, mangaUrl) and site in [CommentsPreferences.pickedEpisodes].
- * Keeps one pick per chapter URL and uses the nearest picked chapter with a number for other chapters,
- * computing `unbroken` from the title's sibling chapters.
+ *
+ * Each pick stores the app chapter's number (`chapterNumber`, not the episode's number) for distance
+ * calculation, and the [PickMatch] it was made under so picks from an outdated match are ignored
+ * and pruned on write without needing an in-memory override history.
  */
 class CommentsPickedStore(
     private val preferences: CommentsPreferences,
@@ -27,8 +29,9 @@ class CommentsPickedStore(
         val series: String,
         val edition: String,
         val episode: String,
-        val number: Double? = null,
+        val chapterNumber: Double? = null,
         val chapterUrl: String,
+        val match: PickMatch = PickMatch(CommentQueryMode.AUTO.id),
     )
 
     val changes: Flow<Unit>
@@ -37,109 +40,141 @@ class CommentsPickedStore(
     fun pick(
         sourceId: Long,
         mangaUrl: String,
+        match: PickMatch,
         from: PickFrom,
-        chapterUrl: String,
+        chapter: DomainChapter,
         episode: Episode,
     ) {
         val titleKey = ScoreKey(sourceId, mangaUrl).serialize()
+        val chNum = chapter.chapterNumber.takeIf { chapter.isRecognizedNumber }
         update { root ->
             val bySite = root.getOrPut(titleKey) { LinkedHashMap() }
+            // Drop picks made under another match for this title
+            pruneOtherMatches(bySite, match)
             val list = bySite.getOrPut(from.site) { ArrayList() }
-            list.removeAll { it.chapterUrl == chapterUrl }
+            list.removeAll { it.chapterUrl == chapter.url }
             list.add(
                 StoredPick(
                     site = from.site,
                     series = from.series,
                     edition = from.edition,
                     episode = episode.id,
-                    number = episode.number,
-                    chapterUrl = chapterUrl,
+                    chapterNumber = chNum,
+                    chapterUrl = chapter.url,
+                    match = match,
                 ),
             )
         }
     }
 
-    fun removePick(sourceId: Long, mangaUrl: String, site: String) {
+    fun removePick(sourceId: Long, mangaUrl: String, site: String, match: PickMatch? = null) {
         val titleKey = ScoreKey(sourceId, mangaUrl).serialize()
         update { root ->
             val bySite = root[titleKey] ?: return@update
             bySite.remove(site)
+            if (match != null) pruneOtherMatches(bySite, match)
             if (bySite.isEmpty()) root.remove(titleKey)
         }
     }
 
-    fun removeAllForTitle(sourceId: Long, mangaUrl: String) {
+    fun getForTitle(sourceId: Long, mangaUrl: String, match: PickMatch): Map<String, List<StoredPick>> {
         val titleKey = ScoreKey(sourceId, mangaUrl).serialize()
-        update { root ->
-            root.remove(titleKey)
+        val bySite = readMap()[titleKey].orEmpty()
+        if (bySite.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, List<StoredPick>>()
+        for ((site, picks) in bySite) {
+            val matching = picks.filter { it.match == match }
+            if (matching.isNotEmpty()) out[site] = matching
         }
-    }
-
-    fun getForTitle(sourceId: Long, mangaUrl: String): Map<String, List<StoredPick>> {
-        val titleKey = ScoreKey(sourceId, mangaUrl).serialize()
-        return readMap()[titleKey].orEmpty()
+        return out
     }
 
     /**
-     * Resolves the best picked episode for [chapter] among [siblings] (all chapters of the title).
-     * Exact match on `chapter.url` wins; otherwise the nearest picked chapter with a recognized number.
+     * Resolves at most one [PickedChapterPayload] per site for [chapter] among [siblings],
+     * using only picks made under [match]. Exact match on `chapter.url` wins per site;
+     * otherwise the nearest picked chapter with a recognized number for that site.
      */
-    fun resolvePick(
+    fun resolvePicks(
         sourceId: Long,
         mangaUrl: String,
+        match: PickMatch,
         chapter: DomainChapter,
         siblings: List<DomainChapter>,
-    ): PickedChapterPayload? {
-        val bySite = getForTitle(sourceId, mangaUrl)
-        if (bySite.isEmpty()) return null
+    ): List<PickedChapterPayload> {
+        val bySite = getForTitle(sourceId, mangaUrl, match)
+        if (bySite.isEmpty()) return emptyList()
 
-        // 1. Exact pick for this very chapter
+        val siblingByUrl = siblings.associateBy { it.url }
+        val results = ArrayList<PickedChapterPayload>(bySite.size)
+
         for ((_, picks) in bySite) {
-            val exact = picks.firstOrNull { it.chapterUrl == chapter.url }
-            if (exact != null) {
-                return PickedChapterPayload(
-                    site = exact.site,
-                    series = exact.series,
-                    edition = exact.edition,
-                    episode = exact.episode,
-                    number = exact.number,
-                    exact = true,
-                    unbroken = true,
-                )
-            }
+            val resolved = resolveForSite(picks, chapter, siblings, siblingByUrl)
+            if (resolved != null) results.add(resolved)
+        }
+        return results
+    }
+
+    private fun resolveForSite(
+        picks: List<StoredPick>,
+        chapter: DomainChapter,
+        siblings: List<DomainChapter>,
+        siblingByUrl: Map<String, DomainChapter>,
+    ): PickedChapterPayload? {
+        val exact = picks.firstOrNull { it.chapterUrl == chapter.url }
+        if (exact != null) {
+            val num = exact.chapterNumber ?: chapter.chapterNumber.takeIf { chapter.isRecognizedNumber }
+            return PickedChapterPayload(
+                site = exact.site,
+                series = exact.series,
+                edition = exact.edition,
+                episode = exact.episode,
+                number = num,
+                exact = true,
+                unbroken = true,
+            )
         }
 
-        // 2. Nearest pick with a recognized chapter number
         if (!chapter.isRecognizedNumber) return null
-        val siblingByUrl = siblings.associateBy { it.url }
         var bestPick: StoredPick? = null
         var bestPickedChapter: DomainChapter? = null
         var bestDistance = Double.MAX_VALUE
 
-        for ((_, picks) in bySite) {
-            for (pick in picks) {
-                val pickedCh = siblingByUrl[pick.chapterUrl] ?: continue
-                if (!pickedCh.isRecognizedNumber) continue
-                val dist = abs(chapter.chapterNumber - pickedCh.chapterNumber)
-                if (dist < bestDistance) {
-                    bestDistance = dist
-                    bestPick = pick
-                    bestPickedChapter = pickedCh
-                }
+        for (pick in picks) {
+            val pickedCh = siblingByUrl[pick.chapterUrl]
+            val pickedNum = pick.chapterNumber ?: pickedCh?.chapterNumber?.takeIf { pickedCh.isRecognizedNumber }
+            if (pickedNum == null || pickedCh == null || !pickedCh.isRecognizedNumber) continue
+            val dist = abs(chapter.chapterNumber - pickedNum)
+            if (dist < bestDistance) {
+                bestDistance = dist
+                bestPick = pick
+                bestPickedChapter = pickedCh
             }
         }
         val pick = bestPick ?: return null
         val pickedCh = bestPickedChapter ?: return null
+        val pickedNum = pick.chapterNumber ?: pickedCh.chapterNumber
         val unbroken = isUnbroken(pickedCh, chapter, siblings)
         return PickedChapterPayload(
             site = pick.site,
             series = pick.series,
             edition = pick.edition,
             episode = pick.episode,
-            number = pick.number,
+            number = pickedNum,
             exact = false,
             unbroken = unbroken,
         )
+    }
+
+    private fun pruneOtherMatches(
+        bySite: MutableMap<String, MutableList<StoredPick>>,
+        match: PickMatch,
+    ) {
+        val iter = bySite.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            entry.value.removeAll { it.match != match }
+            if (entry.value.isEmpty()) iter.remove()
+        }
     }
 
     private fun update(transform: (MutableMap<String, MutableMap<String, MutableList<StoredPick>>>) -> Unit) {
@@ -185,7 +220,6 @@ class CommentsPickedStore(
             val inRange = siblings.filter { it.isRecognizedNumber && it.chapterNumber in low..high }
             if (inRange.isEmpty()) return false
 
-            // Check no half-numbers and no duplicate numbers
             val counts = HashMap<Int, Int>()
             for (ch in inRange) {
                 if (!isWhole(ch.chapterNumber)) return false
@@ -193,13 +227,10 @@ class CommentsPickedStore(
                 counts[n] = (counts[n] ?: 0) + 1
                 if (counts[n]!! > 1) return false
             }
-
-            // Check no gaps from lowInt to highInt
             for (n in lowInt..highInt) {
                 if (n !in counts) return false
             }
 
-            // Check no season change in range
             val ordered = inRange.sortedBy { it.chapterNumber }
             var currentSeason: Int? = null
             for (ch in ordered) {

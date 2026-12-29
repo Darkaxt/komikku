@@ -1,20 +1,31 @@
 package eu.kanade.tachiyomi.data.comments
 
 import eu.kanade.tachiyomi.data.scores.ScoresDiskCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * Bounded on-device cache for comments and translations, sibling of [ScoresDiskCache].
- * Stores a SHA-256 fingerprint of the server address so it clears on server change.
+ * Bounded on-device cache for comments and translations in two separate JSON files
+ * (answers and translations), each capped by entry count and by serialized byte size (2 MB).
+ * Writes are debounced and joined; server changes flush immediately.
  */
 class CommentsDiskCache(
-    private val file: File,
+    private val commentsFile: File,
+    private val translationsFile: File = File(commentsFile.parentFile, "comments_translations.json"),
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val maxTranslations: Int = DEFAULT_MAX_TRANSLATIONS,
+    private val maxFileBytes: Int = DEFAULT_MAX_FILE_BYTES,
+    private val persistDelayMillis: Long = DEFAULT_PERSIST_DELAY_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     @Serializable
     private data class StoredSpan(
@@ -28,10 +39,7 @@ class CommentsDiskCache(
     )
 
     @Serializable
-    private data class StoredBlock(
-        val quote: Boolean,
-        val spans: List<StoredSpan>,
-    )
+    private data class StoredBlock(val quote: Boolean, val spans: List<StoredSpan>)
 
     @Serializable
     private data class StoredComment(
@@ -50,11 +58,7 @@ class CommentsDiskCache(
     )
 
     @Serializable
-    private data class StoredPickFrom(
-        val site: String,
-        val series: String,
-        val edition: String,
-    )
+    private data class StoredPickFrom(val site: String, val series: String, val edition: String)
 
     @Serializable
     private data class StoredGroup(
@@ -97,9 +101,14 @@ class CommentsDiskCache(
     )
 
     @Serializable
-    private data class CacheFile(
+    private data class CommentsFilePayload(
         val addressFingerprint: String? = null,
         val entries: Map<String, StoredRecord> = emptyMap(),
+    )
+
+    @Serializable
+    private data class TranslationsFilePayload(
+        val addressFingerprint: String? = null,
         val translations: Map<String, StoredTranslation> = emptyMap(),
     )
 
@@ -111,20 +120,33 @@ class CommentsDiskCache(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Any()
-    private var loaded = false
+    private var commentsLoaded = false
+    private var translationsLoaded = false
     private var storedFingerprint: String? = null
     private val entries = LinkedHashMap<String, StoredRecord>()
     private val translations = LinkedHashMap<String, StoredTranslation>()
+    private var commentsPersistJob: Job? = null
+    private var translationsPersistJob: Job? = null
+    private var commentsDirty = false
+    private var translationsDirty = false
 
     fun ensureServerAddress(normalizedAddress: String) {
         val fp = ScoresDiskCache.fingerprint(normalizedAddress)
         synchronized(lock) {
-            ensureLoaded()
+            ensureCommentsLoadedLocked()
+            ensureTranslationsLoadedLocked()
             if (storedFingerprint != null && storedFingerprint != fp) {
+                commentsPersistJob?.cancel()
+                translationsPersistJob?.cancel()
+                commentsPersistJob = null
+                translationsPersistJob = null
                 entries.clear()
                 translations.clear()
                 storedFingerprint = fp
-                persist()
+                commentsDirty = false
+                translationsDirty = false
+                writeCommentsFileLocked()
+                writeTranslationsFileLocked()
             } else if (storedFingerprint == null) {
                 storedFingerprint = fp
             }
@@ -132,7 +154,7 @@ class CommentsDiskCache(
     }
 
     fun get(key: String): CachedComments? = synchronized(lock) {
-        ensureLoaded()
+        ensureCommentsLoadedLocked()
         val record = entries[key] ?: return null
         entries[key] = record.copy(lastAccessedAt = clock())
         CachedComments(
@@ -151,20 +173,20 @@ class CommentsDiskCache(
         freshUntilMillis: Long,
     ) {
         synchronized(lock) {
-            ensureLoaded()
+            ensureCommentsLoadedLocked()
             entries[key] = StoredRecord(
                 groups = groups.map { it.toStored() },
                 sites = sites.map { it.toStored() },
                 freshUntilMillis = freshUntilMillis,
                 lastAccessedAt = clock(),
             )
-            evictEntries()
-            persist()
+            evictEntriesLocked()
+            scheduleCommentsPersistLocked()
         }
     }
 
     fun getTranslation(key: String): Translation.Done? = synchronized(lock) {
-        ensureLoaded()
+        ensureTranslationsLoadedLocked()
         val record = translations[key] ?: return null
         translations[key] = record.copy(lastAccessedAt = clock())
         Translation.Done(from = record.from, text = record.text.map { it.toDomain() })
@@ -172,70 +194,157 @@ class CommentsDiskCache(
 
     fun putTranslation(key: String, translation: Translation.Done) {
         synchronized(lock) {
-            ensureLoaded()
+            ensureTranslationsLoadedLocked()
             translations[key] = StoredTranslation(
                 from = translation.from,
                 text = translation.text.map { it.toStored() },
                 lastAccessedAt = clock(),
             )
-            evictTranslations()
-            persist()
+            evictTranslationsLocked()
+            scheduleTranslationsPersistLocked()
+        }
+    }
+
+    fun flush() {
+        synchronized(lock) {
+            commentsPersistJob?.cancel()
+            commentsPersistJob = null
+            translationsPersistJob?.cancel()
+            translationsPersistJob = null
+            if (commentsDirty) {
+                commentsDirty = false
+                writeCommentsFileLocked()
+            }
+            if (translationsDirty) {
+                translationsDirty = false
+                writeTranslationsFileLocked()
+            }
         }
     }
 
     fun clear() {
         synchronized(lock) {
-            loaded = true
+            commentsPersistJob?.cancel()
+            translationsPersistJob?.cancel()
+            commentsPersistJob = null
+            translationsPersistJob = null
+            commentsLoaded = true
+            translationsLoaded = true
+            commentsDirty = false
+            translationsDirty = false
             entries.clear()
             translations.clear()
             storedFingerprint = null
-            if (file.exists()) file.delete()
+            if (commentsFile.exists()) commentsFile.delete()
+            if (translationsFile.exists()) translationsFile.delete()
         }
     }
 
-    private fun ensureLoaded() {
-        if (loaded) return
-        loaded = true
-        if (!file.exists()) return
-        val raw = runCatching { file.readText() }.getOrNull() ?: return
-        val parsed = runCatching { json.decodeFromString<CacheFile>(raw) }.getOrNull() ?: return
-        storedFingerprint = parsed.addressFingerprint
-        entries.putAll(parsed.entries)
-        translations.putAll(parsed.translations)
-        evictEntries()
-        evictTranslations()
+    private fun ensureCommentsLoadedLocked() {
+        if (commentsLoaded) return
+        commentsLoaded = true
+        if (!commentsFile.exists()) return
+        val raw = runCatching { commentsFile.readText() }.getOrNull() ?: return
+        val parsed = runCatching { json.decodeFromString<CommentsFilePayload>(raw) }.getOrNull() ?: return
+        if (storedFingerprint == null) storedFingerprint = parsed.addressFingerprint
+        if (parsed.addressFingerprint == null || parsed.addressFingerprint == storedFingerprint) {
+            entries.putAll(parsed.entries)
+            evictEntriesLocked()
+        }
     }
 
-    private fun evictEntries() {
+    private fun ensureTranslationsLoadedLocked() {
+        if (translationsLoaded) return
+        translationsLoaded = true
+        if (!translationsFile.exists()) return
+        val raw = runCatching { translationsFile.readText() }.getOrNull() ?: return
+        val parsed = runCatching { json.decodeFromString<TranslationsFilePayload>(raw) }.getOrNull() ?: return
+        if (storedFingerprint == null) storedFingerprint = parsed.addressFingerprint
+        if (parsed.addressFingerprint == null || parsed.addressFingerprint == storedFingerprint) {
+            translations.putAll(parsed.translations)
+            evictTranslationsLocked()
+        }
+    }
+
+    private fun evictEntriesLocked() {
         if (entries.size <= maxEntries) return
-        entries.entries
-            .sortedBy { it.value.lastAccessedAt }
-            .take(entries.size - maxEntries)
-            .map { it.key }
-            .forEach { entries.remove(it) }
+        entries.entries.sortedBy { it.value.lastAccessedAt }
+            .take(entries.size - maxEntries).map { it.key }.forEach { entries.remove(it) }
     }
 
-    private fun evictTranslations() {
+    private fun evictTranslationsLocked() {
         if (translations.size <= maxTranslations) return
-        translations.entries
-            .sortedBy { it.value.lastAccessedAt }
-            .take(translations.size - maxTranslations)
-            .map { it.key }
-            .forEach { translations.remove(it) }
+        translations.entries.sortedBy { it.value.lastAccessedAt }
+            .take(translations.size - maxTranslations).map { it.key }.forEach { translations.remove(it) }
     }
 
-    private fun persist() {
+    private fun scheduleCommentsPersistLocked() {
+        if (persistDelayMillis <= 0L) {
+            commentsDirty = false
+            writeCommentsFileLocked()
+            return
+        }
+        commentsDirty = true
+        if (commentsPersistJob?.isActive == true) return
+        commentsPersistJob = scope.launch {
+            delay(persistDelayMillis)
+            synchronized(lock) {
+                commentsPersistJob = null
+                if (commentsDirty) {
+                    commentsDirty = false
+                    writeCommentsFileLocked()
+                }
+            }
+        }
+    }
+
+    private fun scheduleTranslationsPersistLocked() {
+        if (persistDelayMillis <= 0L) {
+            translationsDirty = false
+            writeTranslationsFileLocked()
+            return
+        }
+        translationsDirty = true
+        if (translationsPersistJob?.isActive == true) return
+        translationsPersistJob = scope.launch {
+            delay(persistDelayMillis)
+            synchronized(lock) {
+                translationsPersistJob = null
+                if (translationsDirty) {
+                    translationsDirty = false
+                    writeTranslationsFileLocked()
+                }
+            }
+        }
+    }
+
+    private fun writeCommentsFileLocked() {
+        var encoded = json.encodeToString(CommentsFilePayload(storedFingerprint, entries))
+        while (entries.isNotEmpty() && encoded.toByteArray(Charsets.UTF_8).size > maxFileBytes) {
+            val oldest = entries.entries.minByOrNull { it.value.lastAccessedAt }?.key ?: break
+            entries.remove(oldest)
+            encoded = json.encodeToString(CommentsFilePayload(storedFingerprint, entries))
+        }
+        atomicWrite(commentsFile, encoded)
+    }
+
+    private fun writeTranslationsFileLocked() {
+        var encoded = json.encodeToString(TranslationsFilePayload(storedFingerprint, translations))
+        while (translations.isNotEmpty() && encoded.toByteArray(Charsets.UTF_8).size > maxFileBytes) {
+            val oldest = translations.entries.minByOrNull { it.value.lastAccessedAt }?.key ?: break
+            translations.remove(oldest)
+            encoded = json.encodeToString(TranslationsFilePayload(storedFingerprint, translations))
+        }
+        atomicWrite(translationsFile, encoded)
+    }
+
+    private fun atomicWrite(target: File, content: String) {
         runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            val payload = CacheFile(
-                addressFingerprint = storedFingerprint,
-                entries = entries,
-                translations = translations,
-            )
-            tmp.writeText(json.encodeToString(payload))
-            if (!tmp.renameTo(file)) {
-                tmp.copyTo(file, overwrite = true)
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
         }
@@ -257,87 +366,48 @@ class CommentsDiskCache(
     private fun StoredBlock.toDomain(): CommentBlock = CommentBlock(quote = quote, spans = spans.map { it.toDomain() })
 
     private fun Comment.toStored(): StoredComment = StoredComment(
-        id = id,
-        rev = rev,
-        author = author,
-        text = text.map { it.toStored() },
-        url = url,
-        createdAt = createdAt,
-        language = language,
-        likes = likes,
-        score = score,
-        recommendation = recommendation?.name,
-        spoiler = spoiler,
-        replies = replies,
+        id = id, rev = rev, author = author, text = text.map { it.toStored() }, url = url,
+        createdAt = createdAt, language = language, likes = likes, score = score,
+        recommendation = recommendation?.name, spoiler = spoiler, replies = replies,
     )
 
     private fun StoredComment.toDomain(): Comment = Comment(
-        id = id,
-        rev = rev,
-        author = author,
-        text = text.map { it.toDomain() },
-        url = url,
-        createdAt = createdAt,
-        language = language,
-        likes = likes,
-        score = score,
+        id = id, rev = rev, author = author, text = text.map { it.toDomain() }, url = url,
+        createdAt = createdAt, language = language, likes = likes, score = score,
         recommendation = recommendation?.let { runCatching { Comment.Recommendation.valueOf(it) }.getOrNull() },
-        spoiler = spoiler,
-        replies = replies,
+        spoiler = spoiler, replies = replies,
     )
 
     private fun CommentGroup.toStored(): StoredGroup = StoredGroup(
-        ref = ref,
-        site = site,
-        name = name,
-        ofChapter = ofChapter,
-        label = label,
-        count = count,
-        url = url,
-        orders = orders.map { it.id },
-        order = order.id,
-        items = items.map { it.toStored() },
-        next = next,
-        stale = stale,
-        picked = picked?.let { StoredPickFrom(it.site, it.series, it.edition) },
+        ref = ref, site = site, name = name, ofChapter = ofChapter, label = label, count = count,
+        url = url, orders = orders.map { it.id }, order = order.id, items = items.map { it.toStored() },
+        next = next, stale = stale, picked = picked?.let { StoredPickFrom(it.site, it.series, it.edition) },
     )
 
     private fun StoredGroup.toDomain(): CommentGroup = CommentGroup(
-        ref = ref,
-        site = site,
-        name = name,
-        ofChapter = ofChapter,
-        label = label,
-        count = count,
+        ref = ref, site = site, name = name, ofChapter = ofChapter, label = label, count = count,
         url = url,
         orders = orders.mapNotNull { id -> CommentOrder.entries.firstOrNull { it.id == id } }
             .ifEmpty { listOf(CommentOrder.BEST) },
         order = CommentOrder.entries.firstOrNull { it.id == order } ?: CommentOrder.BEST,
-        items = items.map { it.toDomain() },
-        next = next,
-        stale = stale,
+        items = items.map { it.toDomain() }, next = next, stale = stale,
         picked = picked?.let { PickFrom(it.site, it.series, it.edition) },
     )
 
     private fun CommentSiteState.toStored(): StoredSiteState = StoredSiteState(
-        site = site,
-        name = name,
-        result = result.name,
+        site = site, name = name, result = result.name,
         pick = pick?.let { StoredPickFrom(it.site, it.series, it.edition) },
     )
 
     private fun StoredSiteState.toDomain(): CommentSiteState? {
         val r = runCatching { CommentSiteState.Result.valueOf(result) }.getOrNull() ?: return null
-        return CommentSiteState(
-            site = site,
-            name = name,
-            result = r,
-            pick = pick?.let { PickFrom(it.site, it.series, it.edition) },
-        )
+        return CommentSiteState(site = site, name = name, result = r, pick = pick?.let { PickFrom(it.site, it.series, it.edition) })
     }
 
     companion object {
         const val DEFAULT_MAX_ENTRIES = 200
         const val DEFAULT_MAX_TRANSLATIONS = 1000
+        const val DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024
+        const val DEFAULT_PERSIST_DELAY_MILLIS = 1500L
     }
 }

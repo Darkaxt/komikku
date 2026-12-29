@@ -35,8 +35,9 @@ class CommentsPreferencesAndSyncTest {
         CommentsPickedStore(prefs).pick(
             sourceId = 10L,
             mangaUrl = "/manga/1",
+            match = PickMatch.fromOverride(null),
             from = PickFrom("toons", "95", "en"),
-            chapterUrl = "/ch/1",
+            chapter = tachiyomi.domain.chapter.model.Chapter.create().copy(url = "/ch/1", chapterNumber = 1.0),
             episode = Episode("e1", 1.0, "Ep 1", null),
         )
 

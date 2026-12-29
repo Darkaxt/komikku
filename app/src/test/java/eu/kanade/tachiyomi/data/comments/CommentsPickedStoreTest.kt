@@ -1,8 +1,9 @@
 package eu.kanade.tachiyomi.data.comments
 
 import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
-import io.kotest.matchers.nulls.shouldBeNull
-import io.kotest.matchers.nulls.shouldNotBeNull
+import eu.kanade.tachiyomi.data.scores.ScoreOverride
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.model.Chapter
@@ -12,39 +13,84 @@ class CommentsPickedStoreTest {
     private fun ch(url: String, num: Double, name: String = "Chapter $num"): Chapter =
         Chapter.create().copy(url = url, chapterNumber = num, name = name)
 
-    @Test
-    fun `episode picked, changed, removed, and restored`() {
-        val store = InMemoryPreferenceStore()
-        val prefs = CommentsPreferences(store)
-        val pickedStore = CommentsPickedStore(prefs)
-        val from = PickFrom("toons", "95", "en")
+    private val autoMatch = PickMatch.fromOverride(null)
 
+    @Test
+    fun `distance sends app chapter number not episode number`() {
+        val pickedStore = CommentsPickedStore(CommentsPreferences(InMemoryPreferenceStore()))
+        val from = PickFrom("toons", "95", "en")
+        val c105 = ch("/c/105", 105.0, "Chapter 105")
+        val c106 = ch("/c/106", 106.0, "Chapter 106")
+        val siblings = listOf(c105, c106)
+
+        // Chapter 105 picked as episode with number 5 -> asked 106 must send number = 105 (Item 1)
+        pickedStore.pick(10L, "/m/1", autoMatch, from, c105, Episode("e5", 5.0, "Ep 5", null))
+        val picks = pickedStore.resolvePicks(10L, "/m/1", autoMatch, c106, siblings)
+        picks shouldHaveSize 1
+        picks[0].episode shouldBe "e5"
+        picks[0].number shouldBe 105.0
+        picks[0].exact shouldBe false
+        picks[0].unbroken shouldBe true
+    }
+
+    @Test
+    fun `supports one pick per site independently and removes one site only`() {
+        val pickedStore = CommentsPickedStore(CommentsPreferences(InMemoryPreferenceStore()))
+        val webtoon = PickFrom("webtoon", "95", "en")
+        val mangadex = PickFrom("mangadex", "uuid-1", "")
         val c1 = ch("/c/1", 1.0)
         val c2 = ch("/c/2", 2.0)
         val siblings = listOf(c1, c2)
 
-        pickedStore.pick(10L, "/m/1", from, c1.url, Episode("e1", 1.0, "Ep 1", null))
-        val exact = pickedStore.resolvePick(10L, "/m/1", c1, siblings).shouldNotBeNull()
-        exact.episode shouldBe "e1"
-        exact.exact shouldBe true
-        exact.unbroken shouldBe true
+        pickedStore.pick(10L, "/m/1", autoMatch, webtoon, c1, Episode("ep-w1", 1.0, "W1", null))
+        pickedStore.pick(10L, "/m/1", autoMatch, mangadex, c2, Episode("ep-m2", 2.0, "M2", null))
 
-        val next = pickedStore.resolvePick(10L, "/m/1", c2, siblings).shouldNotBeNull()
-        next.episode shouldBe "e1"
-        next.exact shouldBe false
-        next.unbroken shouldBe true
+        val resolved = pickedStore.resolvePicks(10L, "/m/1", autoMatch, c2, siblings)
+        resolved shouldHaveSize 2
+        resolved.first { it.site == "webtoon" }.let {
+            it.exact shouldBe false
+            it.number shouldBe 1.0
+        }
+        resolved.first { it.site == "mangadex" }.let {
+            it.exact shouldBe true
+            it.number shouldBe 2.0
+        }
 
-        // Change pick for c1
-        pickedStore.pick(10L, "/m/1", from, c1.url, Episode("e2", 2.0, "Ep 2", null))
-        pickedStore.resolvePick(10L, "/m/1", c1, siblings)?.episode shouldBe "e2"
+        // Removing webtoon keeps mangadex (Item 3)
+        pickedStore.removePick(10L, "/m/1", "webtoon", autoMatch)
+        val afterRemove = pickedStore.resolvePicks(10L, "/m/1", autoMatch, c2, siblings)
+        afterRemove shouldHaveSize 1
+        afterRemove[0].site shouldBe "mangadex"
+    }
 
-        // Backup & restore via preference string
+    @Test
+    fun `picks are bound to match and survive backup restore regardless of order`() {
+        val store = InMemoryPreferenceStore()
+        val prefs = CommentsPreferences(store)
+        val pickedStore = CommentsPickedStore(prefs)
+        val from = PickFrom("toons", "95", "en")
+        val c1 = ch("/c/1", 1.0)
+        val linked42 = PickMatch.fromOverride(ScoreOverride.Link(42L))
+        val suppressed = PickMatch.fromOverride(ScoreOverride.Suppress)
+
+        // Pick under auto match
+        pickedStore.pick(10L, "/m/1", autoMatch, from, c1, Episode("e1", 1.0, "Ep 1", null))
+        pickedStore.resolvePicks(10L, "/m/1", autoMatch, c1, listOf(c1)) shouldHaveSize 1
+
+        // Under corrected match (even if title was never observed before), old pick is ignored (Item 4)
+        pickedStore.resolvePicks(10L, "/m/1", linked42, c1, listOf(c1)).shouldBeEmpty()
+        pickedStore.resolvePicks(10L, "/m/1", suppressed, c1, listOf(c1)).shouldBeEmpty()
+
+        // Pick under linked(42), save backup, restore in any order
+        pickedStore.pick(10L, "/m/1", linked42, from, c1, Episode("e42", 1.0, "Ep 42", null))
         val saved = prefs.pickedEpisodes.get()
         pickedStore.removePick(10L, "/m/1", "toons")
-        pickedStore.resolvePick(10L, "/m/1", c1, siblings).shouldBeNull()
+        pickedStore.resolvePicks(10L, "/m/1", linked42, c1, listOf(c1)).shouldBeEmpty()
 
         prefs.pickedEpisodes.set(saved)
-        pickedStore.resolvePick(10L, "/m/1", c1, siblings)?.episode shouldBe "e2"
+        // Old auto pick was pruned when writing linked42; linked42 pick is restored intact
+        pickedStore.resolvePicks(10L, "/m/1", autoMatch, c1, listOf(c1)).shouldBeEmpty()
+        pickedStore.resolvePicks(10L, "/m/1", linked42, c1, listOf(c1)).first().episode shouldBe "e42"
     }
 
     @Test
@@ -53,10 +99,12 @@ class CommentsPickedStoreTest {
         val from = PickFrom("toons", "95", "en")
         val prologue = ch("/c/prologue", -1.0, "Prologue")
 
-        pickedStore.pick(10L, "/m/1", from, prologue.url, Episode("e0", null, "Prologue", null))
-        val resolved = pickedStore.resolvePick(10L, "/m/1", prologue, listOf(prologue)).shouldNotBeNull()
-        resolved.exact shouldBe true
-        resolved.episode shouldBe "e0"
+        pickedStore.pick(10L, "/m/1", autoMatch, from, prologue, Episode("e0", null, "Prologue", null))
+        val resolved = pickedStore.resolvePicks(10L, "/m/1", autoMatch, prologue, listOf(prologue))
+        resolved shouldHaveSize 1
+        resolved[0].exact shouldBe true
+        resolved[0].number shouldBe null
+        resolved[0].episode shouldBe "e0"
     }
 
     @Test
@@ -66,13 +114,9 @@ class CommentsPickedStoreTest {
         val c3 = ch("/c/3", 3.0, "Chapter 3")
 
         CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, c2, c3)) shouldBe true
-        // Gap (missing 2)
         CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, c3)) shouldBe false
-        // Half number in range
         CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, ch("/c/1.5", 1.5), c2, c3)) shouldBe false
-        // Duplicate number in range
         CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, c2, ch("/c/2b", 2.0), c3)) shouldBe false
-        // New season in range
         CommentsPickedStore.isUnbroken(
             c1,
             c3,

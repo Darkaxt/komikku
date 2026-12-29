@@ -104,17 +104,23 @@ class CommentsClient private constructor(
                     buildJsonObject {
                         put("name", ch.name)
                         ch.number?.let { put("number", it) }
-                        ch.picked?.let { p ->
+                        if (ch.picked.isNotEmpty()) {
                             put(
                                 "picked",
-                                buildJsonObject {
-                                    put("site", p.site)
-                                    put("series", p.series)
-                                    put("edition", p.edition)
-                                    put("episode", p.episode)
-                                    p.number?.let { put("number", it) }
-                                    put("exact", p.exact)
-                                    put("unbroken", p.unbroken)
+                                buildJsonArray {
+                                    for (p in ch.picked) {
+                                        add(
+                                            buildJsonObject {
+                                                put("site", p.site)
+                                                put("series", p.series)
+                                                put("edition", p.edition)
+                                                put("episode", p.episode)
+                                                p.number?.let { put("number", it) }
+                                                put("exact", p.exact)
+                                                put("unbroken", p.unbroken)
+                                            },
+                                        )
+                                    }
                                 },
                             )
                         }
