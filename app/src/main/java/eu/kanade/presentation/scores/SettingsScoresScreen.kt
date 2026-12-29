@@ -49,17 +49,21 @@ object SettingsScoresScreen : SearchableSettings {
         val repository = remember { Injekt.get<ScoresRepository>() }
         val scoresEnabled by preferences.enabled.collectAsState()
 
-        return listOf(
-            getServerGroup(preferences = preferences, repository = repository),
-            Preference.PreferenceItem.SwitchPreference(
-                preference = preferences.enabled,
-                title = stringResource(KMR.strings.scores_enable),
-            ),
-            getPlacesGroup(preferences = preferences, enabled = scoresEnabled),
-            getSitesGroup(preferences = preferences, enabled = scoresEnabled),
-            getAppearanceGroup(preferences = preferences, enabled = scoresEnabled),
-            getCreditGroup(),
-        )
+        return buildList {
+            add(getServerGroup(preferences = preferences, repository = repository))
+            add(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = preferences.enabled,
+                    title = stringResource(KMR.strings.scores_enable),
+                ),
+            )
+            if (scoresEnabled) {
+                add(getPlacesGroup(preferences = preferences, enabled = true))
+                add(getSitesGroup(preferences = preferences, enabled = true))
+                add(getAppearanceGroup(preferences = preferences, enabled = true))
+            }
+            add(getCreditGroup())
+        }
     }
 
     @Composable

@@ -361,12 +361,13 @@ class ScoresPagesRenderTest {
         outputDir.mkdirs()
         var dark by mutableStateOf(false)
         var fontScale by mutableStateOf(1f)
+        var widthDp by mutableStateOf(380)
         var heightDp by mutableStateOf(1900)
         var active by mutableStateOf(true)
 
         composeRule.setContent {
             if (active) {
-                RenderWrapper(dark = dark, fontScale = fontScale, widthDp = 380, heightDp = heightDp) {
+                RenderWrapper(dark = dark, fontScale = fontScale, widthDp = widthDp, heightDp = heightDp) {
                     Box {
                         Navigator(SettingsScoresScreen)
                     }
@@ -433,6 +434,7 @@ class ScoresPagesRenderTest {
         shoot("pages-settings-font15") {
             dark = false
             fontScale = 1.5f
+            widthDp = 360
             heightDp = 2300
             prefs.serverAddress.set("https://scores.example.org")
             prefs.apiKey.set("key")
@@ -443,6 +445,7 @@ class ScoresPagesRenderTest {
         shoot("pages-settings-dark") {
             dark = true
             fontScale = 1f
+            widthDp = 380
             heightDp = 1900
             prefs.serverAddress.set("https://scores.example.org")
             prefs.apiKey.set("key")

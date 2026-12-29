@@ -315,6 +315,10 @@ class MangaScreenModel(
         }
     }
 
+    // KMK -->
+    val scoresController = TitlePageScoresController(scoresRepository, scoresPreferences)
+    // KMK <--
+
     init {
         screenModelScope.launchIO {
             getMangaAndChapters.subscribe(mangaId, applyFilter = true).distinctUntilChanged()
@@ -465,7 +469,13 @@ class MangaScreenModel(
             val needRefreshInfo = !manga.initialized
             val needRefreshChapter = chapters.isEmpty()
             // KMK -->
-            val initialScoreEntry = scoresController.cachedTitlePageScore(manga)
+            val initialScoreEntry = try {
+                scoresController.cachedTitlePageScore(manga)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
             // KMK <--
 
             // Show what we have earlier
@@ -600,8 +610,6 @@ class MangaScreenModel(
     // KMK <--
 
     // KMK -->
-    val scoresController = TitlePageScoresController(scoresRepository, scoresPreferences)
-
     fun refreshScoresOnceOnOpen(manga: Manga) {
         screenModelScope.launchIO {
             scoresController.refreshOnceOnOpen(manga)

@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import tachiyomi.domain.manga.model.Manga
@@ -29,7 +30,13 @@ class TitlePageScoresController(
 
     suspend fun cachedTitlePageScore(manga: Manga): ScoreEntry? {
         if (!preferences.isEnabledFor(ScorePlacement.TITLE_PAGE)) return null
-        return repository.cachedEntry(manga)
+        return try {
+            repository.cachedEntry(manga)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun observeTitlePage(manga: Manga): Flow<ScoreEntry?> {

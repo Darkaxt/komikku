@@ -241,6 +241,23 @@ class ScoresRepository(
         data object Unreachable : DialogLookupResult
     }
 
+    private val lookup = ScoresLookup(
+        client = client,
+        diskCache = diskCache,
+        currentGeneration = configGeneration::get,
+        isStillCurrent = ::isStillCurrent,
+        storeAndEmit = ::storeAndEmit,
+        emitToSlot = { cacheKey, entry -> activeSlots[cacheKey]?.state?.value = entry },
+        clearActiveSlot = ::clearActiveSlot,
+        onSuccess = ::recordSuccess,
+        onBackoffFailure = { generation, startedAt, error ->
+            if (isBackoffFailure(error)) {
+                recordFailure(generation, startedAt)
+            }
+        },
+        clock = clock,
+    )
+
     /**
      * Explicit lookup for the "Scores" dialog. Runs whenever a server is configured (even if
      * scores are switched off) and returns the real outcome instead of swallowing errors.
@@ -250,66 +267,15 @@ class ScoresRepository(
         val query = queryResolver.resolve(manga)
         if (query.suppressed) return@withContext DialogLookupResult.Suppressed
         ensureCacheForCurrentServer()
-        val cacheKey = query.key.serialize()
         val generation = configGeneration.get()
-        val linkedId = query.ids?.mangabaka
 
         try {
-            if (linkedId != null) {
-                val refreshed = client.refresh(linkedId)
-                if (refreshed == null) {
-                    diskCache.remove(cacheKey)
-                    return@withContext DialogLookupResult.LinkedEntryNotFound
-                }
-                if (isStillCurrent(cacheKey, query, generation)) {
-                    storeAndEmit(cacheKey, refreshed, query)
-                }
-                return@withContext DialogLookupResult.Entry(refreshed)
+            when (val outcome = lookup.lookupSingle(query, generation)) {
+                is ScoresLookup.Outcome.Entry -> DialogLookupResult.Entry(outcome.entry)
+                ScoresLookup.Outcome.NothingFound -> DialogLookupResult.NothingFound
+                ScoresLookup.Outcome.LinkedEntryNotFound -> DialogLookupResult.LinkedEntryNotFound
+                ScoresLookup.Outcome.Stale -> DialogLookupResult.Unreachable
             }
-
-            val cached = diskCache.get(cacheKey)
-            val cachedId = if (cached != null && diskCache.isSatisfiedBy(cached, query)) {
-                cached.entry.id
-            } else {
-                null
-            }
-            val resolvedId = cachedId ?: run {
-                val matched = matchWithFallbackThrowing(query)
-                if (matched.id == null || matched.status == ScoreStatus.NONE) {
-                    if (isStillCurrent(cacheKey, query, generation)) {
-                        storeAndEmit(cacheKey, matched, query)
-                    }
-                    return@withContext DialogLookupResult.NothingFound
-                }
-                matched.id
-            }
-
-            val refreshed = client.refresh(resolvedId)
-            if (refreshed != null) {
-                if (isStillCurrent(cacheKey, query, generation)) {
-                    storeAndEmit(cacheKey, refreshed, query)
-                }
-                return@withContext DialogLookupResult.Entry(refreshed)
-            }
-
-            // 404 on cached id: forget and rematch once
-            diskCache.remove(cacheKey)
-            val rematched = matchWithFallbackThrowing(query)
-            if (rematched.id == null || rematched.status == ScoreStatus.NONE) {
-                if (isStillCurrent(cacheKey, query, generation)) {
-                    storeAndEmit(cacheKey, rematched, query)
-                }
-                return@withContext DialogLookupResult.NothingFound
-            }
-            val finalEntry = if (rematched.id != resolvedId) {
-                client.refresh(rematched.id) ?: rematched
-            } else {
-                rematched
-            }
-            if (isStillCurrent(cacheKey, query, generation)) {
-                storeAndEmit(cacheKey, finalEntry, query)
-            }
-            DialogLookupResult.Entry(finalEntry)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ScoresException) {
@@ -317,33 +283,6 @@ class ScoresRepository(
         } catch (_: Throwable) {
             DialogLookupResult.Unreachable
         }
-    }
-
-    private suspend fun matchWithFallbackThrowing(query: ScoreQuery): ScoreEntry {
-        val primary = client.match(
-            listOf(
-                MatchRequestItem(
-                    ref = "0",
-                    title = query.title,
-                    author = query.author,
-                    ids = query.ids,
-                ),
-            ),
-        )["0"] ?: ScoreEntry(status = ScoreStatus.NONE)
-
-        if (primary.status == ScoreStatus.NONE && query.fallbackTitle != null) {
-            return client.match(
-                listOf(
-                    MatchRequestItem(
-                        ref = "0",
-                        title = query.fallbackTitle,
-                        author = query.author,
-                        ids = query.ids,
-                    ),
-                ),
-            )["0"] ?: ScoreEntry(status = ScoreStatus.NONE)
-        }
-        return primary
     }
 
     /**
@@ -365,57 +304,17 @@ class ScoresRepository(
     private suspend fun refreshResolved(query: ScoreQuery): ScoreEntry? {
         if (!preferences.isActive() || query.suppressed) return null
         ensureCacheForCurrentServer()
-        val cacheKey = query.key.serialize()
         val generation = configGeneration.get()
         val startedAt = clock()
 
         return try {
-            val cached = diskCache.get(cacheKey)
-            val cachedId = if (cached != null && diskCache.isSatisfiedBy(cached, query)) {
-                cached.entry.id
-            } else {
-                null
+            when (val outcome = lookup.lookupSingle(query, generation)) {
+                is ScoresLookup.Outcome.Entry -> outcome.entry
+                ScoresLookup.Outcome.NothingFound -> ScoreEntry(status = ScoreStatus.NONE)
+                ScoresLookup.Outcome.LinkedEntryNotFound,
+                ScoresLookup.Outcome.Stale,
+                -> null
             }
-            val existingId = query.ids?.mangabaka ?: cachedId
-            val resolvedId = existingId ?: run {
-                val matched = matchWithFallback(query, generation, startedAt) ?: return null
-                if (!isStillCurrent(cacheKey, query, generation)) return null
-                if (matched.id == null) {
-                    storeAndEmit(cacheKey, matched, query)
-                    return matched
-                }
-                matched.id
-            }
-
-            val refreshed = client.refresh(resolvedId)
-            if (!isStillCurrent(cacheKey, query, generation)) return null
-            recordSuccess()
-
-            if (refreshed != null) {
-                storeAndEmit(cacheKey, refreshed, query)
-                return refreshed
-            }
-
-            // 404: entry was merged or removed on the server — forget cached entry and match again
-            diskCache.remove(cacheKey)
-            activeSlots[cacheKey]?.let { slot ->
-                val best = slot.bestQuery()
-                if (best == null || querySatisfies(query, best)) {
-                    slot.state.value = null
-                }
-            }
-            if (query.ids?.mangabaka != null) return null
-
-            val rematched = matchWithFallback(query, generation, startedAt) ?: return null
-            if (!isStillCurrent(cacheKey, query, generation)) return null
-            val finalEntry = if (rematched.id != null && rematched.id != resolvedId) {
-                client.refresh(rematched.id) ?: rematched
-            } else {
-                rematched
-            }
-            if (!isStillCurrent(cacheKey, query, generation)) return null
-            storeAndEmit(cacheKey, finalEntry, query)
-            finalEntry
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -423,6 +322,15 @@ class ScoresRepository(
                 recordFailure(generation, startedAt)
             }
             null
+        }
+    }
+
+    private fun clearActiveSlot(cacheKey: String, query: ScoreQuery) {
+        activeSlots[cacheKey]?.let { slot ->
+            val best = slot.bestQuery()
+            if (best == null || querySatisfies(query, best)) {
+                slot.state.value = null
+            }
         }
     }
 
@@ -633,7 +541,7 @@ class ScoresRepository(
             val generation = configGeneration.get()
             val startedAt = clock()
             try {
-                executeBatch(batch, generation, startedAt)
+                lookup.executeBatch(batch, generation)
             } finally {
                 queueMutex.withLock {
                     for ((k, q) in batch) {
@@ -644,127 +552,6 @@ class ScoresRepository(
                 }
             }
         }
-    }
-
-    private suspend fun executeBatch(
-        batch: List<Pair<String, ScoreQuery>>,
-        generation: Long,
-        startedAt: Long,
-    ) {
-        val requestItems = batch.mapIndexed { index, (_, q) ->
-            MatchRequestItem(
-                ref = index.toString(),
-                title = q.title,
-                author = q.author,
-                ids = q.ids,
-            )
-        }
-        val responseMap = try {
-            client.match(requestItems)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            if (isBackoffFailure(e)) {
-                recordFailure(generation, startedAt)
-            }
-            return
-        }
-
-        if (configGeneration.get() != generation) return
-        recordSuccess()
-
-        val fallbackQueries = mutableListOf<Pair<String, ScoreQuery>>()
-        val toStore = LinkedHashMap<String, Pair<ScoreEntry, ScoreQuery?>>(batch.size)
-
-        batch.forEachIndexed { index, (cacheKey, query) ->
-            if (!isStillCurrent(cacheKey, query, generation)) return@forEachIndexed
-            val entry = responseMap[index.toString()] ?: ScoreEntry(status = ScoreStatus.NONE)
-            if (entry.status == ScoreStatus.NONE && query.fallbackTitle != null) {
-                fallbackQueries.add(cacheKey to query)
-            } else {
-                toStore[cacheKey] = entry to query
-            }
-        }
-
-        if (fallbackQueries.isNotEmpty() && configGeneration.get() == generation) {
-            val fallbackStartedAt = clock()
-            val fallbackItems = fallbackQueries.mapIndexed { index, (_, q) ->
-                MatchRequestItem(
-                    ref = index.toString(),
-                    title = q.fallbackTitle!!,
-                    author = q.author,
-                    ids = q.ids,
-                )
-            }
-            val fallbackMap = try {
-                client.match(fallbackItems)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (isBackoffFailure(e)) {
-                    recordFailure(generation, fallbackStartedAt)
-                }
-                null
-            }
-            if (configGeneration.get() != generation) return
-            if (fallbackMap != null) {
-                fallbackQueries.forEachIndexed { index, (cacheKey, query) ->
-                    if (isStillCurrent(cacheKey, query, generation)) {
-                        val entry = fallbackMap[index.toString()] ?: ScoreEntry(status = ScoreStatus.NONE)
-                        toStore[cacheKey] = entry to query
-                    }
-                }
-            }
-        }
-
-        if (configGeneration.get() != generation || toStore.isEmpty()) return
-        diskCache.putAll(toStore)
-        for ((cacheKey, pair) in toStore) {
-            val (entry, query) = pair
-            if (query != null && isStillCurrent(cacheKey, query, generation)) {
-                activeSlots[cacheKey]?.state?.value = entry
-            }
-        }
-    }
-
-    private suspend fun matchWithFallback(
-        query: ScoreQuery,
-        generation: Long,
-        startedAt: Long,
-    ): ScoreEntry? {
-        val primary = client.match(
-            listOf(
-                MatchRequestItem(
-                    ref = "0",
-                    title = query.title,
-                    author = query.author,
-                    ids = query.ids,
-                ),
-            ),
-        )["0"] ?: ScoreEntry(status = ScoreStatus.NONE)
-
-        if (primary.status == ScoreStatus.NONE && query.fallbackTitle != null) {
-            return try {
-                client.match(
-                    listOf(
-                        MatchRequestItem(
-                            ref = "0",
-                            title = query.fallbackTitle,
-                            author = query.author,
-                            ids = query.ids,
-                        ),
-                    ),
-                )["0"] ?: ScoreEntry(status = ScoreStatus.NONE)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (isBackoffFailure(e)) {
-                    recordFailure(generation, startedAt)
-                }
-                null
-            }
-        }
-        return primary
     }
 
     private fun isStillCurrent(cacheKey: String, asked: ScoreQuery, generation: Long): Boolean {
@@ -799,23 +586,5 @@ class ScoresRepository(
         const val DEFAULT_BATCH_WINDOW_MILLIS = 50L
         const val DEFAULT_INITIAL_BACKOFF_MILLIS = 2L * 60L * 1000L
         const val DEFAULT_MAX_BACKOFF_MILLIS = 30L * 60L * 1000L
-
-        private val BACKOFF_HTTP_CODES = setOf(401, 403, 429, 503)
-
-        internal fun isBackoffFailure(error: Throwable): Boolean = when (error) {
-            is ScoresException -> error.httpCode == null || error.httpCode in BACKOFF_HTTP_CODES
-            else -> true
-        }
-
-        internal fun querySatisfies(asked: ScoreQuery, needed: ScoreQuery): Boolean {
-            if (asked.title != needed.title) return false
-            if (needed.ids != null && !needed.ids.isEmpty()) {
-                if (asked.ids != needed.ids) return false
-            } else if (asked.ids?.mangabaka != null) {
-                return false
-            }
-            if (needed.author != null && asked.author != needed.author) return false
-            return true
-        }
     }
 }

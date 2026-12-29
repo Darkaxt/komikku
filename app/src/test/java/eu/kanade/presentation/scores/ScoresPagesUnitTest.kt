@@ -21,6 +21,8 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -142,6 +144,65 @@ class ScoresPagesUnitTest {
             cached?.id shouldBe 42L
             cached?.ratings?.firstOrNull()?.value shouldBe 8.6
             server.requestCount shouldBe requestsAfterFetch
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `cachedTitlePageScore returns null when resolver throws`(): Unit = runBlocking {
+        val store = InMemoryPreferenceStore()
+        val prefs = ScoresPreferences(store)
+        prefs.serverAddress.set("https://scores.example.com")
+        prefs.apiKey.set("test-key")
+        val overrides = ScoreOverridesStore(prefs)
+        val cacheDir: File = Files.createTempDirectory("scores-throwing-resolver").toFile().apply { deleteOnExit() }
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = ScoresDiskCache(cacheDir),
+            queryResolver = ScoreQueryResolver(
+                overrides = overrides,
+                getTracks = { throw IllegalStateException("tracks db error") },
+                getMangaDexMetadata = { null },
+            ),
+            overrides = overrides,
+            dispatcher = Dispatchers.IO,
+        )
+        val controller = TitlePageScoresController(repo, prefs)
+        controller.cachedTitlePageScore(testManga()) shouldBe null
+    }
+
+    @Test
+    fun `loadForDialog clears active observer slot when linked entry returns 404`(): Unit = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val (prefs, _, repo) = createEnv(server, Dispatchers.IO)
+            val manga = testManga()
+            repo.link(manga.source, manga.url, 777L)
+
+            val initialJson = """
+                {"items":[{"ref":"0","status":"matched","id":777,"title":"Linked","year":2022,"type":"manga","score":88.0,"ratings":[{"source":"myanimelist","value":8.8,"score":88}]}]}
+            """.trimIndent()
+            server.enqueue(response(200, initialJson))
+            server.enqueue(response(404, """{"error":"not found"}"""))
+
+            val observed = mutableListOf<ScoreEntry?>()
+            val collectJob = launch {
+                repo.observe(manga).collect { observed.add(it) }
+            }
+            withTimeout(5_000) {
+                while (observed.lastOrNull()?.id != 777L) delay(10)
+            }
+
+            // Now dialog refreshes linked entry and gets 404 -> active slot must clear to null
+            repo.loadForDialog(manga) shouldBe ScoresRepository.DialogLookupResult.LinkedEntryNotFound
+            withTimeout(5_000) {
+                while (observed.lastOrNull() != null) delay(10)
+            }
+            observed.lastOrNull() shouldBe null
+            collectJob.cancel()
         } finally {
             server.close()
         }
