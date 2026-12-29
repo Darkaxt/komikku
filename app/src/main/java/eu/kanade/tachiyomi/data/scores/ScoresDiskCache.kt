@@ -19,6 +19,7 @@ class ScoresDiskCache(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val ttlMillis: Long = DEFAULT_TTL_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onBeforePersist: () -> Unit = {},
 ) {
     @Serializable
     data class QuerySnapshot(
@@ -91,7 +92,6 @@ class ScoresDiskCache(
 
         if (snap.title != query.title) return false
         if (!idsCompatible(snap.ids, query.ids)) return false
-        if (snap.author != null && query.author != null && snap.author != query.author) return false
         return true
     }
 
@@ -218,6 +218,7 @@ class ScoresDiskCache(
     }
 
     private fun persist() {
+        onBeforePersist()
         runCatching {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, "${file.name}.tmp")

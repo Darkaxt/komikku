@@ -86,7 +86,7 @@ class ScoresDialogScreenModel(
     init {
         loadDetail()
         screenModelScope.launch(ioDispatcher) {
-            preferences.serverChanges()
+            repository.configurationFlow
                 .drop(1)
                 .collect {
                     onConfigurationChanged()

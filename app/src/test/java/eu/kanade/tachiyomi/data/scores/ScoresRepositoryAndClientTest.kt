@@ -677,14 +677,15 @@ class ScoresRepositoryAndClientTest {
         )
 
         // 502 and 400 do not trigger backoff
-        repo.recordCoverFailure(ScoresException("HTTP 502", httpCode = 502), now)
-        repo.recordCoverFailure(ScoresException("HTTP 400", httpCode = 400), now)
+        val config = repo.configuration()
+        repo.recordCoverFailure(ScoresException("HTTP 502", httpCode = 502), now, config)
+        repo.recordCoverFailure(ScoresException("HTTP 400", httpCode = 400), now, config)
         repo.isBackingOff() shouldBe false
 
         // 30 concurrent 503 failures started at the same time count as ONE step (10s, not 100s)
         val startedAt = now
         repeat(30) {
-            repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), startedAt)
+            repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), startedAt, config)
         }
         repo.isBackingOff() shouldBe true
 
@@ -693,7 +694,7 @@ class ScoresRepositoryAndClientTest {
         repo.isBackingOff() shouldBe false
 
         // Late failure from a request started before the rest began does not trigger a second rest
-        repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), startedAt - 1)
+        repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), startedAt - 1, config)
         repo.isBackingOff() shouldBe false
     }
 
@@ -783,7 +784,7 @@ class ScoresRepositoryAndClientTest {
         )
 
         // Failure occurs while nobody is observing
-        repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), System.currentTimeMillis())
+        repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), System.currentTimeMillis(), repo.configuration())
         repo.isBackingOff() shouldBe true
 
         // Observer opens during the rest and must automatically receive the score once the rest ends
