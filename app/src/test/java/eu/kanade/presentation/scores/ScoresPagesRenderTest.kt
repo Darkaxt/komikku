@@ -67,7 +67,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.api.addFactory
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -312,8 +312,9 @@ class ScoresPagesRenderTest {
                 // An answer that was read has then also reached the screen when the main thread is idle
                 dispatcher = Dispatchers.Main.immediate,
             )
-            Injekt.addSingleton<ScoresPreferences>(prefs)
-            Injekt.addSingleton<ScoresRepository>(repo)
+            // Not addSingleton, which keeps the instance of an earlier test in the same JVM
+            Injekt.addFactory<ScoresPreferences> { prefs }
+            Injekt.addFactory<ScoresRepository> { repo }
 
             composeRule.setContent {
                 RenderWrapper(widthDp = 380, heightDp = 1900) {
@@ -329,7 +330,8 @@ class ScoresPagesRenderTest {
 
             // Start "Test connection" against A (delayed)
             composeRule.onNodeWithText("Test connection").performClick()
-            testStarted.await(5, TimeUnit.SECONDS) shouldBe true
+            composeRule.waitUntil(5_000) { testStarted.count == 0L }
+            composeRule.onAllNodesWithText("Testing connection\u2026").fetchSemanticsNodes().size shouldBe 1
 
             // Switch address to B in the dialog while A's test is still in flight
             composeRule.onNodeWithText("Server address").performClick()
@@ -337,7 +339,7 @@ class ScoresPagesRenderTest {
             composeRule.onNodeWithText("OK").performClick()
             composeRule.waitForIdle()
             composeRule.onAllNodesWithText("OK").fetchSemanticsNodes().isEmpty() shouldBe true
-            composeRule.onAllNodesWithText("Testing connection…").fetchSemanticsNodes().isEmpty() shouldBe true
+            composeRule.onAllNodesWithText("Testing connection\u2026").fetchSemanticsNodes().isEmpty() shouldBe true
 
             // Release A's delayed test response and wait until the app has read it
             releaseTest.countDown()
@@ -573,8 +575,8 @@ class ScoresPagesRenderTest {
             queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
             overrides = overrides,
         )
-        Injekt.addSingleton<ScoresPreferences>(prefs)
-        Injekt.addSingleton<ScoresRepository>(repo)
+        Injekt.addFactory<ScoresPreferences> { prefs }
+        Injekt.addFactory<ScoresRepository> { repo }
 
         outputDir.mkdirs()
         var dark by mutableStateOf(false)

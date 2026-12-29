@@ -185,7 +185,7 @@ class ScoresRepositoryAuditTest {
         testScheduler.advanceTimeBy(60L)
         testScheduler.runCurrent()
 
-        fallbackArrived.await(5, TimeUnit.SECONDS) shouldBe true
+        awaitCondition(testScheduler) { fallbackArrived.count == 0L }
         // While batch is awaiting fallback for OrigB, refresh for OverlapA completes and writes v2
         val refreshA = async(dispatcher) { repo.refresh(qA) }
         awaitCondition(testScheduler) { refreshA.isCompleted }

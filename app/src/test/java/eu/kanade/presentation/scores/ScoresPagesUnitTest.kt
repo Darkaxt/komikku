@@ -57,16 +57,12 @@ class ScoresPagesUnitTest {
     private fun createEnv(server: MockWebServer, dispatcher: kotlinx.coroutines.CoroutineDispatcher): Triple<ScoresPreferences, ScoreOverridesStore, ScoresRepository> {
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store)
-        prefs.serverAddress.set(server.url("").toString().trimEnd('/'))
-        prefs.apiKey.set("test-key")
+        prefs.setServer(server.url("").toString(), "test-key")
         val overrides = ScoreOverridesStore(prefs)
         val cacheDir: File = Files.createTempDirectory("scores-pages-test").toFile()
         cacheDir.deleteOnExit()
         val diskCache = ScoresDiskCache(cacheDir)
-        val client = ScoresClient(
-            addressProvider = { prefs.serverAddress.get() },
-            apiKeyProvider = { prefs.apiKey.get() },
-        )
+        val client = ScoresClient(preferences = prefs)
         val resolver = ScoreQueryResolver(
             overrides = overrides,
             getTracks = { emptyList() },
@@ -153,13 +149,12 @@ class ScoresPagesUnitTest {
     fun `cachedTitlePageScore returns null when resolver throws`(): Unit = runBlocking {
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store)
-        prefs.serverAddress.set("https://scores.example.com")
-        prefs.apiKey.set("test-key")
+        prefs.setServer("https://scores.example.com", "test-key")
         val overrides = ScoreOverridesStore(prefs)
         val cacheDir: File = Files.createTempDirectory("scores-throwing-resolver").toFile().apply { deleteOnExit() }
         val repo = ScoresRepository(
             preferences = prefs,
-            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            client = ScoresClient(preferences = prefs),
             diskCache = ScoresDiskCache(cacheDir),
             queryResolver = ScoreQueryResolver(
                 overrides = overrides,
@@ -196,12 +191,12 @@ class ScoresPagesUnitTest {
                 while (observed.lastOrNull()?.id != 777L) delay(10)
             }
 
-            // Now dialog refreshes linked entry and gets 404 -> active slot must clear to null
+            // Now dialog refreshes linked entry and gets 404 -> the observer hears that there is nothing any more
             repo.loadForDialog(manga) shouldBe ScoresRepository.DialogLookupResult.LinkedEntryNotFound
             withTimeout(5_000) {
-                while (observed.lastOrNull() != null) delay(10)
+                while (observed.lastOrNull()?.status != ScoreStatus.NONE) delay(10)
             }
-            observed.lastOrNull() shouldBe null
+            observed.last()?.id shouldBe null
             collectJob.cancel()
         } finally {
             server.close()
@@ -336,6 +331,9 @@ class ScoresPagesUnitTest {
             requestStarted.await(5, TimeUnit.SECONDS) shouldBe true
             model.suppressScores()
             allowResponse.countDown()
+            withTimeout(5_000) {
+                while (overrides.get(manga.source, manga.url) != ScoreOverride.Suppress) delay(10)
+            }
             delay(150)
 
             model.state.value.detailState shouldBe ScoresDetailState.Suppressed
@@ -462,7 +460,9 @@ class ScoresPagesUnitTest {
 
             // Suppress ("No scores for this title")
             model.suppressScores()
-            overrides.get(manga.source, manga.url) shouldBe ScoreOverride.Suppress
+            withTimeout(5_000) {
+                while (overrides.get(manga.source, manga.url) != ScoreOverride.Suppress) delay(10)
+            }
             model.state.value.detailState shouldBe ScoresDetailState.Suppressed
             model.state.value.hasOverride shouldBe true
 
@@ -521,8 +521,7 @@ class ScoresPagesUnitTest {
     fun `settings kept when main switch toggles off and on and site order is saved`() {
         val store = InMemoryPreferenceStore()
         val prefs = ScoresPreferences(store)
-        prefs.serverAddress.set("https://scores.example.com")
-        prefs.apiKey.set("secret")
+        prefs.setServer("https://scores.example.com", "secret")
         prefs.showOnTitlePage.set(false)
         prefs.showInLibrary.set(true)
         prefs.theme.set(ScoreTheme.BAR_LIGHT.id)

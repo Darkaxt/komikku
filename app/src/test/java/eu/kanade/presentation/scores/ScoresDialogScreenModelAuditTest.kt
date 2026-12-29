@@ -18,8 +18,8 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -84,6 +84,9 @@ class ScoresDialogScreenModelAuditTest {
             Thread.yield()
         }
     }
+
+    /** Voyager gives all models outside a screen the same scope, so only the work in it may end. */
+    private fun ScoresDialogScreenModel.closeDialog() = screenModelScope.coroutineContext.cancelChildren()
 
     @Test
     fun `dialog reloads on server change and refuses to link search results from an older configuration`(
@@ -167,7 +170,7 @@ class ScoresDialogScreenModelAuditTest {
         }
         val newResults = model.state.value.searchState.shouldBeInstanceOf<ScoresSearchState.Results>()
         newResults.items.map { it.id } shouldContainExactly listOf(202L)
-        model.screenModelScope.cancel()
+        model.closeDialog()
     }
 
     @Test
@@ -228,9 +231,9 @@ class ScoresDialogScreenModelAuditTest {
         overrides.get(manga.source, manga.url) shouldBe ScoreOverride.Suppress
         model.state.value.detailState shouldBe ScoresDetailState.Suppressed
 
-        // Tap link(301) and close the dialog (cancel screenModelScope) immediately before dispatcher runs
+        // Tap link(301) and close the dialog (cancels its work) immediately before dispatcher runs
         model.linkEntry(ScoreSearchResult(id = 301L, title = "Linked"))
-        model.screenModelScope.cancel()
+        model.closeDialog()
         testScheduler.runCurrent()
 
         // Correction must still be persisted on the repository scope
@@ -313,7 +316,7 @@ class ScoresDialogScreenModelAuditTest {
                 overrides.get(manga.source, manga.url) shouldBe ScoreOverride.Suppress
                 cache.get(ScoreKey(manga.source, manga.url).serialize()) shouldBe null
 
-                model.screenModelScope.cancel()
+                model.closeDialog()
             } finally {
                 releasePersist.countDown()
                 obsJob?.cancelAndJoin()
