@@ -46,15 +46,17 @@ class ScoresDiskCache(
         persist()
     }
 
-    fun putAll(newEntries: Map<String, ScoreEntry>) = synchronized(lock) {
-        if (newEntries.isEmpty()) return
-        ensureLoaded()
-        val now = clock()
-        for ((key, entry) in newEntries) {
-            entries[key] = CachedRecord(entry = entry, fetchedAt = now, lastAccessedAt = now)
+    fun putAll(newEntries: Map<String, ScoreEntry>) {
+        synchronized(lock) {
+            if (newEntries.isEmpty()) return
+            ensureLoaded()
+            val now = clock()
+            for ((key, entry) in newEntries) {
+                entries[key] = CachedRecord(entry = entry, fetchedAt = now, lastAccessedAt = now)
+            }
+            evictIfNeeded()
+            persist()
         }
-        evictIfNeeded()
-        persist()
     }
 
     fun remove(key: String) = synchronized(lock) {

@@ -58,11 +58,18 @@ class InMemoryPreferenceStore : PreferenceStore {
     override fun getBoolean(key: String, defaultValue: Boolean): Preference<Boolean> = pref(key, defaultValue)
     override fun getStringSet(key: String, defaultValue: Set<String>): Preference<Set<String>> = pref(key, defaultValue)
 
-    override fun <T> getObject(
+    override fun <T> getObjectFromString(
         key: String,
         defaultValue: T,
         serializer: (T) -> String,
         deserializer: (String) -> T,
+    ): Preference<T> = throw UnsupportedOperationException()
+
+    override fun <T> getObjectFromInt(
+        key: String,
+        defaultValue: T,
+        serializer: (T) -> Int,
+        deserializer: (Int) -> T,
     ): Preference<T> = throw UnsupportedOperationException()
 
     override fun getAll(): Map<String, *> = values.toMap()

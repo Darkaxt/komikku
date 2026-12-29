@@ -21,7 +21,7 @@ class ScoreQueryResolverTest {
         source = source,
         url = url,
         ogTitle = ogTitle,
-        author = author,
+        ogAuthor = author,
     )
 
     private fun testTrack(trackerId: Long, remoteId: Long): Track = Track(
