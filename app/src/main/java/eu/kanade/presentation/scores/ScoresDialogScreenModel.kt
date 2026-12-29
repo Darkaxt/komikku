@@ -228,10 +228,14 @@ class ScoresDialogScreenModel(
     }
 
     fun linkEntry(result: ScoreSearchResult) {
-        // Results returned under an older server configuration cannot be linked.
+        // Results returned under an older server configuration cannot be linked, also when the tap on one comes just
+        // after the new server's results replaced them.
         val currentConfig = repository.configuration()
         if (searchResultConfiguration != null && searchResultConfiguration != currentConfig) return
-        if (state.value.mode == ScoresDialogMode.SEARCH && searchResultConfiguration != currentConfig) return
+        if (state.value.mode == ScoresDialogMode.SEARCH) {
+            val shown = (state.value.searchState as? ScoresSearchState.Results)?.items.orEmpty()
+            if (searchResultConfiguration != currentConfig || result !in shown) return
+        }
         searchJob?.cancel()
         searchSeq++
         detailJob?.cancel()

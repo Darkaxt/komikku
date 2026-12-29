@@ -157,6 +157,12 @@ class ScoresPagesRenderTest {
         }
     }
 
+    /** waitUntil alone does not run what waits for the main thread, such as the rest of a request. */
+    private fun waitUntilIdleAnd(condition: () -> Boolean) = composeRule.waitUntil(5_000) {
+        composeRule.waitForIdle()
+        condition()
+    }
+
     @Test
     fun backInSearchModeReturnsToDetail() {
         var mode by mutableStateOf(ScoresDialogMode.SEARCH)
@@ -330,7 +336,7 @@ class ScoresPagesRenderTest {
 
             // Start "Test connection" against A (delayed)
             composeRule.onNodeWithText("Test connection").performClick()
-            composeRule.waitUntil(5_000) { testStarted.count == 0L }
+            waitUntilIdleAnd { testStarted.count == 0L }
             composeRule.onAllNodesWithText("Testing connection\u2026").fetchSemanticsNodes().size shouldBe 1
 
             // Switch address to B in the dialog while A's test is still in flight
@@ -343,7 +349,7 @@ class ScoresPagesRenderTest {
 
             // Release A's delayed test response and wait until the app has read it
             releaseTest.countDown()
-            composeRule.waitUntil(5_000) { answersRead.get() == 1 }
+            waitUntilIdleAnd { answersRead.get() == 1 }
             composeRule.waitForIdle()
 
             // Delayed success from A must NOT appear, B must receive zero requests, and key row must say "Not set"

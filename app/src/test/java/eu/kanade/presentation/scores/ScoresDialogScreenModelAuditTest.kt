@@ -170,6 +170,14 @@ class ScoresDialogScreenModelAuditTest {
         }
         val newResults = model.state.value.searchState.shouldBeInstanceOf<ScoresSearchState.Results>()
         newResults.items.map { it.id } shouldContainExactly listOf(202L)
+
+        // Also a late tap on serverA's result, when serverB's results are there already, links nothing
+        model.linkEntry(oldResult)
+        testScheduler.runCurrent()
+        overrides.get(manga.source, manga.url) shouldBe null
+        model.linkEntry(newResults.items.single())
+        testScheduler.runCurrent()
+        overrides.get(manga.source, manga.url) shouldBe ScoreOverride.Link(202L)
         model.closeDialog()
     }
 
