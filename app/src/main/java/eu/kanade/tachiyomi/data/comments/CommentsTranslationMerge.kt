@@ -22,41 +22,45 @@ internal object CommentsTranslationMerge {
     /**
      * Computes the visible [Translation] from the comment's original blocks, visible part state,
      * and revealed passage states:
-     * - Passage 0 is the whole comment.
-     * - Passage n > 0 fills only `Hidden(n)` spans (distributing multi-block passages across
-     *   occurrences of `Hidden(n)` in reading order, remainder in the last occurrence).
-     * - If visible text is already translated (`Done`), an unsure/failed/unsupported/same passage
-     *   never takes away the visible translation (the passage simply stays uncovered in original).
-     * - If visible text is not translated yet, the base blocks are the original blocks with all
-     *   other hidden spans empty.
+     * - A whole-comment spoiler (`comment.spoiler`) uses passage 0 alone: `None` before 0 is
+     *   revealed; afterwards its state comes purely from `passages[0]`.
+     * - For non-spoiler comments, passage n > 0 fills only `Hidden(n)` spans (distributing
+     *   multi-block passages across occurrences of `Hidden(n)` in reading order, remainder in last).
+     * - When visible text is already translated (`Done`), an unsure/failed/unsupported/same passage
+     *   never takes away the visible translation.
+     * - Never returns `Done` with empty text for a comment that has text.
      */
     fun compute(
         comment: Comment,
         visible: PartState,
         passages: Map<Int, PartState>,
+        revealedNumbers: Set<Int>,
         mode: CommentsTranslateMode,
         userRequested: Boolean,
     ): Translation {
+        // Whole-comment spoiler: state comes from passage 0 alone (Item 4)
+        if (comment.spoiler) {
+            if (0 !in revealedNumbers) return Translation.None
+            return computePassageZero(comment, passages[0] ?: PartState.NotAsked, mode, userRequested)
+        }
+
         if (visible == PartState.Outdated || passages.values.any { it == PartState.Outdated }) {
             return Translation.Outdated
         }
 
         val doneVisible = visible as? PartState.Done
-        val doneZero = passages[0] as? PartState.Done
         val donePassages = passages.mapNotNull { (n, st) ->
             if (n > 0 && st is PartState.Done) n to st else null
         }.toMap()
 
-        if (doneZero != null) {
-            return Translation.Done(from = doneZero.from, text = doneZero.blocks)
-        }
-
-        // When visible translation is done, stay Done even if a passage is unsure/failed/same (Item 8)
         if (doneVisible != null || donePassages.isNotEmpty()) {
             val baseBlocks = doneVisible?.blocks ?: stripHiddenSpans(comment.text)
             var merged = baseBlocks
             for ((num, pDone) in donePassages) {
                 merged = applyPassageAcrossBlocks(merged, num, pDone.blocks)
+            }
+            if (merged.isEmpty() && comment.text.isNotEmpty()) {
+                return Translation.Failed
             }
             val from = doneVisible?.from?.ifBlank { null }
                 ?: donePassages.values.firstOrNull()?.from
@@ -64,7 +68,6 @@ internal object CommentsTranslationMerge {
             return Translation.Done(from = from, text = merged)
         }
 
-        // No visible translation yet: check if passage 0 (or any passage) is unsure/running/failed
         if (passages.values.any { it == PartState.Unsure }) {
             return Translation.Offered(chooseLanguage = true)
         }
@@ -84,7 +87,35 @@ internal object CommentsTranslationMerge {
                 mode == CommentsTranslateMode.ON_TAP && !userRequested -> Translation.Offered(chooseLanguage = false)
                 else -> Translation.Running
             }
-            is PartState.Done -> Translation.Done(visible.from, visible.blocks)
+            is PartState.Done -> if (visible.blocks.isEmpty() && comment.text.isNotEmpty()) {
+                Translation.Failed
+            } else {
+                Translation.Done(visible.from, visible.blocks)
+            }
+        }
+    }
+
+    private fun computePassageZero(
+        comment: Comment,
+        state: PartState,
+        mode: CommentsTranslateMode,
+        userRequested: Boolean,
+    ): Translation = when (state) {
+        is PartState.Done -> if (state.blocks.isEmpty() && comment.text.isNotEmpty()) {
+            Translation.Failed
+        } else {
+            Translation.Done(from = state.from, text = state.blocks)
+        }
+        PartState.Running -> Translation.Running
+        PartState.Same -> Translation.None
+        PartState.Unsure -> Translation.Offered(chooseLanguage = true)
+        PartState.Unsupported -> Translation.Unsupported
+        PartState.Failed, PartState.Retryable -> Translation.Failed
+        PartState.Outdated -> Translation.Outdated
+        PartState.NotAsked -> when {
+            mode == CommentsTranslateMode.NEVER -> Translation.None
+            mode == CommentsTranslateMode.ON_TAP && !userRequested -> Translation.Offered(chooseLanguage = false)
+            else -> Translation.Running
         }
     }
 

@@ -10,6 +10,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -457,8 +458,9 @@ class CommentsRepositoryTest {
         advanceUntilIdle()
 
         // Trigger refresh while first flight is still blocked -> second flight finishes first
-        env.repo.refresh(subject)
+        val refreshDeferred = async(dispatcher) { env.repo.refresh(subject) }
         advanceUntilIdle()
+        refreshDeferred.await() shouldBe true
         states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("NEW_REFRESH")
 
         // Item 4: release old flight -> must NOT overwrite newer answer in state or cache
@@ -466,5 +468,96 @@ class CommentsRepositoryTest {
         advanceUntilIdle()
         states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("NEW_REFRESH")
         job.cancel()
+    }
+
+    @Test
+    fun `two collectors of one subject with one refresh send one question and both reach DONE`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val calls = AtomicInteger(0)
+        val env = buildEnv(dispatcher) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
+                "/comments" -> 200 to groupJson(text = "v${calls.incrementAndGet()}")
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+        val s1 = mutableListOf<CommentsState>()
+        val s2 = mutableListOf<CommentsState>()
+        val j1 = launch(dispatcher) { env.repo.observe(subject).collect { s1.add(it) } }
+        val j2 = launch(dispatcher) { env.repo.observe(subject).collect { s2.add(it) } }
+        advanceUntilIdle()
+        calls.get() shouldBe 1
+
+        val refreshed = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        refreshed.await() shouldBe true
+        calls.get() shouldBe 2
+        s1.last().phase shouldBe CommentsState.Phase.DONE
+        s2.last().phase shouldBe CommentsState.Phase.DONE
+        s1.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("v2")
+        s2.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("v2")
+        j1.cancel()
+        j2.cancel()
+    }
+
+    @Test
+    fun `refresh returns true on answer and false on failure, offline, or when observer leaves`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val online = MutableStateFlow(true)
+        var mode = "ok"
+        val gate = CompletableDeferred<Unit>()
+        val env = buildEnv(dispatcher, networkOnline = online) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
+                "/comments" -> when (mode) {
+                    "ok" -> 200 to groupJson()
+                    "fail" -> -1 to ""
+                    else -> {
+                        runBlocking { gate.await() }
+                        200 to groupJson()
+                    }
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+
+        // No observer -> false at once
+        env.repo.refresh(subject) shouldBe false
+
+        val job = launch(dispatcher) { env.repo.observe(subject).collect { } }
+        advanceUntilIdle()
+
+        // Answer -> true
+        val rOk = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        rOk.await() shouldBe true
+
+        // Failure -> false
+        mode = "fail"
+        val rFail = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        rFail.await() shouldBe false
+
+        // Offline -> false
+        online.value = false
+        advanceUntilIdle()
+        val rOff = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        rOff.await() shouldBe false
+
+        // Observer leaves while waiting -> false
+        online.value = true
+        mode = "wait"
+        advanceUntilIdle()
+        val rLeave = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        job.cancel()
+        advanceUntilIdle()
+        rLeave.await() shouldBe false
+        gate.complete(Unit)
     }
 }

@@ -135,19 +135,20 @@ internal class CommentsTranslator(
             synchronized(lock) {
                 slot.lastTouchedAt = clock()
                 slot.userRequested = true
+                // Keep earlier language choice when `from` is null (e.g. "Try again") (Item 3)
                 val chosen = from?.takeIf { it.isNotBlank() }
-                slot.explicitFrom = chosen
+                if (chosen != null) slot.explicitFrom = chosen
                 for ((n, done) in cachedPassages) {
                     if (slot.passages[n] !is PartState.Done) {
                         slot.passages[n] = PartState.Done(done.from, done.text)
                     }
                 }
-                // Queue visible text if not yet done (and not whole-comment spoiler revealed as 0)
-                if (slot.visible !is PartState.Done && !(comment.spoiler && 0 in slot.revealedNumbers)) {
+                // Never ask for visible text of a whole-comment spoiler (Item 4)
+                if (!comment.spoiler && slot.visible !is PartState.Done) {
                     slot.visible = PartState.Running
                     slot.wantVisible = true
                 }
-                // Queue any revealed passages that aren't done yet (Item 9)
+                // Queue any revealed passages that aren't done yet
                 for (n in slot.revealedNumbers) {
                     val cur = slot.passages[n]
                     if (cur !is PartState.Done && n !in slot.inFlightPassages) {
@@ -249,11 +250,11 @@ internal class CommentsTranslator(
         val waitingRetry = slot.retryJob?.isActive == true
         val wantAutoVisible = mode == CommentsTranslateMode.AUTO || slot.userRequested
 
-        if (wantAutoVisible && !slot.inFlightVisible && !waitingRetry) {
+        if (!slot.comment.spoiler && wantAutoVisible && !slot.inFlightVisible && !waitingRetry) {
             val needVis = slot.visible == PartState.NotAsked ||
                 slot.visible == PartState.Running ||
                 (includeRetryable && slot.visible == PartState.Retryable)
-            if (needVis && !(slot.comment.spoiler && 0 in slot.revealedNumbers)) {
+            if (needVis) {
                 slot.visible = PartState.Running
                 slot.wantVisible = true
                 queue = true
@@ -287,7 +288,7 @@ internal class CommentsTranslator(
         }
         val needLoad = synchronized(lock) { !slot.cacheLoaded }
         if (needLoad) {
-            val cachedVisible = diskCache.getTranslation(visibleCacheKey(key))
+            val cachedVisible = if (comment.spoiler) null else diskCache.getTranslation(visibleCacheKey(key))
             synchronized(lock) {
                 if (!slot.cacheLoaded) {
                     slot.cacheLoaded = true
@@ -549,6 +550,7 @@ internal class CommentsTranslator(
             comment = slot.comment,
             visible = slot.visible,
             passages = slot.passages,
+            revealedNumbers = slot.revealedNumbers,
             mode = mode,
             userRequested = slot.userRequested,
         )

@@ -4,10 +4,12 @@ import eu.kanade.tachiyomi.data.scores.ScoreServer
 import eu.kanade.tachiyomi.data.scores.ScoresBackoff
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
@@ -15,12 +17,12 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Coordinates in-flight `/comments` requests:
  * - Deduplicates concurrent collectors per `(serverAddress, cacheKey)`.
- * - Decides termination and removes from [activeFlights] atomically under [lock] so a joining
- *   collector never attaches to a flight that is exiting.
- * - A replaced flight (e.g. after `refresh`) neither emits nor stores over the newer flight.
- * - Stopping the last collector cancels pending-retry sleep while letting an active HTTP call
- *   finish and store its result.
+ * - Each flight carries the [refreshTick] it was started for: a forced collector joins an active
+ *   flight whose tick is at least its own, and replaces only an older one.
+ * - Collectors on a replaced flight automatically follow the replacement flight's states.
+ * - Decides termination and removes from [activeFlights] atomically under [lock].
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class CommentsFlightCoordinator(
     private val scope: CoroutineScope,
     private val client: CommentsClient,
@@ -40,7 +42,9 @@ internal class CommentsFlightCoordinator(
         val key: FlightKey,
         val server: ScoreServer,
         val serverGen: Long,
+        val refreshTick: Long,
         val state: MutableStateFlow<CommentsState>,
+        val replacedBy: MutableStateFlow<Flight?> = MutableStateFlow(null),
         val collectors: AtomicInteger = AtomicInteger(0),
     ) {
         @Volatile
@@ -59,13 +63,15 @@ internal class CommentsFlightCoordinator(
         cacheKey: String,
         req: CommentsRequest,
         cached: CommentsDiskCache.CachedComments?,
+        refreshTick: Long = 0L,
         forceNew: Boolean = false,
     ): Flow<CommentsState> {
         val key = FlightKey(server.address, cacheKey)
         val flight = synchronized(lock) {
-            val existing = if (forceNew) null else activeFlights[key]
-            if (existing != null) {
-                existing.collectors.incrementAndGet()
+            val existing = activeFlights[key]
+            val canJoin = existing != null && (!forceNew || existing.refreshTick >= refreshTick)
+            if (canJoin) {
+                existing!!.collectors.incrementAndGet()
                 existing
             } else {
                 val initial = if (cached != null) {
@@ -77,10 +83,14 @@ internal class CommentsFlightCoordinator(
                     key = key,
                     server = server,
                     serverGen = serverGen,
+                    refreshTick = refreshTick,
                     state = MutableStateFlow(initial),
                     collectors = AtomicInteger(1),
                 )
                 activeFlights[key] = created
+                if (existing != null) {
+                    existing.replacedBy.value = created
+                }
                 created.job = scope.launch {
                     runFlight(created, req, cached)
                 }
@@ -88,12 +98,27 @@ internal class CommentsFlightCoordinator(
             }
         }
 
-        return flight.state.onCompletion {
-            val remaining = flight.collectors.decrementAndGet()
-            if (remaining <= 0) {
-                flight.retrySleepJob?.cancel()
-            }
+        return followFlight(flight, alreadyIncremented = true)
+    }
+
+    private fun followFlight(flight: Flight, alreadyIncremented: Boolean): Flow<CommentsState> {
+        if (!alreadyIncremented) {
+            flight.collectors.incrementAndGet()
         }
+        return flight.replacedBy
+            .flatMapLatest { next ->
+                if (next != null) {
+                    followFlight(next, alreadyIncremented = false)
+                } else {
+                    flight.state
+                }
+            }
+            .onCompletion {
+                val remaining = flight.collectors.decrementAndGet()
+                if (remaining <= 0) {
+                    flight.retrySleepJob?.cancel()
+                }
+            }
     }
 
     private fun isCurrentFlight(flight: Flight): Boolean = synchronized(lock) {
@@ -123,10 +148,6 @@ internal class CommentsFlightCoordinator(
         }
     }
 
-    /**
-     * Atomically checks if no collectors remain; if so, removes the flight from [activeFlights]
-     * and returns true (caller should stop). If a collector joined in the meantime, returns false.
-     */
     private fun stopIfNoCollectors(
         flight: Flight,
         groups: List<CommentGroup>,
@@ -230,7 +251,6 @@ internal class CommentsFlightCoordinator(
                     return
                 }
 
-                // Atomically check if any collector is still watching before sleeping for retry
                 if (stopIfNoCollectors(flight, groups, siteStates)) return
 
                 synchronized(lock) {

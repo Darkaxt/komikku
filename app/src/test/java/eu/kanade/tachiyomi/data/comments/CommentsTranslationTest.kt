@@ -328,4 +328,102 @@ class CommentsTranslationTest {
         advanceUntilIdle()
         bodies.size shouldBe callsBefore
     }
+
+    @Test
+    fun `translate with null from keeps earlier user-chosen language`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val calls = AtomicInteger(0)
+        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
+            when (calls.incrementAndGet()) {
+                1 -> 200 to """{"items":[{"id":"c1","state":"unsure"}]}"""
+                2 -> 200 to """{"items":[{"id":"c1","state":"failed"}]}"""
+                else -> 200 to """{"items":[{"id":"c1","state":"ok","from":"ja","text":[{"kind":"text","spans":[{"text":"OK_JA"}]}]}]}"""
+            }
+        }
+        val comment = sampleComment().copy(language = null)
+        val states = mutableListOf<Translation>()
+        val job = launch(dispatcher) { repo.translation("ref1", comment).collect { states.add(it) } }
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        states.last() shouldBe Translation.Offered(chooseLanguage = true)
+
+        // User chooses "ja", server fails
+        repo.translate("ref1", comment, from = "ja")
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        states.last() shouldBe Translation.Failed
+
+        // User taps "Try again" (from = null) -> must still send "source":"ja"
+        repo.translate("ref1", comment, from = null)
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        bodies.last().contains(""""source":"ja"""") shouldBe true
+        (states.last() is Translation.Done) shouldBe true
+        job.cancel()
+    }
+
+    @Test
+    fun `whole-comment spoiler uses passage 0 alone in both orders and for failed unsure same`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var nextState = "ok"
+        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
+            when (nextState) {
+                "ok" -> 200 to """{"items":[{"id":"s1","state":"ok","from":"ko","passages":[{"n":0,"text":[{"kind":"text","spans":[{"text":"SPOILER_TR"}]}]}]}]}"""
+                "failed" -> 200 to """{"items":[{"id":"s2","state":"failed"}]}"""
+                "unsure" -> 200 to """{"items":[{"id":"s3","state":"unsure"}]}"""
+                else -> 200 to """{"items":[{"id":"s4","state":"same"}]}"""
+            }
+        }
+
+        // Collect before reveal: None and zero requests until reveal(0)
+        val s1 = sampleComment().copy(id = "s1", spoiler = true)
+        val states1 = mutableListOf<Translation>()
+        val j1 = launch(dispatcher) { repo.translation("ref1", s1).collect { states1.add(it) } }
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        states1.last() shouldBe Translation.None
+        bodies.size shouldBe 0
+
+        repo.reveal("ref1", s1, 0)
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        bodies.size shouldBe 1
+        bodies[0].contains(""""reveal":[0]""") shouldBe true
+        (states1.last() as Translation.Done).text.first().spans.first() shouldBe CommentSpan.Text("SPOILER_TR")
+        j1.cancel()
+
+        // Reveal before collect: passage 0 failed -> Failed
+        nextState = "failed"
+        val s2 = sampleComment().copy(id = "s2", spoiler = true)
+        repo.reveal("ref1", s2, 0)
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        val states2 = mutableListOf<Translation>()
+        val j2 = launch(dispatcher) { repo.translation("ref1", s2).collect { states2.add(it) } }
+        advanceUntilIdle()
+        states2.last() shouldBe Translation.Failed
+        j2.cancel()
+
+        // Passage 0 unsure -> Offered(chooseLanguage = true)
+        nextState = "unsure"
+        val s3 = sampleComment().copy(id = "s3", spoiler = true)
+        val states3 = mutableListOf<Translation>()
+        val j3 = launch(dispatcher) { repo.translation("ref1", s3).collect { states3.add(it) } }
+        repo.reveal("ref1", s3, 0)
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        states3.last() shouldBe Translation.Offered(chooseLanguage = true)
+        j3.cancel()
+
+        // Passage 0 same -> None
+        nextState = "same"
+        val s4 = sampleComment().copy(id = "s4", spoiler = true)
+        val states4 = mutableListOf<Translation>()
+        val j4 = launch(dispatcher) { repo.translation("ref1", s4).collect { states4.add(it) } }
+        repo.reveal("ref1", s4, 0)
+        advanceTimeBy(200L)
+        advanceUntilIdle()
+        states4.last() shouldBe Translation.None
+        j4.cancel()
+    }
 }

@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreServer
 import eu.kanade.tachiyomi.data.scores.ScoresBackoff
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +84,8 @@ class CommentsRepositoryImpl(
 
     private val wakeTick = MutableStateFlow(0L)
     private val subjectRefreshTicks = ConcurrentHashMap<String, MutableStateFlow<Long>>()
+    private val subjectObservers = ConcurrentHashMap<String, AtomicInteger>()
+    private val pendingRefreshes = ConcurrentHashMap<Pair<String, Long>, CompletableDeferred<Boolean>>()
 
     private val requestBuilder: CommentsRequestBuilder = CommentsRequestBuilder(
         queryResolver = queryResolver,
@@ -154,6 +157,7 @@ class CommentsRepositoryImpl(
                     sitesRefreshServer = null
                 }
                 backoff.reset()
+                failAllPendingRefreshes()
                 if (server != null) {
                     diskCache.ensureServerAddress(server.address)
                 }
@@ -256,9 +260,11 @@ class CommentsRepositoryImpl(
     override fun observe(subject: CommentsSubject): Flow<CommentsState> = flow {
         val subjectKey = subjectKeyOf(subject)
         val subjectTick = subjectRefreshTicks.computeIfAbsent(subjectKey) { MutableStateFlow(0L) }
+        val obsCount = subjectObservers.computeIfAbsent(subjectKey) { AtomicInteger(0) }
         val consumedRefresh = AtomicLong(subjectTick.value)
 
         observeCollectors.incrementAndGet()
+        obsCount.incrementAndGet()
         val configFlow = combine(
             scoresPreferences.serverChanges(),
             unsupportedServer,
@@ -284,22 +290,41 @@ class CommentsRepositoryImpl(
                 .flatMapLatest { (cfg, sub) ->
                     val server = cfg.server
                     if (server == null || cfg.unsupported == server.address || !cfg.enabled) {
+                        completeRefresh(subjectKey, sub.refreshTick, answered = false)
                         return@flatMapLatest flowOf(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
                     }
-                    observeSnapshot(subject, server, cfg, sub, consumedRefresh)
+                    observeSnapshot(subject, subjectKey, server, cfg, sub, consumedRefresh)
                 },
         )
     }.onCompletion {
         observeCollectors.decrementAndGet()
+        val subjectKey = subjectKeyOf(subject)
+        val remaining = subjectObservers[subjectKey]?.decrementAndGet() ?: 0
+        if (remaining <= 0) {
+            failPendingRefreshesFor(subjectKey)
+        }
     }.flowOn(dispatcher)
 
-    override suspend fun refresh(subject: CommentsSubject) {
-        val server = scoresPreferences.server() ?: return
-        if (unsupportedServer.value == server.address || !preferences.enabled.get()) return
-        backoff.reset()
+    override suspend fun refresh(subject: CommentsSubject): Boolean {
+        val server = scoresPreferences.server() ?: return false
+        if (unsupportedServer.value == server.address || !preferences.enabled.get()) return false
         val key = subjectKeyOf(subject)
-        val flow = subjectRefreshTicks.computeIfAbsent(key) { MutableStateFlow(0L) }
-        flow.value = flow.value + 1L
+        if ((subjectObservers[key]?.get() ?: 0) <= 0) return false
+
+        backoff.reset()
+        val deferred = CompletableDeferred<Boolean>()
+        val tickFlow = subjectRefreshTicks.computeIfAbsent(key) { MutableStateFlow(0L) }
+        val newTick = synchronized(tickFlow) {
+            val next = tickFlow.value + 1L
+            pendingRefreshes[key to next] = deferred
+            tickFlow.value = next
+            next
+        }
+        if ((subjectObservers[key]?.get() ?: 0) <= 0) {
+            pendingRefreshes.remove(key to newTick)?.complete(false)
+            return false
+        }
+        return deferred.await()
     }
 
     override suspend fun page(
@@ -413,6 +438,7 @@ class CommentsRepositoryImpl(
 
     private fun observeSnapshot(
         subject: CommentsSubject,
+        subjectKey: String,
         server: ScoreServer,
         cfg: ObserveConfig,
         sub: SubjectSnapshot,
@@ -427,10 +453,10 @@ class CommentsRepositoryImpl(
         )
         if (built == null) {
             emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
+            completeRefresh(subjectKey, sub.refreshTick, answered = false)
             return@flow
         }
 
-        // Show remembered answer FIRST before any network call
         diskCache.ensureServerAddress(server.address)
         val cached = diskCache.get(built.cacheKey)
         val forceRefresh = sub.refreshTick > consumedRefresh.get()
@@ -456,6 +482,7 @@ class CommentsRepositoryImpl(
                     phase = CommentsState.Phase.OFFLINE,
                 ),
             )
+            completeRefresh(subjectKey, sub.refreshTick, answered = false)
             return@flow
         }
 
@@ -463,6 +490,7 @@ class CommentsRepositoryImpl(
             refreshSites()
             if (unsupportedServer.value == server.address) {
                 emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
+                completeRefresh(subjectKey, sub.refreshTick, answered = false)
                 return@flow
             }
         }
@@ -476,10 +504,10 @@ class CommentsRepositoryImpl(
                     phase = CommentsState.Phase.UNREACHABLE,
                 ),
             )
+            completeRefresh(subjectKey, sub.refreshTick, answered = false)
             return@flow
         }
 
-        // Consume forced refresh only once its question actually goes out (Item 1)
         if (forceRefresh) {
             consumedRefresh.set(sub.refreshTick)
         }
@@ -490,9 +518,45 @@ class CommentsRepositoryImpl(
             cacheKey = built.cacheKey,
             req = built.request,
             cached = cached,
+            refreshTick = sub.refreshTick,
             forceNew = forceRefresh,
         )
-        emitAll(flightFlow)
+        flightFlow.collect { state ->
+            emit(state)
+            if (forceRefresh && isTerminalPhase(state.phase)) {
+                completeRefresh(subjectKey, sub.refreshTick, answered = state.phase == CommentsState.Phase.DONE)
+            }
+        }
+    }
+
+    private fun isTerminalPhase(phase: CommentsState.Phase): Boolean = when (phase) {
+        CommentsState.Phase.DONE,
+        CommentsState.Phase.UNAVAILABLE,
+        CommentsState.Phase.UNREACHABLE,
+        CommentsState.Phase.OFFLINE,
+        -> true
+        CommentsState.Phase.LOADING,
+        CommentsState.Phase.PARTIAL,
+        -> false
+    }
+
+    private fun completeRefresh(subjectKey: String, tick: Long, answered: Boolean) {
+        if (tick <= 0L) return
+        pendingRefreshes.remove(subjectKey to tick)?.complete(answered)
+    }
+
+    private fun failPendingRefreshesFor(subjectKey: String) {
+        for (k in pendingRefreshes.keys.toList()) {
+            if (k.first == subjectKey) {
+                pendingRefreshes.remove(k)?.complete(false)
+            }
+        }
+    }
+
+    private fun failAllPendingRefreshes() {
+        for (k in pendingRefreshes.keys.toList()) {
+            pendingRefreshes.remove(k)?.complete(false)
+        }
     }
 
     private fun subjectKeyOf(subject: CommentsSubject): String = when (subject) {
