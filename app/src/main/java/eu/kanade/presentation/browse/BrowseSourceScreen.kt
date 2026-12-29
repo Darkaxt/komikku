@@ -22,6 +22,7 @@ import eu.kanade.presentation.browse.components.BrowseSourceEHentaiList
 import eu.kanade.presentation.browse.components.BrowseSourceList
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.source.Source
 import exh.metadata.metadata.RaisedSearchMetadata
 import exh.source.isEhBasedSource
@@ -60,6 +61,7 @@ fun BrowseSourceContent(
     onMangaLongClick: (Manga) -> Unit,
     // KMK -->
     selection: List<Manga>,
+    scorePlacement: ScorePlacement? = null,
     // KMK <--
 ) {
     val context = LocalContext.current
@@ -164,6 +166,7 @@ fun BrowseSourceContent(
                 onMangaLongClick = onMangaLongClick,
                 // KMK -->
                 selection = selection,
+                scorePlacement = scorePlacement,
                 // KMK <--
             )
         }
@@ -177,6 +180,7 @@ fun BrowseSourceContent(
                 onMangaLongClick = onMangaLongClick,
                 // KMK -->
                 selection = selection,
+                scorePlacement = scorePlacement,
                 usePanoramaCover = true,
                 // KMK <--
             )
@@ -190,6 +194,7 @@ fun BrowseSourceContent(
                 onMangaLongClick = onMangaLongClick,
                 // KMK -->
                 selection = selection,
+                scorePlacement = scorePlacement,
                 // KMK <--
             )
         }
@@ -202,6 +207,7 @@ fun BrowseSourceContent(
                 onMangaLongClick = onMangaLongClick,
                 // KMK -->
                 selection = selection,
+                scorePlacement = scorePlacement,
                 // KMK <--
             )
         }

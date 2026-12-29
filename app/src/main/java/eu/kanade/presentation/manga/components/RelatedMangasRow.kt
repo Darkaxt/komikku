@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.browse.components.EmptyResultItem
 import eu.kanade.presentation.browse.components.GlobalSearchLoadingResultItem
 import eu.kanade.presentation.browse.components.MangaItem
+import eu.kanade.presentation.scores.scoredIn
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.ui.manga.RelatedManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
@@ -75,6 +77,7 @@ fun RelatedMangaCardRow(
                 onClick = { onMangaClick(manga) },
                 onLongClick = { onMangaLongClick(manga) },
                 isSelected = false,
+                scoredTitle = manga.scoredIn(ScorePlacement.RECOMMENDATIONS),
             )
         }
         if (loading != null) {

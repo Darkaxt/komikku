@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.scores.scoredIn
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.MangaCover
@@ -74,6 +76,9 @@ internal fun LibraryList(
                 } else {
                     null
                 },
+                // KMK -->
+                scoredTitle = manga.scoredIn(ScorePlacement.LIBRARY),
+                // KMK <--
             )
         }
     }

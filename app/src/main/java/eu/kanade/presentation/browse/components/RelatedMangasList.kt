@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.util.fastAny
 import eu.kanade.presentation.browse.RelatedMangaTitle
 import eu.kanade.presentation.browse.RelatedMangasLoadingItem
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.ui.manga.RelatedManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
@@ -105,6 +106,7 @@ fun RelatedMangasList(
                             onLongClick = { onMangaLongClick(manga) },
                             isSelected = selection.fastAny { selected -> selected.id == manga.id },
                             metadata = null,
+                            scorePlacement = ScorePlacement.RECOMMENDATIONS,
                         )
                     }
                 }

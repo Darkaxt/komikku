@@ -36,6 +36,7 @@ import eu.kanade.presentation.browse.components.GlobalSearchLoadingResultItem
 import eu.kanade.presentation.browse.components.GlobalSearchResultItem
 import eu.kanade.presentation.browse.components.SourceIcon
 import eu.kanade.presentation.components.SourcesSearchBox
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.browse.feed.FeedScreenState
@@ -177,6 +178,7 @@ fun FeedItem(
                 // KMK -->
                 onLongClick = onLongClickManga,
                 selection = selection,
+                scorePlacement = ScorePlacement.SEARCH_AND_FEEDS,
                 // KMK <--
             )
         }

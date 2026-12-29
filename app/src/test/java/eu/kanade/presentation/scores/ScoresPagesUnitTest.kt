@@ -112,7 +112,7 @@ class ScoresPagesUnitTest {
     }
 
     @Test
-    fun `dialog model link suppress and automatic actions update overrides and state`() = runBlocking {
+    fun `dialog model link suppress and automatic actions update overrides and state`(): Unit = runBlocking {
         val server = MockWebServer()
         server.start()
         try {

@@ -55,6 +55,7 @@ class RatedCoverUrlBuilderTest {
         narrow shouldContain "/-/mangabaka/rating-order/2060.jpg?"
         narrow shouldContain "maxRatings=2"
         narrow shouldContain "ratingBarPos=left-center"
+        narrow shouldContain "fontScale=1.5"
         narrow shouldContain "v=v123"
         narrow shouldNotContain "img="
 
@@ -69,6 +70,40 @@ class RatedCoverUrlBuilderTest {
         wide.shouldNotBeNull()
         wide shouldContain "maxRatings=3"
         wide shouldContain "ratingBarPos=bottom"
+        wide shouldContain "fontScale=1.1"
+
+        val large = RatedCoverUrlBuilder.build(
+            entry = entry,
+            aspect = 0.667f,
+            widthPx = 500,
+            widthDp = 215f,
+            chipPosition = ChipPosition.BOTTOM,
+            preferences = prefs,
+        )
+        large.shouldNotBeNull()
+        large shouldNotContain "fontScale"
+    }
+
+    @Test
+    fun `text is larger on small covers, in the steps the server takes`() {
+        val scales = listOf(40, 88, 96, 110, 120, 128, 130, 150, 215).associateWith {
+            RatedCoverUrlBuilder.fontScale(it.toFloat())
+        }
+        scales shouldBe mapOf(
+            40 to "1.5",
+            88 to "1.5",
+            96 to "1.5",
+            110 to "1.3",
+            120 to "1.2",
+            128 to "1.2",
+            130 to "1.1",
+            150 to null,
+            215 to null,
+        )
+        val steps = setOf(null, "1.1", "1.2", "1.3", "1.4", "1.5")
+        (1..1000).all { RatedCoverUrlBuilder.fontScale(it.toFloat()) in steps } shouldBe true
+        RatedCoverUrlBuilder.fontScale(0f) shouldBe null
+        RatedCoverUrlBuilder.fontScale(Float.NaN) shouldBe null
     }
 
     @Test

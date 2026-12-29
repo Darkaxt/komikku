@@ -50,17 +50,13 @@ class RatedCoverFetcher(
             throw ScoresException("scores server is backing off")
         }
 
+        val startedAt = repository.nowMillis()
         val response = try {
             scoresClient.fetchRatedCover(data.ratedUrl)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: ScoresException) {
-            if (e.httpCode != 404) {
-                repository.recordCoverFailure()
-            }
-            throw e
         } catch (e: Throwable) {
-            repository.recordCoverFailure()
+            repository.recordCoverFailure(e, startedAt)
             throw e
         }
 

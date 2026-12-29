@@ -1,9 +1,11 @@
 package eu.kanade.presentation.scores
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,13 +20,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.github.takahirom.roborazzi.RoborazziOptions
-import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreRating
@@ -33,20 +34,25 @@ import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
+/** Draws title page rows, dialog states, and settings states into build/score-pictures. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = android.app.Application::class, sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@Config(application = Application::class, sdk = [35], qualifiers = "w1000dp-h1400dp-xhdpi")
 class ScoresPagesRenderTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    private val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private val outputDir = "build/outputs/roborazzi"
+    @get:Rule
+    val rules: RuleChain = RuleChain.outerRule(ScoreTestSetup()).around(composeRule)
+
+    private val outputDir = File("build/score-pictures")
 
     private val allSixRatings = listOf(
         ScoreRating("myanimelist", 8.7, 87, "https://myanimelist.net/manga/1"),
@@ -95,7 +101,7 @@ class ScoresPagesRenderTest {
             LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
         ) {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-                Surface(modifier = Modifier.width(widthDp.dp)) {
+                Surface(modifier = Modifier.width(widthDp.dp).testTag("shot")) {
                     content()
                 }
             }
@@ -103,18 +109,16 @@ class ScoresPagesRenderTest {
     }
 
     private fun capture(name: String, content: @Composable () -> Unit) {
+        outputDir.mkdirs()
         composeRule.setContent(content)
         composeRule.waitForIdle()
-        composeRule.onRoot().captureRoboImage(
-            filePath = "$outputDir/$name.png",
-            roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record),
-        )
+        composeRule.onNodeWithTag("shot").captureRoboImage(File(outputDir, "$name.png"))
     }
 
     @Test
     fun renderTitlePageRows() {
         for (count in listOf(1, 3, 6)) {
-            capture("row_${count}_phone_light") {
+            capture("pages-row-${count}-phone-light") {
                 RenderWrapper(dark = false, widthDp = 360) {
                     TitlePageScoresRow(
                         entry = sampleEntry(count),
@@ -124,7 +128,7 @@ class ScoresPagesRenderTest {
                     )
                 }
             }
-            capture("row_${count}_phone_dark") {
+            capture("pages-row-${count}-phone-dark") {
                 RenderWrapper(dark = true, widthDp = 360) {
                     TitlePageScoresRow(
                         entry = sampleEntry(count),
@@ -134,7 +138,7 @@ class ScoresPagesRenderTest {
                     )
                 }
             }
-            capture("row_${count}_tablet_light") {
+            capture("pages-row-${count}-tablet-light") {
                 RenderWrapper(dark = false, widthDp = 640) {
                     TitlePageScoresRow(
                         entry = sampleEntry(count),
@@ -147,7 +151,7 @@ class ScoresPagesRenderTest {
             }
         }
 
-        capture("row_6_font15") {
+        capture("pages-row-6-font15") {
             RenderWrapper(dark = false, fontScale = 1.5f, widthDp = 360) {
                 TitlePageScoresRow(
                     entry = sampleEntry(6),
@@ -158,7 +162,7 @@ class ScoresPagesRenderTest {
             }
         }
 
-        capture("row_6_rtl") {
+        capture("pages-row-6-rtl") {
             RenderWrapper(dark = false, rtl = true, widthDp = 360) {
                 TitlePageScoresRow(
                     entry = sampleEntry(6),
@@ -174,18 +178,18 @@ class ScoresPagesRenderTest {
     fun renderDialogStates() {
         val cover = generatedCoverBitmap()
         val states = listOf(
-            "dialog_loading" to ScoresDialogUiState(detailState = ScoresDetailState.Loading),
-            "dialog_matched" to ScoresDialogUiState(detailState = ScoresDetailState.Matched(sampleEntry(6)), hasOverride = true),
-            "dialog_unrated" to ScoresDialogUiState(
+            "pages-dialog-loading" to ScoresDialogUiState(detailState = ScoresDetailState.Loading),
+            "pages-dialog-matched" to ScoresDialogUiState(detailState = ScoresDetailState.Matched(sampleEntry(6)), hasOverride = true),
+            "pages-dialog-unrated" to ScoresDialogUiState(
                 detailState = ScoresDetailState.Unrated(
                     ScoreEntry(status = ScoreStatus.UNRATED, id = 2060L, title = "Unrated Title", year = 2025, type = "manga"),
                 ),
             ),
-            "dialog_suppressed" to ScoresDialogUiState(detailState = ScoresDetailState.Suppressed, hasOverride = true),
-            "dialog_nothing_found" to ScoresDialogUiState(detailState = ScoresDetailState.NothingFound),
-            "dialog_unreachable" to ScoresDialogUiState(detailState = ScoresDetailState.ServerUnreachable),
-            "dialog_wrong_key" to ScoresDialogUiState(detailState = ScoresDetailState.WrongKey),
-            "dialog_search_results" to ScoresDialogUiState(
+            "pages-dialog-suppressed" to ScoresDialogUiState(detailState = ScoresDetailState.Suppressed, hasOverride = true),
+            "pages-dialog-nothing-found" to ScoresDialogUiState(detailState = ScoresDetailState.NothingFound),
+            "pages-dialog-unreachable" to ScoresDialogUiState(detailState = ScoresDetailState.ServerUnreachable),
+            "pages-dialog-wrong-key" to ScoresDialogUiState(detailState = ScoresDetailState.WrongKey),
+            "pages-dialog-search-results" to ScoresDialogUiState(
                 mode = ScoresDialogMode.SEARCH,
                 searchQuery = "Sample Manga",
                 searchState = ScoresSearchState.Results(
@@ -195,12 +199,12 @@ class ScoresPagesRenderTest {
                     ),
                 ),
             ),
-            "dialog_search_empty" to ScoresDialogUiState(
+            "pages-dialog-search-empty" to ScoresDialogUiState(
                 mode = ScoresDialogMode.SEARCH,
                 searchQuery = "Unknown",
                 searchState = ScoresSearchState.Empty,
             ),
-            "dialog_search_wrong_key" to ScoresDialogUiState(
+            "pages-dialog-search-wrong-key" to ScoresDialogUiState(
                 mode = ScoresDialogMode.SEARCH,
                 searchQuery = "Sample",
                 searchState = ScoresSearchState.WrongKey,
@@ -233,7 +237,7 @@ class ScoresPagesRenderTest {
         val cover = generatedCoverBitmap()
         val sites = ScoreSite.defaultOrder.map { it to true }
 
-        capture("settings_with_server_on") {
+        capture("pages-settings-with-server-on") {
             RenderWrapper(dark = false, widthDp = 380) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                     Text("Scores (Server configured, ON)", style = MaterialTheme.typography.titleMedium)
@@ -248,7 +252,7 @@ class ScoresPagesRenderTest {
             }
         }
 
-        capture("settings_with_server_off") {
+        capture("pages-settings-with-server-off") {
             RenderWrapper(dark = false, widthDp = 380) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                     Text("Scores (Server configured, OFF)", style = MaterialTheme.typography.titleMedium)
@@ -263,7 +267,7 @@ class ScoresPagesRenderTest {
             }
         }
 
-        capture("settings_without_server") {
+        capture("pages-settings-without-server") {
             RenderWrapper(dark = false, widthDp = 380) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                     Text("Scores (No server)", style = MaterialTheme.typography.titleMedium)

@@ -21,6 +21,9 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.library.components.CommonMangaItemDefaults
 import eu.kanade.presentation.library.components.MangaComfortableGridItem
 import eu.kanade.presentation.manga.components.RatioSwitchToPanorama
+import eu.kanade.presentation.scores.ScoredTitle
+import eu.kanade.presentation.scores.scoredIn
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.asMangaCover
@@ -39,6 +42,7 @@ fun GlobalSearchCardRow(
     onLongClick: (Manga) -> Unit,
     // KMK -->
     selection: List<Manga>,
+    scorePlacement: ScorePlacement? = null,
     // KMK <--
 ) {
     if (titles.isEmpty()) {
@@ -60,6 +64,7 @@ fun GlobalSearchCardRow(
                 onLongClick = { onLongClick(title) },
                 // KMK -->
                 isSelected = selection.fastAny { selected -> selected.id == title.id },
+                scoredTitle = title.scoredIn(scorePlacement),
                 // KMK <--
             )
         }
@@ -76,6 +81,7 @@ internal fun MangaItem(
     // KMK -->
     isSelected: Boolean = false,
     usePanoramaCover: Boolean? = null,
+    scoredTitle: ScoredTitle? = null,
     // KMK <--
 ) {
     // KMK -->
@@ -101,6 +107,7 @@ internal fun MangaItem(
             coverRatio = coverRatio,
             usePanoramaCover = panoramaCover,
             fitToPanoramaCover = true,
+            scoredTitle = scoredTitle,
             // KMK <--
             coverAlpha = if (isFavorite) CommonMangaItemDefaults.BrowseFavoriteCoverAlpha else 1f,
             onClick = onClick,
