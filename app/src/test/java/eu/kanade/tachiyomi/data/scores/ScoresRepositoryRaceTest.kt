@@ -2,13 +2,16 @@ package eu.kanade.tachiyomi.data.scores
 
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -128,55 +131,58 @@ class ScoresRepositoryRaceTest {
     fun `key change during delayed batch on multi-threaded executor never drops retry`(
         @TempDir tempDir: File,
     ) = runBlocking {
-        val pool = Executors.newFixedThreadPool(4)
-        val dispatcher = pool.asCoroutineDispatcher()
-        try {
-            val firstStarted = CountDownLatch(1)
-            val releaseFirst = CountDownLatch(1)
-            val server = startServer { req ->
-                if (req.headers[ScoresClient.HEADER_API_KEY] == "key1") {
-                    firstStarted.countDown()
-                    releaseFirst.await(5, TimeUnit.SECONDS)
-                    jsonResponse(
-                        """{"items":[{"ref":"0","status":"matched","id":11,"title":"T","ratings":[{"source":"anilist","value":60,"score":60}]}]}""",
-                    )
-                } else {
-                    jsonResponse(
-                        """{"items":[{"ref":"0","status":"matched","id":22,"title":"T","ratings":[{"source":"anilist","value":90,"score":90}]}]}""",
-                    )
+        withTimeout(15_000L) {
+            val pool = Executors.newFixedThreadPool(4)
+            val dispatcher = pool.asCoroutineDispatcher()
+            var job: Job? = null
+            try {
+                val firstStarted = CountDownLatch(1)
+                val releaseFirst = CountDownLatch(1)
+                val server = startServer { req ->
+                    if (req.headers[ScoresClient.HEADER_API_KEY] == "key1") {
+                        firstStarted.countDown()
+                        releaseFirst.await(5, TimeUnit.SECONDS)
+                        jsonResponse(
+                            """{"items":[{"ref":"0","status":"matched","id":11,"title":"T","ratings":[{"source":"anilist","value":60,"score":60}]}]}""",
+                        )
+                    } else {
+                        jsonResponse(
+                            """{"items":[{"ref":"0","status":"matched","id":22,"title":"T","ratings":[{"source":"anilist","value":90,"score":90}]}]}""",
+                        )
+                    }
                 }
-            }
 
-            val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-                setServer(server.url("/").toString(), "key1")
-            }
-            val cache = ScoresDiskCache(File(tempDir, "mt.json"))
-            val overrides = ScoreOverridesStore(prefs)
-            val repo = ScoresRepository(
-                preferences = prefs,
-                client = ScoresClient(prefs),
-                diskCache = cache,
-                queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
-                overrides = overrides,
-                batchWindowMillis = 15L,
-                dispatcher = dispatcher,
-            )
-
-            val received22 = CountDownLatch(1)
-            val job = launch(dispatcher) {
-                repo.observe(ScoreQuery(ScoreKey(1L, "/mt"), "T")).collect { entry ->
-                    if (entry?.id == 22L) received22.countDown()
+                val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+                    setServer(server.url("/").toString(), "key1")
                 }
-            }
-            firstStarted.await(5, TimeUnit.SECONDS) shouldBe true
+                val cache = ScoresDiskCache(File(tempDir, "mt.json"))
+                val overrides = ScoreOverridesStore(prefs)
+                val repo = ScoresRepository(
+                    preferences = prefs,
+                    client = ScoresClient(prefs),
+                    diskCache = cache,
+                    queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+                    overrides = overrides,
+                    batchWindowMillis = 15L,
+                    dispatcher = dispatcher,
+                )
 
-            prefs.setServer(server.url("/").toString(), "key2")
-            releaseFirst.countDown()
-            received22.await(5, TimeUnit.SECONDS) shouldBe true
-            job.cancel()
-        } finally {
-            dispatcher.close()
-            pool.shutdownNow()
+                val received22 = CountDownLatch(1)
+                job = launch(dispatcher) {
+                    repo.observe(ScoreQuery(ScoreKey(1L, "/mt"), "T")).collect { entry ->
+                        if (entry?.id == 22L) received22.countDown()
+                    }
+                }
+                firstStarted.await(5, TimeUnit.SECONDS) shouldBe true
+
+                prefs.setServer(server.url("/").toString(), "key2")
+                releaseFirst.countDown()
+                received22.await(5, TimeUnit.SECONDS) shouldBe true
+            } finally {
+                job?.cancelAndJoin()
+                dispatcher.close()
+                pool.shutdownNow()
+            }
         }
     }
 

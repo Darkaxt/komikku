@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -26,6 +27,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -239,82 +241,85 @@ class ScoresDialogScreenModelAuditTest {
     fun `correction returns to UI caller immediately while disk cache write is blocked`(
         @TempDir tempDir: File,
     ) = runBlocking {
-        val pool = Executors.newFixedThreadPool(2)
-        val repoDispatcher = pool.asCoroutineDispatcher()
-        Dispatchers.setMain(Dispatchers.Unconfined)
-        val persistEntered = CountDownLatch(1)
-        val releasePersist = CountDownLatch(1)
-        val blockPersist = AtomicBoolean(true)
-        try {
-            val server = startServer {
-                jsonResponse(
-                    """{"items":[{"ref":"0","status":"matched","id":10,"title":"T","ratings":[{"source":"anilist","value":80,"score":80}]}]}""",
+        withTimeout(15_000L) {
+            val pool = Executors.newFixedThreadPool(2)
+            val repoDispatcher = pool.asCoroutineDispatcher()
+            Dispatchers.setMain(Dispatchers.Unconfined)
+            val persistEntered = CountDownLatch(1)
+            val releasePersist = CountDownLatch(1)
+            val blockPersist = AtomicBoolean(true)
+            var obsJob: kotlinx.coroutines.Job? = null
+            try {
+                val server = startServer {
+                    jsonResponse(
+                        """{"items":[{"ref":"0","status":"matched","id":10,"title":"T","ratings":[{"source":"anilist","value":80,"score":80}]}]}""",
+                    )
+                }
+                val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+                    setServer(server.url("/").toString(), "k")
+                }
+                val overrides = ScoreOverridesStore(prefs)
+                val cache = ScoresDiskCache(
+                    file = File(tempDir, "blocked-write.json"),
+                    onBeforePersist = {
+                        if (blockPersist.compareAndSet(true, false)) {
+                            persistEntered.countDown()
+                            releasePersist.await(5, TimeUnit.SECONDS)
+                        }
+                    },
                 )
+                val repo = ScoresRepository(
+                    preferences = prefs,
+                    client = ScoresClient(prefs),
+                    diskCache = cache,
+                    queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+                    overrides = overrides,
+                    batchWindowMillis = 10L,
+                    dispatcher = repoDispatcher,
+                )
+                val manga = Manga.create().copy(id = 1L, source = 10L, url = "/blocked", ogTitle = "T")
+
+                // Trigger a batch write that holds writeLock while blocked inside persist()
+                obsJob = launch(repoDispatcher) {
+                    repo.observe(ScoreQuery(ScoreKey(manga.source, manga.url), "T")).collect {}
+                }
+                persistEntered.await(5, TimeUnit.SECONDS) shouldBe true
+
+                val model = ScoresDialogScreenModel(
+                    mangaId = manga.id,
+                    sourceId = manga.source,
+                    mangaUrl = manga.url,
+                    mangaTitle = manga.title,
+                    repository = repo,
+                    preferences = prefs,
+                    overridesStore = overrides,
+                    getManga = { manga },
+                    ioDispatcher = repoDispatcher,
+                )
+
+                // Calling suppressScores() must return immediately on this thread without blocking on writeLock!
+                model.suppressScores()
+                model.state.value.detailState shouldBe ScoresDetailState.Suppressed
+
+                // Release the blocked disk write; the correction job then finishes and clears the cache
+                releasePersist.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (overrides.get(manga.source, manga.url) != ScoreOverride.Suppress ||
+                    cache.get(ScoreKey(manga.source, manga.url).serialize()) != null
+                ) {
+                    check(System.nanoTime() < deadline) { "Timed out waiting for correction to finish" }
+                    Thread.yield()
+                }
+                overrides.get(manga.source, manga.url) shouldBe ScoreOverride.Suppress
+                cache.get(ScoreKey(manga.source, manga.url).serialize()) shouldBe null
+
+                model.screenModelScope.cancel()
+            } finally {
+                releasePersist.countDown()
+                obsJob?.cancelAndJoin()
+                repoDispatcher.close()
+                pool.shutdownNow()
             }
-            val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-                setServer(server.url("/").toString(), "k")
-            }
-            val overrides = ScoreOverridesStore(prefs)
-            val cache = ScoresDiskCache(
-                file = File(tempDir, "blocked-write.json"),
-                onBeforePersist = {
-                    if (blockPersist.compareAndSet(true, false)) {
-                        persistEntered.countDown()
-                        releasePersist.await(5, TimeUnit.SECONDS)
-                    }
-                },
-            )
-            val repo = ScoresRepository(
-                preferences = prefs,
-                client = ScoresClient(prefs),
-                diskCache = cache,
-                queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
-                overrides = overrides,
-                batchWindowMillis = 10L,
-                dispatcher = repoDispatcher,
-            )
-            val manga = Manga.create().copy(id = 1L, source = 10L, url = "/blocked", ogTitle = "T")
-
-            // Trigger a batch write that holds writeLock while blocked inside persist()
-            val obsJob = launch(repoDispatcher) {
-                repo.observe(ScoreQuery(ScoreKey(manga.source, manga.url), "T")).collect {}
-            }
-            persistEntered.await(5, TimeUnit.SECONDS) shouldBe true
-
-            val model = ScoresDialogScreenModel(
-                mangaId = manga.id,
-                sourceId = manga.source,
-                mangaUrl = manga.url,
-                mangaTitle = manga.title,
-                repository = repo,
-                preferences = prefs,
-                overridesStore = overrides,
-                getManga = { manga },
-                ioDispatcher = repoDispatcher,
-            )
-
-            // Calling suppressScores() must return immediately on this thread without blocking on writeLock!
-            model.suppressScores()
-            model.state.value.detailState shouldBe ScoresDetailState.Suppressed
-
-            // Release the blocked disk write; the correction job then finishes and clears the cache
-            releasePersist.countDown()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (overrides.get(manga.source, manga.url) != ScoreOverride.Suppress ||
-                cache.get(ScoreKey(manga.source, manga.url).serialize()) != null
-            ) {
-                check(System.nanoTime() < deadline) { "Timed out waiting for correction to finish" }
-                Thread.yield()
-            }
-            overrides.get(manga.source, manga.url) shouldBe ScoreOverride.Suppress
-            cache.get(ScoreKey(manga.source, manga.url).serialize()) shouldBe null
-
-            obsJob.cancel()
-            model.screenModelScope.cancel()
-        } finally {
-            releasePersist.countDown()
-            repoDispatcher.close()
-            pool.shutdownNow()
         }
     }
 }
