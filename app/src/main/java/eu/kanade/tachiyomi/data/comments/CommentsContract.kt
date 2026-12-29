@@ -103,6 +103,8 @@ data class CommentGroup(
 @Immutable
 data class Comment(
     val id: String,
+    /** Changes with the text. A translation is of this one only. */
+    val rev: String,
     val author: String,
     val text: List<CommentBlock>,
     val url: String,
@@ -148,7 +150,18 @@ sealed interface CommentPage {
 }
 
 @Immutable
-data class Episode(val id: String, val number: Double?, val name: String, val releasedAt: Long?)
+data class Episode(
+    val id: String,
+    val number: Double?,
+    val name: String,
+    val releasedAt: Long?,
+    /** Language and group, at a site that has a chapter several times; otherwise empty. */
+    val release: String = "",
+)
+
+/** A part of a site's list: [start] is the position of the first of [episodes] among [total]. */
+@Immutable
+data class EpisodeWindow(val episodes: List<Episode>, val start: Int, val total: Int)
 
 /** A comment's translation. The original is always at hand in [Comment]. */
 @Immutable
@@ -163,6 +176,9 @@ sealed interface Translation {
     /** @param text with each hidden passage as [CommentSpan.Hidden], empty until it was uncovered and translated */
     data class Done(val from: String, val text: List<CommentBlock>) : Translation
     data object Failed : Translation
+
+    /** The writer changed or removed the comment since: load the list again before anything is uncovered. */
+    data object Outdated : Translation
 
     /** The server can't translate this language. */
     data object Unsupported : Translation
@@ -200,8 +216,8 @@ interface CommentsRepository {
         parent: String? = null,
     ): CommentPage
 
-    /** Null when the server or the site doesn't answer. */
-    suspend fun episodes(from: PickFrom, near: Double?): List<Episode>?
+    /** Around the number [near], or from the position [start]. Null when the server or the site doesn't answer. */
+    suspend fun episodes(from: PickFrom, near: Double? = null, start: Int? = null): EpisodeWindow?
 
     /** Remembered for this title and site; the following chapters are then found by their distance. */
     suspend fun pick(subject: CommentsSubject.Chapter, from: PickFrom, episode: Episode)
