@@ -212,8 +212,7 @@ internal fun querySatisfies(asked: ScoreQuery, needed: ScoreQuery): Boolean {
     }
     if (askedManual != null) return false
     if (asked.title != needed.title) return false
-    val neededIds = needed.ids?.takeUnless { it.isEmpty() }
-    if (neededIds != null && asked.ids != neededIds) return false
+    if (asked.ids?.takeUnless { it.isEmpty() } != needed.ids?.takeUnless { it.isEmpty() }) return false
     if (needed.author != null && asked.author != needed.author) return false
     return true
 }

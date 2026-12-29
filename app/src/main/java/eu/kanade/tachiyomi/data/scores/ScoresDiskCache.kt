@@ -80,8 +80,8 @@ class ScoresDiskCache(
      * Whether a remembered answer may still be shown for [query] (including offline when expired,
      * or while a compatible enriched query is re-asked).
      *
-     * Compatible enrichment (author or matching IDs added, or a less-informed observer) keeps the
-     * known entry; contradictory IDs, another title, or a removed/changed manual link reject it.
+     * Compatible enrichment (author or matching IDs added) keeps the known entry; contradictory or removed IDs,
+     * another title, or a removed/changed manual link reject it.
      */
     fun isCompatibleWith(record: CachedRecord, query: ScoreQuery): Boolean {
         val snap = record.query ?: return false
@@ -105,7 +105,7 @@ class ScoresDiskCache(
         if (query.ids?.mangabaka != null) return true
         val queryIds = query.ids?.takeUnless { it.isEmpty() }
         val snapIds = snap.ids?.takeUnless { it.isEmpty() }
-        if (queryIds != null && snapIds != queryIds) return false
+        if (snapIds != queryIds) return false
         if (query.author != null && snap.author != query.author) return false
         return true
     }
@@ -113,7 +113,9 @@ class ScoresDiskCache(
     private fun idsCompatible(snap: ScoreIds?, query: ScoreIds?): Boolean {
         val s = snap?.takeUnless { it.isEmpty() }
         val q = query?.takeUnless { it.isEmpty() }
-        if (s == null || q == null) return true
+        if (s == null) return true
+        // Found by ids that no longer count, for example of a tracker that was removed
+        if (q == null) return false
 
         // Any ID present in both must agree.
         if (s.anilist != null && q.anilist != null && s.anilist != q.anilist) return false

@@ -37,7 +37,10 @@ class ScoresRepositoryEventsTest {
                 "seed $seed: $e\n${sequence.log.joinToString("\n")}"
             }
         }
-        check(failures.isEmpty()) { "${failures.size} of $SEQUENCES sequences failed\n${failures.minBy { it.length }}" }
+        check(failures.isEmpty()) {
+            val headlines = failures.joinToString("\n") { it.lineSequence().first() }
+            "${failures.size} of $SEQUENCES sequences failed\n$headlines\n${failures.minBy { it.length }}"
+        }
     }
 
     private class EventSequence(seed: Int, folder: File, private val server: FakeScoresServer) {
@@ -263,12 +266,13 @@ class ScoresRepositoryEventsTest {
                     check(shown == null) { "$name shows $shown while off" }
                 } else if (identity == null || !isKnown(identity)) {
                     check(shown?.id == null) { "$name shows $shown" }
-                } else if (shown?.id != null) {
-                    check(shown.title == "$host/$identity") { "$name shows ${shown.title}" }
-                } else {
+                } else if (shown?.title != "$host/$identity") {
+                    // What was found by title stays until the ids that are now known have an answer
+                    val isLessCertain = identity.startsWith("tracker:") && shown?.title == "$host/title:${title.manga.title}"
+                    check(shown?.id == null || isLessCertain) { "$name shows ${shown?.title}" }
                     // An error of the server that starts no rest is the end of it, until the title is opened again
                     val last = lastAsked["$host/$identity"]?.answered
-                    check(last == Mood.ERROR) { "$name shows nothing, the last answer was $last" }
+                    check(last == Mood.ERROR) { "$name shows ${shown?.title}, the last answer was $last" }
                 }
             }
         }

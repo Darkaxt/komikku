@@ -159,6 +159,12 @@ class ScoresRepositoryLifecycleTest {
         bed.track(title, 333L)
         bed.advance(1_000L)
         server.questions.size shouldBe asked
+
+        // Without a tracker the title counts again, not what the tracker found
+        bed.track(title, null)
+        bed.advance(1_000L)
+        page.shown?.title shouldBe "title:Title 1"
+        list.shown?.title shouldBe "title:Title 1"
     }
 
     @Test
