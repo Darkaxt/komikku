@@ -1,15 +1,14 @@
 package eu.kanade.tachiyomi.data.sync
 
+import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.tachiyomi.data.backup.create.creators.PreferenceBackupCreator
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
-import eu.kanade.tachiyomi.data.sync.models.SyncSettings
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain
-import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import tachiyomi.core.common.preference.Preference
@@ -31,10 +30,7 @@ class ScoresSyncPathTest {
     @Test
     fun `outbound sync options follow privateSettings switch while always keeping corrections`() {
         val (store, prefs) = storeWithScores()
-        val handler = mockk<tachiyomi.core.common.preference.AndroidPreferenceStore> {
-            every { getAll() } returns store.getAll()
-        }
-        val creator = PreferenceBackupCreator(handler = handler)
+        val creator = PreferenceBackupCreator(mockk(), store)
         val privateKeys = store.getAll().keys.filter { Preference.isPrivate(it) }
 
         val withoutPrivateOpts = syncBackupOptions(SyncSettings(appSettings = true, privateSettings = false))
