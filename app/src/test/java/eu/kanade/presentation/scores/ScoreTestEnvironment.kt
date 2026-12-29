@@ -23,6 +23,7 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.scores.RatedCoverModel
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import eu.kanade.tachiyomi.data.scores.ScoreRating
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
@@ -72,6 +73,7 @@ internal enum class RatedAnswer { LOADS, WAITS, FAILS }
 /** A server and an image loader that answer from memory and remember what they were asked. */
 internal class ScoreTestEnvironment(private val context: Context = RuntimeEnvironment.getApplication()) {
     val preferences: ScoresPreferences
+    val overrides = mutableMapOf<String, ScoreOverride>()
     val customCovers = mutableSetOf<Long>()
     val askedTitles = mutableListOf<String>()
     val askedCovers = mutableListOf<HttpUrl>()
@@ -86,6 +88,20 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
         preferences.serverAddress.set("https://scores.example.org")
         preferences.apiKey.set("key")
         SingletonImageLoader.setUnsafe(imageLoader())
+    }
+
+    val covers by lazy {
+        ScoreCovers(
+            preferences = preferences,
+            observeScores = {
+                askedTitles += it.url
+                answer(it.url)
+            },
+            getOverride = { overrides[it.url] },
+            getSource = { null },
+            hasCustomCover = { it.id in customCovers },
+            dispatcher = Dispatchers.Main.immediate,
+        )
     }
 
     /** What the server says about a title, by default that it has scores on three sites. */

@@ -14,7 +14,9 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import eu.kanade.presentation.library.components.CommonMangaItemDefaults
 import eu.kanade.presentation.library.components.MangaListItem
+import eu.kanade.presentation.scores.scoredIn
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import exh.metadata.metadata.MangaDexSearchMetadata
 import exh.metadata.metadata.RaisedSearchMetadata
 import exh.metadata.metadata.RankedSearchMetadata
@@ -33,6 +35,7 @@ fun BrowseSourceList(
     onMangaLongClick: (Manga) -> Unit,
     // KMK -->
     selection: List<Manga>,
+    scorePlacement: ScorePlacement? = null,
     // KMK <--
 ) {
     LazyColumn(
@@ -60,6 +63,7 @@ fun BrowseSourceList(
                 onLongClick = { onMangaLongClick(manga) },
                 // KMK -->
                 isSelected = selection.fastAny { selected -> selected.id == manga.id },
+                scorePlacement = scorePlacement,
                 // KMK <--
             )
         }
@@ -82,6 +86,7 @@ internal fun BrowseSourceListItem(
     onLongClick: () -> Unit = onClick,
     // KMK -->
     isSelected: Boolean = false,
+    scorePlacement: ScorePlacement? = null,
     // KMK <--
 ) {
     MangaListItem(
@@ -95,6 +100,7 @@ internal fun BrowseSourceListItem(
         ),
         // KMK -->
         isSelected = isSelected,
+        scoredTitle = manga.scoredIn(scorePlacement),
         // KMK <--
         coverAlpha = if (manga.favorite) CommonMangaItemDefaults.BrowseFavoriteCoverAlpha else 1f,
         badge = {

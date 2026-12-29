@@ -44,6 +44,12 @@ import androidx.compose.ui.unit.sp
 import eu.kanade.presentation.manga.components.MangaCover
 import eu.kanade.presentation.manga.components.MangaCoverHide
 import eu.kanade.presentation.manga.components.RatioSwitchToPanorama
+import eu.kanade.presentation.scores.ListScores
+import eu.kanade.presentation.scores.RatedCover
+import eu.kanade.presentation.scores.ScoredTitle
+import eu.kanade.presentation.scores.hiddenByRatedCover
+import eu.kanade.presentation.scores.rememberScoredTile
+import eu.kanade.tachiyomi.data.scores.ChipPosition
 import exh.debug.DebugToggles
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.BadgeGroup
@@ -87,9 +93,11 @@ fun MangaCompactGridItem(
     coverBadgeEnd: @Composable (RowScope.() -> Unit)? = null,
     // KMK -->
     libraryColored: Boolean = true,
+    scoredTitle: ScoredTitle? = null,
     // KMK <--
 ) {
     // KMK -->
+    val scoredTile = rememberScoredTile(scoredTitle)
     val bgColor = coverData.dominantCoverColors?.first?.let { Color(it) }.takeIf { libraryColored }
     val onBgColor = coverData.dominantCoverColors?.second.takeIf { libraryColored }
     // KMK <--
@@ -115,6 +123,9 @@ fun MangaCompactGridItem(
                             // KMK -->
                             // .alpha(if (isSelected) GridSelectedCoverAlpha else coverAlpha)
                             // KMK <--
+                            // KMK -->
+                            .hiddenByRatedCover(scoredTile)
+                            // KMK <--
                             .fillMaxWidth(),
                         data = coverData,
                         // KMK -->
@@ -123,6 +134,20 @@ fun MangaCompactGridItem(
                         tint = onBgColor,
                         // KMK <--
                     )
+                    // KMK -->
+                    RatedCover(
+                        tile = scoredTile,
+                        ratio = MangaCover.Book.ratio,
+                        // Clear of the title and of the button to continue reading
+                        chips = if (title != null || onClickContinueReading != null) {
+                            ChipPosition.LEFT_CENTER
+                        } else {
+                            ChipPosition.BOTTOM
+                        },
+                        alpha = if (isSelected) GRID_SELECTED_COVER_ALPHA else coverAlpha,
+                        bgColor = bgColor ?: MaterialTheme.colorScheme.surface.takeIf { isSelected },
+                    )
+                    // KMK <--
                 }
             },
             badgesStart = coverBadgeStart,
@@ -221,9 +246,11 @@ fun MangaComfortableGridItem(
     coverRatio: MutableFloatState = remember { mutableFloatStateOf(1f) },
     usePanoramaCover: Boolean,
     fitToPanoramaCover: Boolean = false,
+    scoredTitle: ScoredTitle? = null,
     // KMK <--
 ) {
     // KMK -->
+    val scoredTile = rememberScoredTile(scoredTitle)
     val coverIsWide = coverRatio.floatValue <= RatioSwitchToPanorama
     val bgColor = coverData.dominantCoverColors?.first?.let { Color(it) }.takeIf { libraryColored }
     val onBgColor = coverData.dominantCoverColors?.second.takeIf { libraryColored }
@@ -250,6 +277,7 @@ fun MangaComfortableGridItem(
                                 modifier = Modifier
                                     // KMK -->
                                     // .alpha(if (isSelected) GridSelectedCoverAlpha else coverAlpha)
+                                    .hiddenByRatedCover(scoredTile)
                                     // KMK <--
                                     .fillMaxWidth(),
                                 data = coverData,
@@ -260,6 +288,7 @@ fun MangaComfortableGridItem(
                                 onCoverLoaded = { _, result ->
                                     val image = result.result.image
                                     coverRatio.floatValue = image.height.toFloat() / image.width
+                                    scoredTile?.onSourceCoverLoaded(result)
                                 },
                                 // KMK <--
                             )
@@ -269,6 +298,7 @@ fun MangaComfortableGridItem(
                                 modifier = Modifier
                                     // KMK -->
                                     // .alpha(if (isSelected) GridSelectedCoverAlpha else coverAlpha)
+                                    .hiddenByRatedCover(scoredTile)
                                     // KMK <--
                                     .fillMaxWidth(),
                                 data = coverData,
@@ -279,6 +309,7 @@ fun MangaComfortableGridItem(
                                 onCoverLoaded = { _, result ->
                                     val image = result.result.image
                                     coverRatio.floatValue = image.height.toFloat() / image.width
+                                    scoredTile?.onSourceCoverLoaded(result)
                                 },
                                 scale = if (usePanoramaCover && coverIsWide) {
                                     ContentScale.Fit
@@ -288,6 +319,29 @@ fun MangaComfortableGridItem(
                                 // KMK <--
                             )
                         }
+                        // KMK -->
+                        RatedCover(
+                            tile = scoredTile,
+                            ratio = if (fitToPanoramaCover && usePanoramaCover && coverIsWide) {
+                                MangaCover.Panorama.ratio
+                            } else {
+                                MangaCover.Book.ratio
+                            },
+                            chips = if (onClickContinueReading != null) {
+                                ChipPosition.LEFT_CENTER
+                            } else {
+                                ChipPosition.BOTTOM
+                            },
+                            alpha = if (isSelected) GRID_SELECTED_COVER_ALPHA else coverAlpha,
+                            bgColor = bgColor ?: MaterialTheme.colorScheme.surface.takeIf { isSelected },
+                            scale = if (!fitToPanoramaCover && usePanoramaCover && coverIsWide) {
+                                ContentScale.Fit
+                            } else {
+                                ContentScale.Crop
+                            },
+                            waitForSourceShape = usePanoramaCover,
+                        )
+                        // KMK <--
                     }
                 },
                 // KMK -->
@@ -439,9 +493,11 @@ fun MangaListItem(
     onClickContinueReading: (() -> Unit)? = null,
     // KMK -->
     libraryColored: Boolean = true,
+    scoredTitle: ScoredTitle? = null,
     // KMK <--
 ) {
     // KMK -->
+    val scoredTile = rememberScoredTile(scoredTitle, withPicture = false)
     val bgColor = coverData.dominantCoverColors?.first?.let { Color(it) }.takeIf { libraryColored }
     val onBgColor = coverData.dominantCoverColors?.second.takeIf { libraryColored }
     // KMK <--
@@ -490,14 +546,18 @@ fun MangaListItem(
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyMedium,
         )
-        BadgeGroup(content = badge)
-        if (onClickContinueReading != null) {
-            ContinueReadingButton(
-                size = ContinueReadingButtonSizeSmall,
-                iconSize = ContinueReadingButtonIconSizeSmall,
-                onClick = onClickContinueReading,
-                modifier = Modifier.padding(start = ContinueReadingButtonListSpacing),
-            )
+        // KMK -->
+        ListScores(scoredTile) {
+            // KMK <--
+            BadgeGroup(content = badge)
+            if (onClickContinueReading != null) {
+                ContinueReadingButton(
+                    size = ContinueReadingButtonSizeSmall,
+                    iconSize = ContinueReadingButtonIconSizeSmall,
+                    onClick = onClickContinueReading,
+                    modifier = Modifier.padding(start = ContinueReadingButtonListSpacing),
+                )
+            }
         }
     }
 }

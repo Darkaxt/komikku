@@ -11,6 +11,7 @@ import eu.kanade.presentation.browse.components.GlobalSearchLoadingResultItem
 import eu.kanade.presentation.browse.components.GlobalSearchResultItem
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.formattedMessage
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import exh.recs.RecommendationItemResult
 import exh.recs.RecommendsScreenModel
 import exh.recs.sources.RecommendationPagingSource
@@ -81,6 +82,7 @@ internal fun RecommendsContent(
                                 onLongClick = onLongClickItem,
                                 // KMK -->
                                 selection = emptyList(),
+                                scorePlacement = ScorePlacement.RECOMMENDATIONS,
                                 // KMK <--
                             )
                         }

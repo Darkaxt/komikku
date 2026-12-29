@@ -47,6 +47,9 @@ import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.ui.library.LibraryItem
 import eu.kanade.tachiyomi.ui.manga.RelatedManga
 import exh.metadata.metadata.RankedSearchMetadata
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.shouldBe
 import io.mockk.mockk
 import org.junit.Rule
 import org.junit.Test
@@ -76,7 +79,7 @@ class ScorePicturesTest {
     @Test
     fun browseCompact() = draw("browse-compact", ScorePlacement.BROWSE) {
         BrowseTiles { manga, selected ->
-            BrowseSourceCompactGridItem(manga, rank, isSelected = selected)
+            BrowseSourceCompactGridItem(manga, rank, isSelected = selected, scorePlacement = ScorePlacement.BROWSE)
         }
     }
 
@@ -88,6 +91,7 @@ class ScorePicturesTest {
                 metadata = rank,
                 isSelected = selected,
                 usePanoramaCover = false,
+                scorePlacement = ScorePlacement.BROWSE,
             )
         }
     }
@@ -100,6 +104,7 @@ class ScorePicturesTest {
                 metadata = rank,
                 isSelected = selected,
                 usePanoramaCover = true,
+                scorePlacement = ScorePlacement.BROWSE,
             )
         }
     }
@@ -113,6 +118,7 @@ class ScorePicturesTest {
                         manga = manga,
                         metadata = rank.takeIf { manga.favorite },
                         isSelected = selected,
+                        scorePlacement = ScorePlacement.BROWSE,
                     )
                 }
             }
@@ -246,6 +252,7 @@ class ScorePicturesTest {
             key(current) {
                 val fontScale = if (current == Round.LARGE_TEXT) 1.5f else 1f
                 CompositionLocalProvider(
+                    LocalScoreCovers provides environment.covers,
                     LocalDensity provides Density(2f, fontScale),
                 ) {
                     TachiyomiPreviewTheme {
@@ -273,12 +280,43 @@ class ScorePicturesTest {
         }
 
         // Every place but this one is switched on
-        picture(Round.OFF) {
+        val off = picture(Round.OFF) {
             preferences.showInBrowse.set(placement != ScorePlacement.BROWSE)
             preferences.showInSearchAndFeeds.set(placement != ScorePlacement.SEARCH_AND_FEEDS)
             preferences.showInRecommendations.set(placement != ScorePlacement.RECOMMENDATIONS)
             preferences.showInLibrary.set(placement != ScorePlacement.LIBRARY)
         }
+        off.askedTitles.shouldBeEmpty()
+        off.askedCovers.shouldBeEmpty()
+
+        // From here on only this one
+        fun ScoreTestEnvironment.onlyHere() {
+            preferences.showInBrowse.set(placement == ScorePlacement.BROWSE)
+            preferences.showInSearchAndFeeds.set(placement == ScorePlacement.SEARCH_AND_FEEDS)
+            preferences.showInRecommendations.set(placement == ScorePlacement.RECOMMENDATIONS)
+            preferences.showInLibrary.set(placement == ScorePlacement.LIBRARY)
+        }
+        val before = picture(Round.BEFORE) {
+            onlyHere()
+            ratedAnswer = RatedAnswer.WAITS
+            if (isList) ALL_IDS.forEach { answer("/title/$it").value = null }
+        }
+        before.askedTitles.shouldNotBeEmpty()
+        val after = picture(Round.AFTER) { onlyHere() }
+        if (isList) after.askedCovers.shouldBeEmpty() else after.askedCovers.shouldNotBeEmpty()
+        // No tile asks for more than one picture, also where its shape follows the source's cover
+        after.askedCovers.distinct().size shouldBe after.askedCovers.size
+        picture(Round.FAILED) {
+            onlyHere()
+            ratedAnswer = RatedAnswer.FAILS
+            if (isList) ALL_IDS.forEach { answer("/title/$it").value = null }
+        }
+        picture(Round.LARGE_TEXT) { onlyHere() }
+
+        fun bytes(current: Round) = file(name, current).readBytes().toList()
+        (bytes(Round.BEFORE) == bytes(Round.OFF)) shouldBe true
+        (bytes(Round.FAILED) == bytes(Round.OFF)) shouldBe true
+        (bytes(Round.AFTER) == bytes(Round.OFF)) shouldBe false
     }
 
     private fun file(name: String, round: Round) =
@@ -317,6 +355,7 @@ class ScorePicturesTest {
                 onClick = {},
                 onLongClick = {},
                 selection = browseCases.filter { it.second }.map { it.first },
+                scorePlacement = ScorePlacement.SEARCH_AND_FEEDS,
             )
         }
     }

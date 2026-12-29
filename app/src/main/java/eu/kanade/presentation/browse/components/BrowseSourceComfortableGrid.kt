@@ -17,7 +17,9 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import eu.kanade.presentation.library.components.CommonMangaItemDefaults
 import eu.kanade.presentation.library.components.MangaComfortableGridItem
+import eu.kanade.presentation.scores.scoredIn
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import exh.metadata.metadata.MangaDexSearchMetadata
 import exh.metadata.metadata.RaisedSearchMetadata
 import exh.metadata.metadata.RankedSearchMetadata
@@ -38,6 +40,7 @@ fun BrowseSourceComfortableGrid(
     // KMK -->
     selection: List<Manga>,
     usePanoramaCover: Boolean = false,
+    scorePlacement: ScorePlacement? = null,
     // KMK <--
 ) {
     LazyVerticalGrid(
@@ -69,6 +72,7 @@ fun BrowseSourceComfortableGrid(
                 // KMK -->
                 isSelected = selection.fastAny { selected -> selected.id == manga.id },
                 usePanoramaCover = usePanoramaCover,
+                scorePlacement = scorePlacement,
                 // KMK <--
             )
         }
@@ -92,6 +96,7 @@ internal fun BrowseSourceComfortableGridItem(
     // KMK -->
     isSelected: Boolean = false,
     usePanoramaCover: Boolean,
+    scorePlacement: ScorePlacement? = null,
     // KMK <--
 ) {
     MangaComfortableGridItem(
@@ -107,6 +112,7 @@ internal fun BrowseSourceComfortableGridItem(
         isSelected = isSelected,
         usePanoramaCover = usePanoramaCover,
         fitToPanoramaCover = true,
+        scoredTitle = manga.scoredIn(scorePlacement),
         // KMK <--
         coverAlpha = if (manga.favorite) CommonMangaItemDefaults.BrowseFavoriteCoverAlpha else 1f,
         coverBadgeStart = {

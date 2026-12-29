@@ -27,6 +27,7 @@ import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.presentation.components.BulkSelectionToolbar
 import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.util.animateItemFastScroll
+import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.ui.browse.BulkFavoriteScreenModel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -300,6 +301,7 @@ fun SourceFeedItem(
                 // KMK -->
                 onLongClick = onLongClickManga,
                 selection = selection,
+                scorePlacement = ScorePlacement.SEARCH_AND_FEEDS,
                 // KMK <--
             )
         }
