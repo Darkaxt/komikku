@@ -1,6 +1,6 @@
 # Scores on covers and title pages: specification
 
-Komikku Byparr shows what readers on several sites think of a title, on its cover and on its page, the way mdblist scores appear in Nuvio.
+Komikku Byparr shows what readers on several sites think of a title, on its cover and on its page. The scores and the rated covers come from the user's own server, Manga Scores, which does for manga, manhwa, webtoons and comics what mdblist (scores) and RPDB (posters with ratings) do for films and series.
 
 ## Request (the owner's words, 2026-12-29)
 
@@ -12,110 +12,128 @@ Komikku Byparr shows what readers on several sites think of a title, on its cove
 
 > lets try it
 
-The last answer was to this proposal: a logo row on the title page, chips on covers in browse, search, recommendations and library, a daily score list made from MangaBaka's database, no chips without a reliable match, a match that can be corrected by hand, and no dimming or hiding of low scores.
+"lets try it" answered a proposal with a logo row on the title page, chips on covers in browse, search, recommendations and library, no chips without a reliable match, a match that can be corrected by hand, and no dimming or hiding of low scores. About where the scores come from he then said:
 
-## What the original offers
+> why can we not make the phone resolve from that site you mentioned directly?
 
-Nuvio's ratings (its mdblist module, title page and posters):
+> I mean, I have a server on oracle and a minipc, so build a custom web server wouldn't cost that much and we could implement a proper infra.
+
+> The idea is to have it behave like RPDB for the cover generation and IMDBList for the scoring system
+
+## What the originals offer
+
+**Nuvio** (mdblist module, title page, posters):
 
 | In Nuvio | Here |
 | --- | --- |
-| Row of logo and score per site on the title page, only sites with a score | S5 |
-| Each site in its own scale (8.2, 79, 85%) | S5 |
-| Turn all ratings on or off | S8 |
-| Turn each site on or off | S8 |
-| Change the order of the sites | S8 |
-| Chips along the bottom of posters: logo and percentage, up to three | S6 |
-| Sites: IMDb, TMDB, Rotten Tomatoes, Metacritic, Trakt, Letterboxd, audience score, MyAnimeList | S1: the sites that rate manga; of Nuvio's, only MyAnimeList does |
-| mdblist account or API key | Not needed: the list is public (S2) |
+| Row of logo and score per site on the title page, only sites with a score, each in its own scale | S5 |
+| Ratings on or off as a whole, without losing the choices below it | S8 |
+| Each site on or off; the order of the sites | S8 |
+| Rated posters chosen per screen (home, library, search, details and so on) | S8 |
+| Chips along the bottom of posters: logo and percentage, up to three | S6, V4 |
+| Account or API key | S8, V2 |
 | Ratings in the large banner of the home screen | Komikku has no such banner |
-| Credit to mdblist in the licences screen | S10 |
-| Scores in each site's colour | White or theme text colour instead; the logo tells the sites apart, so nothing depends on seeing colours |
+| Credit to mdblist | S10 |
+| Scores in each site's colour | White or theme text colour; the logo tells the sites apart, so nothing depends on seeing colours |
+
+**mdblist**, its calls about scores (watch history, lists, scrobbling, discussions and accounts are tracking or community functions; Komikku has tracking services for that, and the request is about the scores):
+
+| In mdblist | Here |
+| --- | --- |
+| `GET /{provider}/{type}/{id}/`: ids, title, year, type, score, ratings per source | V3 |
+| `POST /{provider}/{type}/` with up to 200 ids | V3 |
+| `POST /rating/{type}/{source}`: one source for many ids | V3 |
+| `GET /search/{type}`: query, year, limit, `limit_by_score`, `sort_by_score` | V3 |
+| Combined score beside the single ones | V3 |
+| Key as `apikey` in the address | V2 |
+
+**RPDB**, its posters:
+
+| In RPDB | Here |
+| --- | --- |
+| `/{key}/{idType}/{posterType}/{id}.jpg`; `isValid`; `requests` | V2, V4 |
+| `rating-order` with `order=` | V4 |
+| `fallback=true`: the plain poster when there is no rating | V4 |
+| Themes (bar, blocks, rounded blocks, boxes, sharp blocks, stripes, and light ones) | V4 |
+| Position, opacity, colour, type, roundness, padding, margin and stroke of the bar; skew; font size, weight, style and colour; logo style | V4 |
+| Image sizes medium, large, very large | V4 |
+| `custom-poster` with `img=`: ratings on a picture of one's own | V4 |
+| Poster in another language (`lang`), choice of another poster | V4, where MangaBaka has more than one cover |
+| Labels; badges with number and position | V4, with badges that exist for manga: type, status, year, country flag, content rating. Video quality, HDR, sound and streaming badges have no meaning for a book |
+| Certificate, Metacritic and Rotten Tomatoes poster types | `rating-order` with one site does the same; those sites don't rate manga |
+| Textless posters, backdrops and logos | MangaBaka has none of these pictures for manga |
+| Tiers and monthly limits | One user's own server; the counter stays (V2) |
 
 ## Where it applies
 
 | Place | Requirement |
 | --- | --- |
-| Browse a source, popular, latest and search: compact grid, comfortable grid, list | S6 |
-| Global search, feeds, a source's home rows | S6 |
-| Related titles and recommendations, as a row and as a full page | S6 |
-| Library: compact grid, comfortable grid, cover-only grid, list | S6 |
-| Title page on phones and on tablets | S5 |
-| E-Hentai's own list layout | Not applicable: galleries are not in the rating sites, and the layout already shows the site's own rating |
-| History, updates, upcoming, library update errors | Not applicable: they list chapters of titles the user already follows, not titles to choose from |
-| Duplicate and migration dialogs | Not applicable: every candidate is the same title, so the score says nothing about which to take |
+| Browse a source, popular, latest, search in a source: compact, comfortable, panorama and list | S6 "Browse" |
+| Global search, feeds, a source's home rows | S6 "Search and feeds" |
+| Related titles and recommendations, as a row and as a full page, panorama too | S6 "Recommendations" |
+| Library: compact, comfortable, cover-only, panorama and list | S6 "Library" |
+| Title page on phones and tablets | S5 |
+| E-Hentai's own list layout | Not applicable: galleries are not in the rating sites, and the layout shows the site's own rating |
+| History, updates, upcoming, library update errors, widgets, notifications | Not applicable: they list titles the user already follows, not titles to choose from. They keep the source's cover |
+| Duplicate and migration dialogs | Not applicable: every candidate is the same title, and the source's own cover helps to tell them apart |
 | Search in a tracking service | Not applicable: it lists that service's own entries, with its own score |
 
-## Requirements
+## The server: Manga Scores
 
-**S1 Sites.** MyAnimeList, AniList, MangaUpdates, Kitsu, Anime-Planet and Anime News Network. Shikimori is left out because it lists MyAnimeList's titles and its scores nearly repeat them.
+A repository of its own, a container on the user's server behind its existing HTTPS gateway.
 
-**S2 Score list.** A job in this repository's GitHub Actions makes a compact list every day from MangaBaka's public database and publishes it as a file of the prerelease `scores`. The app's updater never offers that release. The job checks the new list (number of titles, known titles and their scores) and leaves the published one alone when a check fails. A failed run is reported by GitHub. The job keeps its own schedule from being switched off when the repository is quiet.
+**V1 Data.** Once a night it takes MangaBaka's public database (411 MB) and builds its own: titles, alternative titles, authors, type, year, status, cover addresses, ids, popularity and the scores of MyAnimeList, AniList, MangaUpdates, Kitsu, Anime-Planet and Anime News Network. Shikimori is left out because it lists MyAnimeList's titles and its scores nearly repeat them. The new database is checked (number of titles, known titles) and swapped in whole; a failed night keeps the old one and shows in `/health`. A title that somebody opens gets its current scores from MangaBaka by id, at most once an hour per title and within its request limit.
 
-**S3 List in the app.** The app downloads the list in the background when scores are on and it has none or its list is a week old. The first download uses any connection; later ones wait for an unmetered one, because the list is about 13 MB. It downloads only when the list changed, checks it before use and swaps it in whole: an interrupted or damaged download leaves the old list working. No network or no list means no scores and no error on the screen. Settings show the list's date and have "Update now", which reports success or failure.
+**V2 Access.** Only with a key, in the RPDB place of the address, as `apikey`, or in a header; the app uses the header. `/{key}/isValid`, `/{key}/requests`, and `/health` without a key and without details. Wrong keys are slowed down. Keys are not in logs. Titles asked for are not logged.
 
-**S4 Matching.** Which entry a title is, in this order: a link the user made; the ids of its tracking services; ids that the source itself gives (MangaDex); its title. Titles are compared after normalizing case, width, punctuation and spaces, against main and alternative titles, never by similarity. Novels never match. When several entries share the title, the author decides if the app knows it and exactly one entry has it. Otherwise an entry whose main title it is goes before one that has it as an alternative title, a series before a one-shot, and then one that is at least five times higher in popularity rank; if that settles nothing, there is no match. Entries without any score take part in this, so that a new comic never gets the scores of an older one with the same title: when such an entry wins, there are no scores. An author who differs never rejects the only entry, because names are written in too many ways. Measured on MangaDex titles with known ids, fewer than 1.5% of the matches in each sample are wrong. No title, id or address leaves the phone for matching.
+**V3 Scores.** The mdblist calls above with `manga` as the type and the providers `mangabaka`, `anilist`, `mal`, `mangaupdates`, `kitsu`. An answer has ids, title, year, type, `score` (combined, 0 to 100) and `ratings` with source, value in the site's own scale, score in percent and the link to the site. In addition `POST /match`: up to 200 items, each with a reference, a title and, when known, author and ids; it answers all of them with the matched entry, its scores and a cover version, or "no match", or "matched, no scores yet".
 
-**S5 Title page.** Below the status line, a row with logo and score of each site that is on and has a score, in the chosen order and in the site's own scale: MyAnimeList, MangaUpdates and Anime News Network out of 10 with one decimal, AniList and Kitsu in percent, Anime-Planet out of 5 with one decimal. The row wraps instead of cutting scores off. Each score reads out as site and score for screen readers. Tapping the row opens "Scores": the matched entry's title, type and year, a link to it on MangaBaka, a way to choose another entry by searching MangaBaka (this sends the typed words, and the details of the shown entry are read from there; without a connection the dialog says so and still offers the other choices), "No scores for this title", and back to automatic. Without a match the row shows only a small "Find scores" action, and nothing at all when there is no list.
+**V4 Rated covers.** The RPDB addresses above with those providers as id types. The picture is MangaBaka's cover, or the one given with `img=`. Default look: dark rounded chips along the bottom with logo and percentage in white, up to three, for the first sites in the order that have a score. The parameters keep RPDB's names and values. Every chip stays inside the picture and is readable at 100 dp width. Finished pictures are kept on disk up to a fixed size. `img=` only fetches pictures over http(s) from public addresses, checked again after each redirect, with limits for size, pixels and time.
 
-**S6 Covers.** Along the bottom edge of the cover, chips with logo and percentage, white on dark, for the first sites in the chosen order that have a score. Three chips fit on wide covers and two on narrow ones; a chip is never cut off, and larger text sizes show fewer chips. They don't cover the title of the compact grid, the "continue reading" button or the existing badges, and they are not part of tapping or selecting. In list layouts the chips stand before the existing badges and the title keeps at least half of the width. No match, no chips.
+**V5 Matching.** In this order: ids the caller knows; the title. Titles are compared after normalizing (NFKC, bracket endings such as "(Official)" dropped, lower case, only letters and digits), against main and alternative titles, never by similarity. Novels never match. When several entries share the title: the author decides if exactly one has it; then a series goes before a one-shot; then a main title before an alternative one; then five times better popularity rank; otherwise no match. Entries without scores take part, so that a new comic never gets the scores of an older one with the same title. An author who differs never rejects the only entry. Conflicting ids: no match by id, the title decides among those entries. Measured with 1,500 MangaDex titles of known ids: at most 1.5% wrong in each sample.
 
-**S7 Speed.** Scrolling stays as smooth as without scores: lookups run off the main thread, visible covers don't jump when scores arrive, and results are kept in memory. Without scores turned on, nothing is downloaded, opened or looked up.
+**V6 Running.** Small container, read-only, without rights, limits for memory and processor; restarts by itself; one compose file; backups are not needed as everything can be made again. Watched by the server's existing uptime monitor. Nothing else on that server is changed.
 
-**S8 Settings.** Settings > Appearance > Scores: show on title pages (on), show on covers while browsing (on), show on library covers (on), the sites with a switch each and their order, the list's date with "Update now". Changes apply without a restart. Default order: MyAnimeList, AniList, MangaUpdates, Kitsu, Anime-Planet, Anime News Network, all on.
+## The app
 
-**S9 Corrections last.** Links and "no scores" choices made by hand survive list updates, app updates and a restored backup, and apply to that title of that source in the library and while browsing.
+**S3 Asking the server.** The app asks once for all titles that come on the screen together, remembers answers on the device (scores for a day before asking again, kept without a connection), and never repeats a question that is still open. If the server doesn't answer within seconds, covers and pages look as without scores and the app waits a few minutes before trying again; there is no error message over the screen. Only the title, author and ids go to the user's own server, never to anyone else.
 
-**S10 Credit.** The settings page and the README name MangaBaka as the origin of the scores.
+**S4 Which entry.** A link the user made; ids of its tracking services; ids in the source's own data (MangaDex) or in the address of a recommendation (AniList, MyAnimeList, MangaUpdates); then title and author. The first two go before anything the server guesses.
 
-**S11 Maintainable.** New code lives in its own files. Upstream's files only get small calls between `KMK -->` and `KMK <--` marks. The app's database gets no new migration, as its number could meet one of upstream's.
+**S5 Title page.** Below the status line, a row with logo and score of each site that is on and has a score, in the chosen order and in the site's own scale: MyAnimeList, MangaUpdates and Anime News Network out of 10 with one decimal, AniList and Kitsu in percent, Anime-Planet out of 5 with one decimal. The row wraps instead of cutting scores off, and each score reads out as site and score. The app draws it, so it follows theme and text size. Tapping it opens "Scores": the matched entry with cover, title, type and year, a link to MangaBaka, choose another entry by search, "No scores for this title", and back to automatic. "Scores" is also in the page's menu whenever a server is set, so it can be reached when the row is empty, hidden or switched off.
+
+**S6 Covers.** Where the place is switched on and the title has a match with scores, the rated cover from the server stands in for the source's cover. While it loads, when it fails, and without a match the source's cover is shown, and a cover doesn't change more than once. The app's stored cover, its address, covers the user set by hand, backups and sync stay as they are; a cover set by hand and local titles are never replaced. Chips stay clear of what the app draws on covers: at the bottom in general; in a column at the left edge between the badges and the title in the compact grid and wherever the "continue reading" button shows. In list layouts, whose covers are too small, the app shows up to two scores as text chips before the badges, and the title keeps at least half of the width.
+
+**S7 Speed.** Scrolling stays as smooth as before: no question on the main thread, no jumps in the layout. Without a server or with scores off, nothing is asked, loaded or kept in memory.
+
+**S8 Settings.** Settings > Appearance > Scores: address and key of the server with "Test" (private preferences; in a backup only with sensitive settings), the main switch, then title page, Browse, Search and feeds, Recommendations and Library separately, each site with a switch, their order, the look (RPDB's themes) with a sample cover, and the picture (MangaBaka's or the source's own). Turning the main switch off and on again keeps the choices. Changes apply without a restart. Default order: MyAnimeList, AniList, MangaUpdates, Kitsu, Anime-Planet, Anime News Network; everything on once a server is set.
+
+**S9 Corrections last.** Links and "no scores" choices survive app updates and a restored backup, also when the restored title has another internal number, and apply to that title of that source while browsing and in the library. "Back to automatic" removes them everywhere.
+
+**S10 Credit.** Settings and README name MangaBaka as the origin of scores and covers, and RPDB and mdblist as the models.
+
+**S11 Maintainable.** New code lives in its own files; upstream's files only get small calls between `KMK -->` and `KMK <--`. No new database migration, as its number could meet one of upstream's. Other users of the public app see nothing of this until they enter a server.
 
 ## Not included
 
-- Dimming, hiding, sorting or filtering by score. The owner's pictures only show scores.
-- Western comics: the rating sites barely cover them.
-
-## Data file
-
-Measured on 2026-12-29 with MangaBaka's database of 571,938 rows: 167,629 comics that are not novels have at least one of the six scores, with 902,257 title keys. As sorted binary tables that is about 13 MB to download and 19 MB on the phone; a search takes microseconds. SQLite was larger and slower. Of 500 most followed, 500 recently updated and 500 oldest MangaDex titles, 0.8%, 0.5% and 1.3% matched a wrong entry by title alone. Matched titles were 80% of 154 WEBTOON Originals and 99% of 192 titles on an aggregator.
-
-The prerelease `scores` holds `scores.json` and the list it names. The app reads the first to learn whether there is a new list:
-
-`{"format": 1, "file": "scores-<UTC date and time>.bin.gz", "sha256": "<of the .gz>", "size": <bytes of the .gz>, "rawSize": <bytes>, "series": n, "keys": n, "created": <Unix seconds>}`
-
-A new list is uploaded first, then `scores.json` is replaced, then lists older than the previous one are deleted, so a running download never loses its file. The app ignores a `format` it does not know and keeps its list.
-
-The unpacked list, little-endian, format 1:
-
-| Part | Content |
-| --- | --- |
-| Header, 32 bytes | `KMSC`, u16 format, u16 zero, u32 series count S, u32 key count K, u64 created, 8 zero bytes |
-| Series, S x 52 bytes, by MangaBaka id | u32 MangaBaka id, u32 MyAnimeList id, u32 AniList id, u32 Kitsu id, u64 MangaUpdates id, u16 year, u8 type (0 manga, 1 manhwa, 2 manhua, 3 OEL, 4 other), u8 zero, 6 x u8 score 1 to 100 (MyAnimeList, AniList, MangaUpdates, Kitsu, Anime-Planet, Anime News Network), u16 zero, 4 x u32 author keys. 0 means none |
-| Id tables, 4 x S x u32 | series positions sorted by MyAnimeList, AniList, Kitsu and MangaUpdates id; entries without the id come first |
-| Title keys, K x u64 | sorted unsigned; one title may have several |
-| Key values, K x u32 | bits 0 to 27 series position, bit 31 set on the one entry that wins for this title without an author; none set means unclear |
-
-Entries without a score are in the list only when they share a title key with a scored one. Which entry wins is decided where the list is made, so the rule can improve without an app update.
-
-- **Title key:** NFKC; drop endings in brackets such as "(Official)" or "[Color]" from a fixed list; lower case per code point; keep only code points of the Unicode categories L and N; the first 8 bytes of the SHA-256 of the UTF-8 text, read little-endian.
-- **Author key:** NFKC; lower case per code point; split at everything that is not L or N; sort the words, join them with one space; the first 4 bytes of the SHA-256, read little-endian.
-- One file with examples of both is used by the tests of the maker and of the app, so the two can't drift apart.
-- **Percent to a site's own scale:** MyAnimeList, MangaUpdates and Anime News Network divide by 10; Anime-Planet divides by 20.
+- Dimming, hiding, sorting or filtering by score in the app.
+- A source of scores for Western comics. The sites above barely cover them; the server can take in another one without an app update.
 
 ## Plan
 
 | Stage | Covers | Verification |
 | --- | --- | --- |
-| A. Score list | S1, S2, and the winner rule of S4 | tests of the maker with a small sample of the database; the MangaDex samples again, with fewer than 1.5% wrong in each; a real run publishes the list; its size, count and known titles are checked; a test that the updater ignores the release |
-| B. Scores in the app | S3 to S11; needs the data file of stage A, whose format is fixed above | unit tests of the reader, matching order, download and swap, order and formatting; screen tests of the chips where the project has them; format check; pictures of the title page and covers from a local render, compared with Nuvio's |
-| C. Release | all | audit of the source, then the signed build in Actions, checked as RELEASE.md says; the owner validates it on his device |
+| A. Server: scores | V1, V2, V3, V5 | unit tests with a small made-up database; a build from the real one with time and memory; the MangaDex samples; the mdblist calls compared with mdblist's description |
+| B. Server: covers, and running it | V4, V6 | pictures of each theme, position and size, with short and long scores, looked at beside Nuvio's; `img=` against private addresses, redirects and huge pictures; audit; then the container on the server, asked from outside |
+| C. App | S3 to S11; needs `POST /match` and the cover addresses | unit tests with a fake server: batching, memory, order of matching, failures, restore; rendered pictures of every layout in the table, with badges, the continue button and large text; format check |
+| D. Release | all | row-by-row comparison with the tables above; audit; signed build checked as RELEASE.md says; the owner validates it on his device |
 
 Status is in this repository's issues.
 
 ### Review focus
 
-1. A novel and its comic with the same title: the comic's score, never the novel's.
-2. Two different comics with the same title: no chips rather than a guess.
-3. The list is replaced while covers are on the screen or while it is being read: no crash and no mixture of two lists.
-4. First start on a slow or no connection: the app is fully usable, and scores appear on their own once the list is there.
-5. Six scores with the largest text size on a narrow phone.
+1. A novel and its comic with the same title, and two different comics with the same title.
+2. The server is off, slow, or answers with nonsense: covers and pages work as without scores.
+3. A less popular title from an AniList recommendation whose name a famous one shares.
+4. Fast scrolling through hundreds of covers: few questions, no flicker, no wrong cover on a reused tile.
+5. The nightly build fails or MangaBaka changes its format: yesterday's data stays.
