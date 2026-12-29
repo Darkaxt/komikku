@@ -20,6 +20,8 @@ Komikku Byparr shows what readers on several sites think of a title, on its cove
 
 > The idea is to have it behave like RPDB for the cover generation and IMDBList for the scoring system
 
+The owner's standing requests about the whole product are listed in the [comments specification](comments-spec.md#standing-requests-about-the-product).
+
 ## What the originals offer
 
 **Nuvio** (mdblist module, title page, posters):
