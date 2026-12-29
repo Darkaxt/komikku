@@ -96,23 +96,9 @@ class SyncManager(
         val syncOptions = syncPreferences.getSyncSettings()
         val databaseManga = getAllMangaThatNeedsSync()
 
-        val backupOptions = BackupOptions(
-            libraryEntries = syncOptions.libraryEntries,
-            categories = syncOptions.categories,
-            chapters = syncOptions.chapters,
-            tracking = syncOptions.tracking,
-            history = syncOptions.history,
-            extensionStores = syncOptions.extensionStores,
-            appSettings = syncOptions.appSettings,
-            sourceSettings = syncOptions.sourceSettings,
-            privateSettings = syncOptions.privateSettings,
-
-            // SY -->
-            customInfo = syncOptions.customInfo,
-            readEntries = syncOptions.readEntries,
-            savedSearchesFeeds = syncOptions.savedSearchesFeeds,
-            // SY <--
-        )
+        // KMK -->
+        val backupOptions = syncBackupOptions(syncOptions)
+        // KMK <--
 
         logcat(LogPriority.DEBUG) { "Begin create backup" }
         val backupManga = backupCreator.backupMangas(databaseManga, backupOptions)
@@ -323,9 +309,8 @@ class SyncManager(
     }
 
     // KMK -->
-    private fun List<BackupPreference>.withoutPrivate(syncOptions: SyncSettings): List<BackupPreference> {
-        return if (syncOptions.privateSettings) this else filterNot { Preference.isPrivate(it.key) }
-    }
+    private fun List<BackupPreference>.withoutPrivate(syncOptions: SyncSettings): List<BackupPreference> =
+        filterRemotePreferencesForSync(this, syncOptions)
 
     /**
      * Drops the parts of a remote entry that this device doesn't sync, so restoring it
@@ -497,3 +482,28 @@ class SyncManager(
         }
     }
 }
+
+// KMK -->
+internal fun syncBackupOptions(syncOptions: SyncSettings): BackupOptions = BackupOptions(
+    libraryEntries = syncOptions.libraryEntries,
+    categories = syncOptions.categories,
+    chapters = syncOptions.chapters,
+    tracking = syncOptions.tracking,
+    history = syncOptions.history,
+    extensionStores = syncOptions.extensionStores,
+    appSettings = syncOptions.appSettings,
+    sourceSettings = syncOptions.sourceSettings,
+    privateSettings = syncOptions.privateSettings,
+    // SY -->
+    customInfo = syncOptions.customInfo,
+    readEntries = syncOptions.readEntries,
+    savedSearchesFeeds = syncOptions.savedSearchesFeeds,
+    // SY <--
+)
+
+internal fun filterRemotePreferencesForSync(
+    preferences: List<BackupPreference>,
+    syncOptions: SyncSettings,
+): List<BackupPreference> =
+    if (syncOptions.privateSettings) preferences else preferences.filterNot { Preference.isPrivate(it.key) }
+// KMK <--

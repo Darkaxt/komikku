@@ -48,6 +48,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreTheme
 import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresException
+import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -96,6 +97,29 @@ fun isHttpPublicAddress(address: String): Boolean {
     val url = normalized.toHttpUrlOrNull() ?: return false
     if (!url.scheme.equals("http", ignoreCase = true)) return false
     return !RatedCoverUrlBuilder.isPrivateOrLocalHost(url.host)
+}
+
+/**
+ * Applies a server address edit atomically via [ScoresPreferences.setServer].
+ * - Clearing the address clears the key.
+ * - Changing to a different server clears the key so the old key is never sent to the new host.
+ * - Changing only the notation of the same server (same normalized address) keeps the key.
+ * Returns false if [rawAddress] is non-blank and invalid.
+ */
+fun applyServerAddressChange(
+    preferences: ScoresPreferences,
+    rawAddress: String,
+): Boolean {
+    val trimmed = rawAddress.trim()
+    if (trimmed.isEmpty()) {
+        preferences.setServer("", "")
+        return true
+    }
+    val normalized = ScoresClient.normalizeAddress(trimmed) ?: return false
+    val previousNormalized = ScoresClient.normalizeAddress(preferences.serverAddress.get())
+    val nextKey = if (previousNormalized == normalized) preferences.apiKey.get() else ""
+    preferences.setServer(normalized, nextKey)
+    return true
 }
 
 fun ScoreTheme.titleRes(): StringResource = when (this) {

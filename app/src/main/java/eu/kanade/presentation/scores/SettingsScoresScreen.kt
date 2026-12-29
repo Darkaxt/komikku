@@ -5,7 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState as collectFlowAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,6 +29,7 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableMap
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.padding
@@ -76,16 +79,27 @@ object SettingsScoresScreen : SearchableSettings {
 
         val address by preferences.serverAddress.collectAsState()
         val apiKey by preferences.apiKey.collectAsState()
+        val server by remember(preferences) { preferences.serverChanges() }
+            .collectFlowAsState(initial = preferences.server())
         var testResult by remember { mutableStateOf<ScoresTestResult>(ScoresTestResult.Idle) }
+        var testJob by remember { mutableStateOf<Job?>(null) }
+        var testSeq by remember { mutableLongStateOf(0L) }
         var showKeyDialog by remember { mutableStateOf(false) }
+
+        fun cancelTest() {
+            testJob?.cancel()
+            testJob = null
+            testSeq++
+            testResult = ScoresTestResult.Idle
+        }
 
         if (showKeyDialog) {
             ScoresApiKeyDialog(
                 initialValue = apiKey,
                 onDismiss = { showKeyDialog = false },
                 onConfirm = { newKey ->
-                    preferences.apiKey.set(newKey)
-                    testResult = ScoresTestResult.Idle
+                    preferences.setServer(address, newKey)
+                    cancelTest()
                     showKeyDialog = false
                 },
             )
@@ -101,22 +115,12 @@ object SettingsScoresScreen : SearchableSettings {
                     title = stringResource(KMR.strings.scores_server_address),
                     subtitle = address.ifBlank { stringResource(KMR.strings.scores_server_address_summary) },
                     onValueChanged = { raw ->
-                        val trimmed = raw.trim()
-                        if (trimmed.isEmpty()) {
-                            preferences.serverAddress.set("")
-                            testResult = ScoresTestResult.Idle
-                            false
+                        if (applyServerAddressChange(preferences, raw)) {
+                            cancelTest()
                         } else {
-                            val normalized = ScoresClient.normalizeAddress(trimmed)
-                            if (normalized != null) {
-                                preferences.serverAddress.set(normalized)
-                                testResult = ScoresTestResult.Idle
-                                false
-                            } else {
-                                context.toast(KMR.strings.scores_server_address_invalid)
-                                false
-                            }
+                            context.toast(KMR.strings.scores_server_address_invalid)
                         }
+                        false
                     },
                 ),
             )
@@ -140,7 +144,7 @@ object SettingsScoresScreen : SearchableSettings {
             add(
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(KMR.strings.scores_api_key),
-                    subtitle = if (apiKey.isNotBlank()) {
+                    subtitle = if (server != null) {
                         stringResource(KMR.strings.scores_api_key_set)
                     } else {
                         stringResource(KMR.strings.scores_api_key_not_set)
@@ -152,11 +156,17 @@ object SettingsScoresScreen : SearchableSettings {
                 Preference.PreferenceItem.TextPreference(
                     title = stringResource(KMR.strings.scores_test_connection),
                     subtitle = testSubtitle,
-                    enabled = address.isNotBlank() && apiKey.isNotBlank() && testResult !is ScoresTestResult.Testing,
+                    enabled = server != null && testResult !is ScoresTestResult.Testing,
                     onClick = {
+                        val target = server ?: return@TextPreference
+                        testJob?.cancel()
+                        val seq = ++testSeq
                         testResult = ScoresTestResult.Testing
-                        scope.launch {
-                            testResult = runScoresConnectionTest(repository, address, apiKey)
+                        testJob = scope.launch {
+                            val result = runScoresConnectionTest(repository, target.address, target.apiKey)
+                            if (seq == testSeq && preferences.server() == target) {
+                                testResult = result
+                            }
                         }
                     },
                 ),
@@ -248,23 +258,27 @@ object SettingsScoresScreen : SearchableSettings {
         preferences: ScoresPreferences,
         enabled: Boolean,
     ): Preference.PreferenceGroup {
-        val address by preferences.serverAddress.collectAsState()
-        val apiKey by preferences.apiKey.collectAsState()
+        val server by remember(preferences) { preferences.serverChanges() }
+            .collectFlowAsState(initial = preferences.server())
         val themeId by preferences.theme.collectAsState()
         val sitesRaw by preferences.sitesConfig.collectAsState()
         val coverPictureId by preferences.coverPicture.collectAsState()
 
-        val sampleUrl = remember(address, apiKey, themeId, sitesRaw) {
-            RatedCoverUrlBuilder.buildForId(
-                mangabakaId = SAMPLE_MANGABAKA_ID,
-                aspect = 2f / 3f,
-                widthPx = 384,
-                widthDp = 120f,
-                chipPosition = ChipPosition.BOTTOM,
-                preferences = preferences,
-                requireActive = false,
-                maxRatingsOverride = 3,
-            )
+        val sampleUrl = remember(server, themeId, sitesRaw) {
+            if (server == null) {
+                null
+            } else {
+                RatedCoverUrlBuilder.buildForId(
+                    mangabakaId = SAMPLE_MANGABAKA_ID,
+                    aspect = 2f / 3f,
+                    widthPx = 384,
+                    widthDp = 120f,
+                    chipPosition = ChipPosition.BOTTOM,
+                    preferences = preferences,
+                    requireActive = false,
+                    maxRatingsOverride = 3,
+                )
+            }
         }
 
         val themeEntries = ScoreTheme.entries

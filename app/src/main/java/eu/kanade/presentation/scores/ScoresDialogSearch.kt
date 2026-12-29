@@ -223,7 +223,7 @@ private fun SearchResultRow(
             val meta = listOfNotNull(
                 result.type?.replaceFirstChar { it.titlecase(Locale.getDefault()) },
                 result.year?.toString(),
-                result.score?.let { "${it.roundToInt()}%" },
+                result.score?.takeIf { it.isFinite() }?.let { "${it.roundToInt()}%" },
             ).joinToString(" · ")
             if (meta.isNotEmpty()) {
                 Text(
