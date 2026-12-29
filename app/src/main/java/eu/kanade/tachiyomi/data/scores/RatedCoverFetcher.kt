@@ -88,7 +88,7 @@ class RatedCoverFetcher(
             repository.recordCoverFailure(e, startedAt, configuration)
             throw e
         }
-        repository.recordCoverSuccess(configuration)
+        repository.recordCoverSuccess(startedAt, configuration)
 
         val isUnchanged = expired != null && response.code == HttpURLConnection.HTTP_NOT_MODIFIED
         val cover = StoredCover(

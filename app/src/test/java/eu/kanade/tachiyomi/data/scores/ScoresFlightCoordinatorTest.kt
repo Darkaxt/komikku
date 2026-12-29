@@ -15,34 +15,33 @@ class ScoresFlightCoordinatorTest {
         val first = ScoreQuery(ScoreKey(1L, "/first"), "First")
         val second = ScoreQuery(ScoreKey(1L, "/second"), "Second")
         val queries = listOf(first, second).associateBy { it.key.serialize() }
-        var requests = 0L
-        val coordinator = ScoresFlightCoordinator(
+        val answered = mutableListOf<String>()
+        lateinit var coordinator: ScoresFlightCoordinator
+        fun ask(query: ScoreQuery) = coordinator.enqueue(query.key.serialize(), query)
+        coordinator = ScoresFlightCoordinator(
             scope = backgroundScope,
             batchWindowMillis = 20L,
+            order = ScoresWriteOrder(),
             isActive = { true },
             isBackingOff = { false },
             ensureBackoffWakeTimer = {},
-            currentGeneration = { 0L },
+            currentConfiguration = { 0L },
             currentAutoGeneration = { 0L },
-            nextRequestSeq = { ++requests },
-            hasActiveSlot = { true },
             bestSlotQuery = queries::get,
-            onUnexpectedError = { _, _, error -> throw error },
-            clock = { testScheduler.currentTime },
-        )
-
-        val answered = mutableListOf<String>()
-        fun ask(query: ScoreQuery) {
-            coordinator.enqueue(query.key.serialize(), query) { batch, _, _, _, _ ->
+            executeBatch = { batch ->
                 delay(1L)
-                answered += batch.map { (_, asked) -> asked.title }
-                if (query == first) {
+                answered += batch.map { it.request.query.title }
+                if (batch.single().request.query == first) {
                     // Scores are switched off and on between the answer and the next look at what is pending
                     coordinator.clearPending()
                     ask(second)
                 }
-            }
-        }
+            },
+            lookupSingle = { ScoresLookup.Outcome.Stale },
+            onSingleEnded = {},
+            onFailure = { _, _, error -> throw error },
+            clock = { testScheduler.currentTime },
+        )
         ask(first)
         advanceUntilIdle()
         testScheduler.advanceTimeBy(1_000L)

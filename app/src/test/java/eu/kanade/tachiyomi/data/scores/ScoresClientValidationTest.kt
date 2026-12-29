@@ -109,6 +109,20 @@ class ScoresClientValidationTest {
             client.refresh(10L)
         }
 
+        // Ratings of which none can be used are no answer, and neither is a match without any
+        nextBody.set("""{"id":10,"title":"T","ratings":[{}]}""")
+        shouldThrow<ScoresException> {
+            client.refresh(10L)
+        }
+        for (ratings in listOf("[]", "[{}]")) {
+            nextBody.set("""{"items":[{"ref":"0","status":"matched","id":10,"ratings":$ratings}]}""")
+            shouldThrow<ScoresException> {
+                client.match(listOf(MatchRequestItem("0", "A")))
+            }
+        }
+        nextBody.set("""{"items":[{"ref":"0","status":"unrated","id":10,"ratings":[]}]}""")
+        client.match(listOf(MatchRequestItem("0", "A")))["0"]?.status shouldBe ScoreStatus.UNRATED
+
         // Explicit empty ratings array is a valid UNRATED detail entry, and unknown sources are tolerated
         nextBody.set("""{"id":10,"title":"T","ratings":[]}""")
         val unrated = client.refresh(10L)

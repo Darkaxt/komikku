@@ -111,6 +111,7 @@ class ScoreCovers internal constructor(
     private val getOverride: (ScoreKey) -> ScoreOverride?,
     private val getSource: (Long) -> Source?,
     private val hasCustomCover: (Manga) -> Boolean,
+    private val serverRevision: () -> Flow<Long>,
     private val freshness: RatedCoverFreshness = RatedCoverFreshness.shared,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -239,6 +240,11 @@ class ScoreCovers internal constructor(
         null
     }
 
+    /**
+     * Changes with the server or its key, once pictures are asked for with the new one. It says nothing about either.
+     */
+    internal fun serverRevisions(): Flow<Long> = serverRevision()
+
     /** Whether the server gave the picture only for a time that is over. */
     internal fun isExpired(ratedUrl: String): Boolean = freshness.isExpired(ratedUrl)
 
@@ -264,6 +270,7 @@ class ScoreCovers internal constructor(
                 getOverride = { overrides.get(it) },
                 getSource = { sourceManager.get(it) },
                 hasCustomCover = { it.hasCustomCover() },
+                serverRevision = { repository.configurationFlow },
             )
         }
     }

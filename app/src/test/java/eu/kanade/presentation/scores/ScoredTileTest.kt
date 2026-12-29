@@ -271,6 +271,38 @@ class ScoredTileTest {
     }
 
     @Test
+    fun `a corrected key loads a picture that failed, while the tile stays on the screen`() {
+        environment.ratedAnswer = RatedAnswer.FAILS
+        setGridTile()
+        show(first)
+        showsRatedCover() shouldBe false
+
+        environment.ratedAnswer = RatedAnswer.LOADS
+        correctKey()
+        showsRatedCover() shouldBe true
+        environment.askedCovers.distinct() shouldHaveSize 1
+    }
+
+    @Test
+    fun `a corrected key does not ask again for a picture that is there`() {
+        setGridTile()
+        show(first)
+        environment.ratedAnswer = RatedAnswer.FAILS
+        correctKey()
+        showsRatedCover() shouldBe true
+        environment.askedCovers shouldHaveSize 1
+    }
+
+    /** As the user does it: the address stays, and the repository counts the change. */
+    private fun correctKey() {
+        rule.runOnIdle {
+            preferences.setServer(preferences.serverAddress.get(), "corrected")
+            environment.serverRevision.value++
+        }
+        rule.waitForIdle()
+    }
+
+    @Test
     fun `a removed entry takes its cover along, also from what is remembered`() {
         setGridTile()
         show(first)

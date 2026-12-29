@@ -72,6 +72,7 @@ class ScoreCoversRepositoryTest {
             getOverride = overrides::get,
             getSource = { null },
             hasCustomCover = { false },
+            serverRevision = { repository.configurationFlow },
             dispatcher = Dispatchers.IO,
         )
         val manga = ScoreTestEnvironment.manga(1)

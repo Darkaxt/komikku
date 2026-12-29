@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.scores
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -9,8 +8,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.min
 
 /**
  * Coordinates pending batch queuing and deduplication of in-flight match/refresh requests
@@ -23,52 +20,41 @@ import kotlin.math.min
 internal class ScoresFlightCoordinator(
     private val scope: CoroutineScope,
     private val batchWindowMillis: Long,
+    private val order: ScoresWriteOrder,
     private val isActive: () -> Boolean,
     private val isBackingOff: () -> Boolean,
     private val ensureBackoffWakeTimer: () -> Unit,
-    private val currentGeneration: () -> Long,
+    private val currentConfiguration: () -> Long,
     private val currentAutoGeneration: () -> Long,
-    private val nextRequestSeq: () -> Long,
-    private val hasActiveSlot: (cacheKey: String) -> Boolean,
     private val bestSlotQuery: (cacheKey: String) -> ScoreQuery?,
-    private val onUnexpectedError: (generation: Long, startedAt: Long, error: Throwable) -> Unit,
+    private val executeBatch: suspend (batch: List<BatchItem>) -> Unit,
+    private val lookupSingle: suspend (ScoreRequest) -> ScoresLookup.Outcome,
+    private val onSingleEnded: (cacheKey: String) -> Unit,
+    private val onFailure: (configuration: Long, startedAt: Long, error: Throwable) -> Unit,
     private val clock: () -> Long,
 ) {
-    private class SingleFlight(
-        val hasExplicitCaller: AtomicBoolean,
-        val deferred: Deferred<ScoresLookup.Outcome>,
-    )
+    private data class FlightKey(val cacheKey: String, val query: ScoreQuery, val configuration: Long)
+    private class Flight<T>(val request: ScoreRequest, val answer: Deferred<T>)
 
     private val lock = Any()
     private val pending = LinkedHashMap<String, ScoreQuery>()
-    private val inFlightMatches = HashMap<FlightKey, Deferred<ScoreEntry>>()
-    private val inFlightRefreshes = HashMap<FlightKey, SingleFlight>()
+    private val matches = HashMap<FlightKey, Flight<ScoreEntry>>()
+    private val lookups = HashMap<FlightKey, Flight<ScoresLookup.Outcome>>()
     private var batchJob: Job? = null
 
-    fun enqueue(
-        cacheKey: String,
-        query: ScoreQuery,
-        executeBatch: suspend (
-            batch: List<Pair<String, ScoreQuery>>,
-            generation: Long,
-            autoGeneration: Long,
-            requestSeq: Long,
-            matchDeferreds: Map<String, CompletableDeferred<ScoreEntry>>,
-        ) -> Unit,
-    ) {
+    fun enqueue(cacheKey: String, query: ScoreQuery) {
         if (!isActive()) return
         if (isBackingOff()) {
             ensureBackoffWakeTimer()
             return
         }
-        val currentConfig = currentGeneration()
         val jobToStart: Job? = synchronized(lock) {
-            if (isCoveredByInFlightLocked(cacheKey, query, currentConfig)) return
+            if (isCoveredByInFlightLocked(cacheKey, query)) return
             pending[cacheKey] = query
             if (batchJob == null || batchJob?.isCompleted == true) {
                 scope.launch(start = CoroutineStart.LAZY) {
                     delay(batchWindowMillis)
-                    drainBatches(coroutineContext[Job], executeBatch)
+                    drainBatches(coroutineContext[Job])
                 }.also { batchJob = it }
             } else {
                 null
@@ -79,7 +65,7 @@ internal class ScoresFlightCoordinator(
 
     fun removePendingIfUnused(cacheKey: String) {
         synchronized(lock) {
-            if (!hasActiveSlot(cacheKey)) {
+            if (bestSlotQuery(cacheKey) == null) {
                 pending.remove(cacheKey)
             }
         }
@@ -93,169 +79,135 @@ internal class ScoresFlightCoordinator(
         jobToCancel?.cancel()
     }
 
-    suspend fun runSharedSingleLookup(
-        query: ScoreQuery,
-        generation: Long,
-        autoGeneration: Long,
-        explicit: Boolean,
-        runLookup: suspend (requestSeq: Long, isExplicit: () -> Boolean) -> ScoresLookup.Outcome,
-    ): ScoresLookup.Outcome {
+    /**
+     * Asks for one title, together with who already does. The lookup goes on when its callers are gone.
+     *
+     * @param explicit for a dialog, which hears of a failure itself. That of an automatic lookup starts a rest.
+     */
+    suspend fun lookUp(query: ScoreQuery, explicit: Boolean): ScoresLookup.Outcome {
         val cacheKey = query.key.serialize()
-        val flightKey = FlightKey(cacheKey, query, generation)
-        var createdNew = false
         val flight = synchronized(lock) {
-            val pendingQuery = pending[cacheKey]
-            if (pendingQuery != null && querySatisfies(query, pendingQuery)) {
-                pending.remove(cacheKey)
-            }
-            val existing = inFlightRefreshes[flightKey]
-            if (existing != null) {
-                if (explicit) {
-                    existing.hasExplicitCaller.set(true)
-                }
-                existing
-            } else {
-                createdNew = true
-                val explicitFlag = AtomicBoolean(explicit)
-                val requestSeq = nextRequestSeq()
-                val deferred = scope.async(start = CoroutineStart.LAZY) {
-                    try {
-                        runLookup(requestSeq, explicitFlag::get)
-                    } finally {
-                        synchronized(lock) {
-                            if (inFlightRefreshes[flightKey]?.deferred === coroutineContext[Job]) {
-                                inFlightRefreshes.remove(flightKey)
-                            }
-                        }
-                    }
-                }
-                SingleFlight(explicitFlag, deferred).also { inFlightRefreshes[flightKey] = it }
-            }
+            pending[cacheKey]?.let { if (querySatisfies(query, it)) pending.remove(cacheKey) }
+            val key = FlightKey(cacheKey, query, currentConfiguration())
+            val existing = lookups[key]?.takeIf { isValid(it.request) }
+            if (explicit) existing?.request?.joinFromDialog()
+            existing ?: startLookupLocked(key, explicit)
         }
-        if (createdNew) {
-            flight.deferred.start()
-        }
-        return flight.deferred.await()
+        flight.answer.start()
+        return flight.answer.await()
     }
 
-    suspend fun awaitSharedMatch(
-        flightKey: FlightKey,
-        runMatch: suspend () -> ScoreEntry,
-    ): ScoreEntry {
-        var createdNew = false
-        val deferred = synchronized(lock) {
-            inFlightMatches[flightKey] ?: run {
-                createdNew = true
-                scope.async(start = CoroutineStart.LAZY) {
+    private fun startLookupLocked(key: FlightKey, explicit: Boolean): Flight<ScoresLookup.Outcome> {
+        val request = newRequest(key, explicit)
+        val answer = scope.async(start = CoroutineStart.LAZY) {
+            val startedAt = clock()
+            try {
+                lookupSingle(request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (!request.startedByDialog) onFailure(request.configuration, startedAt, e)
+                throw e
+            } finally {
+                synchronized(lock) { lookups.removeFlight(key, request) }
+                order.end(request.cacheKey, request.seq)
+                // Whoever relied on it may still have nothing
+                onSingleEnded(request.cacheKey)
+            }
+        }
+        return Flight(request, answer).also { lookups[key] = it }
+    }
+
+    suspend fun awaitSharedMatch(request: ScoreRequest, runMatch: suspend () -> ScoreEntry): ScoreEntry {
+        val key = FlightKey(request.cacheKey, request.query, request.configuration)
+        val flight = synchronized(lock) {
+            matches[key]?.takeIf { isValid(it.request) } ?: run {
+                val answer = scope.async(start = CoroutineStart.LAZY) {
                     try {
                         runMatch()
                     } finally {
-                        synchronized(lock) {
-                            if (inFlightMatches[flightKey] === coroutineContext[Job]) {
-                                inFlightMatches.remove(flightKey)
-                            }
-                        }
+                        synchronized(lock) { matches.removeFlight(key, request) }
                     }
-                }.also { inFlightMatches[flightKey] = it }
+                }
+                Flight(request, answer).also { matches[key] = it }
             }
         }
-        if (createdNew) {
-            deferred.start()
-        }
-        return deferred.await()
+        flight.answer.start()
+        return flight.answer.await()
     }
 
-    private fun isCoveredByInFlightLocked(cacheKey: String, query: ScoreQuery, configuration: Long): Boolean {
-        for (key in inFlightMatches.keys) {
-            if (key.cacheKey == cacheKey &&
-                key.configuration == configuration &&
-                querySatisfies(key.query, query)
-            ) {
-                return true
-            }
-        }
-        for (key in inFlightRefreshes.keys) {
-            if (key.cacheKey == cacheKey &&
-                key.configuration == configuration &&
-                querySatisfies(key.query, query)
-            ) {
-                return true
-            }
-        }
-        return false
+    private fun newRequest(key: FlightKey, explicit: Boolean = false) = ScoreRequest(
+        query = key.query,
+        configuration = key.configuration,
+        autoGeneration = currentAutoGeneration(),
+        seq = order.begin(key.cacheKey),
+        startedByDialog = explicit,
+    )
+
+    /** Not once a newer flight has taken its place. */
+    private fun <T> HashMap<FlightKey, Flight<T>>.removeFlight(key: FlightKey, request: ScoreRequest) {
+        if (this[key]?.request === request) remove(key)
     }
 
-    private suspend fun drainBatches(
-        self: Job?,
-        executeBatch: suspend (
-            batch: List<Pair<String, ScoreQuery>>,
-            generation: Long,
-            autoGeneration: Long,
-            requestSeq: Long,
-            matchDeferreds: Map<String, CompletableDeferred<ScoreEntry>>,
-        ) -> Unit,
-    ) {
+    /**
+     * Whether the answer may still be used. Not that of an automatic request from before scores were switched off, nor
+     * one that comes after a later answer or a choice of the user.
+     */
+    private fun isValid(request: ScoreRequest): Boolean =
+        request.configuration == currentConfiguration() &&
+            (request.isExplicit || request.autoGeneration == currentAutoGeneration()) &&
+            !order.isOvertaken(request.cacheKey, request.seq)
+
+    private fun isCoveredByInFlightLocked(cacheKey: String, query: ScoreQuery): Boolean =
+        (matches.values.asSequence() + lookups.values).map { it.request }.any { request ->
+            request.cacheKey == cacheKey && querySatisfies(request.query, query) && isValid(request)
+        }
+
+    private suspend fun drainBatches(self: Job?) {
         while (true) {
-            val matchDeferreds = LinkedHashMap<String, CompletableDeferred<ScoreEntry>>()
-            val registeredKeys = ArrayList<FlightKey>()
-            var generation = 0L
-            var autoGeneration = 0L
-            var requestSeq = 0L
-
-            val batch: List<Pair<String, ScoreQuery>> = synchronized(lock) {
+            val batch = synchronized(lock) {
                 // Cancelled just after its answer came: what is pending now belongs to the next job
                 if (batchJob !== self) return
-                if (!isActive() || isBackingOff()) {
-                    pending.clear()
+                if (!isActive() || isBackingOff()) pending.clear()
+                takeBatchLocked().ifEmpty {
                     batchJob = null
                     return
                 }
-
-                generation = currentGeneration()
-                autoGeneration = currentAutoGeneration()
-                requestSeq = nextRequestSeq()
-
-                val iterator = pending.entries.iterator()
-                val taken = ArrayList<Pair<String, ScoreQuery>>(min(pending.size, ScoresClient.MAX_BATCH_SIZE))
-                while (iterator.hasNext() && taken.size < ScoresClient.MAX_BATCH_SIZE) {
-                    val (k, q) = iterator.next()
-                    iterator.remove()
-                    val best = bestSlotQuery(k)
-                    if (best != null &&
-                        querySatisfies(q, best) &&
-                        !isCoveredByInFlightLocked(k, q, generation)
-                    ) {
-                        val flightKey = FlightKey(k, q, generation)
-                        val deferred = CompletableDeferred<ScoreEntry>()
-                        inFlightMatches[flightKey] = deferred
-                        matchDeferreds[k] = deferred
-                        registeredKeys.add(flightKey)
-                        taken.add(k to q)
-                    }
-                }
-                if (taken.isEmpty()) {
-                    batchJob = null
-                    return
-                }
-                taken
             }
 
             val startedAt = clock()
             try {
-                executeBatch(batch, generation, autoGeneration, requestSeq, matchDeferreds)
+                executeBatch(batch)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                onUnexpectedError(generation, startedAt, e)
+                onFailure(batch.first().request.configuration, startedAt, e)
             } finally {
                 synchronized(lock) {
-                    for (flightKey in registeredKeys) {
-                        if (inFlightMatches[flightKey] === matchDeferreds[flightKey.cacheKey]) {
-                            inFlightMatches.remove(flightKey)
-                        }
+                    for (item in batch) {
+                        val request = item.request
+                        matches.removeFlight(FlightKey(request.cacheKey, request.query, request.configuration), request)
                     }
                 }
+                batch.forEach { order.end(it.request.cacheKey, it.request.seq) }
             }
         }
+    }
+
+    private fun takeBatchLocked(): List<BatchItem> {
+        val configuration = currentConfiguration()
+        val taken = ArrayList<BatchItem>()
+        val iterator = pending.entries.iterator()
+        while (iterator.hasNext() && taken.size < ScoresClient.MAX_BATCH_SIZE) {
+            val (cacheKey, query) = iterator.next()
+            iterator.remove()
+            val best = bestSlotQuery(cacheKey) ?: continue
+            if (!querySatisfies(query, best) || isCoveredByInFlightLocked(cacheKey, query)) continue
+            val key = FlightKey(cacheKey, query, configuration)
+            val item = BatchItem(newRequest(key))
+            matches[key] = Flight(item.request, item.answer)
+            taken += item
+        }
+        return taken
     }
 }

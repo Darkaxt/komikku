@@ -30,6 +30,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreRating
 import eu.kanade.tachiyomi.data.scores.cacheKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /** A rated cover that is ready to be drawn, with the scores that are on it and what it was made for. */
@@ -172,7 +173,11 @@ internal fun rememberScoredTile(title: ScoredTitle?, withPicture: Boolean = true
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             launch { covers.observe(title, withPicture).collect { tile.entry = it } }
             if (withPicture) {
-                snapshotFlow { tile.entry to tile.place }.collectLatest { (entry, place) ->
+                // With another key a picture that failed gets another chance, one that is there stays
+                combine(
+                    snapshotFlow { tile.entry to tile.place },
+                    covers.serverRevisions(),
+                ) { wanted, _ -> wanted }.collectLatest { (entry, place) ->
                     tile.load(entry, place, context)
                 }
             }

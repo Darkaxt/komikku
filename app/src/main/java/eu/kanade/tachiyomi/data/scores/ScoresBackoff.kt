@@ -29,20 +29,22 @@ internal class ScoresBackoff(
     private var consecutiveFailures = 0
 
     @Volatile
-    private var backoffStartedAtMillis = 0L
+    private var backoffStartedAtMillis = NEVER
 
     @Volatile
     private var backoffUntilMillis = 0L
 
     fun isBackingOff(): Boolean = clock() < backoffUntilMillis
 
-    fun reset() {
+    /** @param andThen in one step with it, as seen by failures and by whoever asks */
+    fun reset(andThen: () -> Unit = {}) {
         synchronized(lock) {
             consecutiveFailures = 0
-            backoffStartedAtMillis = 0L
+            backoffStartedAtMillis = NEVER
             backoffUntilMillis = 0L
             wakeJob?.cancel()
             wakeJob = null
+            andThen()
         }
     }
 
@@ -55,12 +57,12 @@ internal class ScoresBackoff(
             if (currentGeneration() != generation) return
             val now = clock()
             val resting = now < backoffUntilMillis
-            if (resting && requestStartedAtMillis < backoffStartedAtMillis) {
+            if (resting && requestStartedAtMillis <= backoffStartedAtMillis) {
                 return
             }
             val hadBackoff = backoffUntilMillis > 0L || wakeJob != null
             consecutiveFailures = 0
-            backoffStartedAtMillis = 0L
+            backoffStartedAtMillis = NEVER
             backoffUntilMillis = 0L
             wakeJob?.cancel()
             wakeJob = null
@@ -76,7 +78,7 @@ internal class ScoresBackoff(
             if (currentGeneration() != generation) return
             val now = clock()
             // Already resting, or this request was sent before the current rest began: count once
-            if (now < backoffUntilMillis || requestStartedAtMillis < backoffStartedAtMillis) return
+            if (now < backoffUntilMillis || requestStartedAtMillis <= backoffStartedAtMillis) return
 
             val failures = ++consecutiveFailures
             val shift = min(failures - 1, 10)
@@ -106,6 +108,10 @@ internal class ScoresBackoff(
         if (currentGeneration() == generation && !isBackingOff() && hasActiveObservers()) {
             onWake()
         }
+    }
+
+    private companion object {
+        const val NEVER = -1L
     }
 }
 

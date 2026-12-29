@@ -86,6 +86,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
     var ratedAnswer = RatedAnswer.LOADS
     var getSource: (Long) -> Source? = { null }
     var observeFailure: Throwable? = null
+    val serverRevision = MutableStateFlow(0L)
 
     /** The time, and until when the server says that its covers are good. */
     var now = 0L
@@ -112,6 +113,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
             getOverride = { overrides[it.url] },
             getSource = { getSource(it) },
             hasCustomCover = { it.id in customCovers },
+            serverRevision = { serverRevision },
             freshness = freshness,
             dispatcher = Dispatchers.Main.immediate,
         )

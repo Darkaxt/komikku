@@ -104,6 +104,9 @@ fun isHttpPublicAddress(address: String): Boolean {
  * - Clearing the address clears the key.
  * - Changing to a different server clears the key so the old key is never sent to the new host.
  * - Changing only the notation of the same server (same normalized address) keeps the key.
+ *
+ * The key that stays is the one confirmed for that very address: the stored one may just have been replaced by that of
+ * another server, for example by a sync.
  * Returns false if [rawAddress] is non-blank and invalid.
  */
 fun applyServerAddressChange(
@@ -116,8 +119,7 @@ fun applyServerAddressChange(
         return true
     }
     val normalized = ScoresClient.normalizeAddress(trimmed) ?: return false
-    val previousNormalized = ScoresClient.normalizeAddress(preferences.serverAddress.get())
-    val nextKey = if (previousNormalized == normalized) preferences.apiKey.get() else ""
+    val nextKey = preferences.server()?.takeIf { it.address == normalized }?.apiKey.orEmpty()
     preferences.setServer(normalized, nextKey)
     return true
 }
@@ -288,12 +290,14 @@ fun ScoresSitesOrderSection(
     }
 }
 
+/** @param serverRevision another one loads the same cover again, which an equal [sampleCoverModel] does not */
 @Composable
 fun ScoresSampleCoverSection(
     sampleCoverModel: Any?,
     enabled: Boolean,
+    serverRevision: Long,
     modifier: Modifier = Modifier,
-) {
+) = key(serverRevision) {
     var loadFailed by remember(sampleCoverModel) { mutableStateOf(false) }
 
     Box(

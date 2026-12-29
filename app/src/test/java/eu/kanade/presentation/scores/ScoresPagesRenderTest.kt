@@ -371,6 +371,85 @@ class ScoresPagesRenderTest {
         }
     }
 
+    /** The real settings with a repository whose work is done when the main thread is idle. */
+    private fun showSettings(prefs: ScoresPreferences) {
+        val overrides = ScoreOverridesStore(prefs)
+        val cacheDir = Files.createTempDirectory("scores-settings-test").toFile().apply { deleteOnExit() }
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient(preferences = prefs),
+            diskCache = ScoresDiskCache(File(cacheDir, "scores.json")),
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            dispatcher = Dispatchers.Main.immediate,
+        )
+        Injekt.addFactory<ScoresPreferences> { prefs }
+        Injekt.addFactory<ScoresRepository> { repo }
+        composeRule.setContent {
+            RenderWrapper(widthDp = 380, heightDp = 1900) {
+                Box {
+                    Navigator(SettingsScoresScreen)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun shows(text: String) = composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun aCorrectedKeyLoadsTheSampleCoverAgain() {
+        val env = ScoreTestEnvironment()
+        env.preferences.setServer("https://scores.example.org", "wrong-key")
+        env.ratedAnswer = RatedAnswer.FAILS
+        showSettings(env.preferences)
+        shows(SAMPLE_FAILED) shouldBe true
+        val asked = env.askedCovers.size
+
+        env.ratedAnswer = RatedAnswer.LOADS
+        composeRule.onNodeWithText("API key").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("right-key")
+        composeRule.onNodeWithText("OK").performClick()
+        composeRule.waitForIdle()
+        env.preferences.server()?.apiKey shouldBe "right-key"
+        shows(SAMPLE_FAILED) shouldBe false
+        (env.askedCovers.size > asked) shouldBe true
+        env.askedCovers.distinct().size shouldBe 1
+    }
+
+    @Test
+    fun theKeyEditorClosesWhenASyncReplacesItsServer() {
+        val prefs = ScoreTestEnvironment().preferences
+        prefs.setServer("https://first.example.org", "first-key")
+        showSettings(prefs)
+        composeRule.onNodeWithText("API key").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("draft-for-first")
+
+        // A sync or a restored backup writes the values one by one
+        composeRule.runOnIdle {
+            prefs.serverAddress.set("https://second.example.org")
+            prefs.apiKey.set("second-key")
+            prefs.confirmedServer.set("https://second.example.org\nsecond-key")
+        }
+        composeRule.waitForIdle()
+        if (shows("OK")) composeRule.onNodeWithText("OK").performClick()
+        composeRule.waitForIdle()
+        shows("OK") shouldBe false
+        prefs.server()?.address shouldBe "https://second.example.org"
+        prefs.server()?.apiKey shouldBe "second-key"
+    }
+
+    @Test
+    fun anAddressEditNeverPairsItWithTheKeyOfAnotherServer() {
+        val prefs = ScoreTestEnvironment().preferences
+        prefs.setServer("https://first.example.org", "first-key")
+        // A sync has just written its key, and not yet its address
+        prefs.apiKey.set("second-key")
+        applyServerAddressChange(prefs, "https://first.example.org/") shouldBe true
+        prefs.server() shouldBe null
+        prefs.apiKey.get() shouldBe ""
+    }
+
     @Test
     fun dialogAndSearchHandleDuplicateIdsAndNonFiniteScoresThroughRealClient() {
         val server = MockWebServer()
@@ -686,5 +765,9 @@ class ScoresPagesRenderTest {
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }
+    }
+
+    private companion object {
+        const val SAMPLE_FAILED = "Could not load the sample cover."
     }
 }

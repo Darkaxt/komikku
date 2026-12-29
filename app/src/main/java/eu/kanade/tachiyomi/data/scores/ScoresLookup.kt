@@ -3,11 +3,30 @@ package eu.kanade.tachiyomi.data.scores
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
-internal data class FlightKey(
-    val cacheKey: String,
+/** One title that is asked for, with what was valid when it began. */
+internal class ScoreRequest(
     val query: ScoreQuery,
     val configuration: Long,
-)
+    val autoGeneration: Long,
+    val seq: Long,
+    val startedByDialog: Boolean = false,
+) {
+    val cacheKey: String = query.key.serialize()
+
+    /** Whether a dialog waits for it: it then goes on while scores are off or resting. */
+    @Volatile
+    var isExplicit: Boolean = startedByDialog
+        private set
+
+    fun joinFromDialog() {
+        isExplicit = true
+    }
+}
+
+/** A title in a batch. Its [answer] is shared with requests for the same title. */
+internal class BatchItem(val request: ScoreRequest) {
+    val answer = CompletableDeferred<ScoreEntry>()
+}
 
 internal class StaleLookupException : Exception("stale lookup")
 
@@ -18,14 +37,13 @@ internal class StaleLookupException : Exception("stale lookup")
 internal class ScoresLookup(
     private val client: ScoresClient,
     private val diskCache: ScoresDiskCache,
-    private val isBatchActive: (generation: Long, autoGeneration: Long) -> Boolean,
-    private val isStillCurrent: (cacheKey: String, query: ScoreQuery, generation: Long, autoGeneration: Long, explicit: Boolean) -> Boolean,
-    private val storeAndEmit: (cacheKey: String, entry: ScoreEntry, query: ScoreQuery, generation: Long, autoGeneration: Long, requestSeq: Long, explicit: Boolean) -> Unit,
-    private val storeAndEmitBatch: (entries: Map<String, Pair<ScoreEntry, ScoreQuery>>, generation: Long, autoGeneration: Long, requestSeq: Long) -> Unit,
-    private val invalidateSlotAndCache: (cacheKey: String, query: ScoreQuery, requestSeq: Long) -> Unit,
-    private val awaitSharedMatch: suspend (flightKey: FlightKey, runMatch: suspend () -> ScoreEntry) -> ScoreEntry,
-    private val onSuccess: (generation: Long, startedAt: Long) -> Unit,
-    private val onBackoffFailure: (generation: Long, startedAt: Long, error: Throwable) -> Unit,
+    private val isStillCurrent: (ScoreRequest) -> Boolean,
+    private val isBackingOff: () -> Boolean,
+    private val store: (List<Pair<ScoreRequest, ScoreEntry>>) -> Unit,
+    private val invalidate: (ScoreRequest) -> Unit,
+    private val awaitSharedMatch: suspend (ScoreRequest, runMatch: suspend () -> ScoreEntry) -> ScoreEntry,
+    private val onSuccess: (configuration: Long, startedAt: Long) -> Unit,
+    private val onFailure: (configuration: Long, startedAt: Long, error: Throwable) -> Unit,
     private val clock: () -> Long,
 ) {
     sealed interface Outcome {
@@ -35,238 +53,130 @@ internal class ScoresLookup(
         data object Stale : Outcome
     }
 
-    suspend fun lookupSingle(
-        query: ScoreQuery,
-        generation: Long,
-        autoGeneration: Long,
-        requestSeq: Long,
-        isExplicit: () -> Boolean,
-    ): Outcome {
-        val cacheKey = query.key.serialize()
-        val cached = diskCache.get(cacheKey)
-        val cachedId = if (cached != null && diskCache.isSatisfiedBy(cached, query)) {
-            cached.entry.id
-        } else {
-            null
-        }
-        val linkedId = query.ids?.mangabaka
-        val existingId = linkedId ?: cachedId
-        val resolvedId = existingId ?: run {
-            if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-                return Outcome.Stale
-            }
-            val flightKey = FlightKey(cacheKey, query, generation)
-            val matched = try {
-                awaitSharedMatch(flightKey) {
-                    matchWithFallback(query, generation, autoGeneration, isExplicit)
-                }
-            } catch (_: StaleLookupException) {
-                return Outcome.Stale
-            }
-            if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-                return Outcome.Stale
-            }
-            if (matched.id == null || matched.status == ScoreStatus.NONE) {
-                storeAndEmit(
-                    cacheKey,
-                    ScoreEntry(status = ScoreStatus.NONE),
-                    query,
-                    generation,
-                    autoGeneration,
-                    requestSeq,
-                    isExplicit(),
-                )
-                return Outcome.NothingFound
-            }
-            matched.id
-        }
+    suspend fun lookupSingle(request: ScoreRequest): Outcome = try {
+        lookUp(request)
+    } catch (_: StaleLookupException) {
+        Outcome.Stale
+    }
 
-        if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-            return Outcome.Stale
-        }
-        val refreshStartedAt = clock()
-        val refreshed = client.refresh(resolvedId)
-        if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-            return Outcome.Stale
-        }
-        onSuccess(generation, refreshStartedAt)
+    private suspend fun lookUp(request: ScoreRequest): Outcome {
+        val linkedId = request.query.ids?.mangabaka
+        val id = linkedId
+            ?: diskCache.get(request.cacheKey)?.takeIf { diskCache.isSatisfiedBy(it, request.query) }?.entry?.id
+            ?: matchShared(request).id
+            ?: return nothingFound(request)
 
-        if (refreshed != null) {
-            storeAndEmit(cacheKey, refreshed, query, generation, autoGeneration, requestSeq, isExplicit())
-            return Outcome.Entry(refreshed)
-        }
+        refresh(request, id)?.let { return found(request, it) }
 
         if (linkedId != null) {
             // Linked entry disappeared on the server: show nothing, keep the link so the user can repair it.
-            storeAndEmit(
-                cacheKey,
-                ScoreEntry(status = ScoreStatus.NONE),
-                query,
-                generation,
-                autoGeneration,
-                requestSeq,
-                isExplicit(),
-            )
+            nothingFound(request)
             return Outcome.LinkedEntryNotFound
         }
 
         // 404 for automatic match: clear old cache/slot and re-match once.
-        invalidateSlotAndCache(cacheKey, query, requestSeq)
-        if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-            return Outcome.Stale
-        }
-        val rematched = try {
-            matchWithFallback(query, generation, autoGeneration, isExplicit)
+        invalidate(request)
+        val rematched = match(request)
+        val newId = rematched.id ?: return nothingFound(request)
+        val detail = if (newId != id) refresh(request, newId) else null
+        return found(request, detail ?: rematched)
+    }
+
+    private fun found(request: ScoreRequest, entry: ScoreEntry): Outcome {
+        store(listOf(request to entry))
+        return Outcome.Entry(entry)
+    }
+
+    private fun nothingFound(request: ScoreRequest): Outcome {
+        store(listOf(request to ScoreEntry(status = ScoreStatus.NONE)))
+        return Outcome.NothingFound
+    }
+
+    /** Null when the server has no such entry. */
+    private suspend fun refresh(request: ScoreRequest, id: Long): ScoreEntry? = ask(request) { client.refresh(id) }
+
+    private suspend fun matchShared(request: ScoreRequest): ScoreEntry {
+        val matched = try {
+            awaitSharedMatch(request) { match(request) }
         } catch (_: StaleLookupException) {
-            return Outcome.Stale
+            // The batch it was shared with has ended early, which says nothing about this request
+            match(request)
         }
-        if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-            return Outcome.Stale
-        }
-        if (rematched.id == null || rematched.status == ScoreStatus.NONE) {
-            storeAndEmit(
-                cacheKey,
-                ScoreEntry(status = ScoreStatus.NONE),
-                query,
-                generation,
-                autoGeneration,
-                requestSeq,
-                isExplicit(),
-            )
-            return Outcome.NothingFound
-        }
-        val finalEntry = if (rematched.id != resolvedId) {
-            val secondRefreshStartedAt = clock()
-            val detail = client.refresh(rematched.id)
-            if (detail != null) {
-                onSuccess(generation, secondRefreshStartedAt)
-                detail
-            } else {
-                rematched
-            }
-        } else {
-            rematched
-        }
-        if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-            return Outcome.Stale
-        }
-        storeAndEmit(cacheKey, finalEntry, query, generation, autoGeneration, requestSeq, isExplicit())
-        return Outcome.Entry(finalEntry)
+        if (!isStillCurrent(request)) throw StaleLookupException()
+        return matched
     }
 
-    private suspend fun matchWithFallback(
-        query: ScoreQuery,
-        generation: Long,
-        autoGeneration: Long,
-        isExplicit: () -> Boolean,
-    ): ScoreEntry {
-        val cacheKey = query.key.serialize()
-        val startedAt = clock()
-        val primary = client.match(listOf(buildMatchItem("0", query)))["0"]
+    private suspend fun match(request: ScoreRequest): ScoreEntry {
+        val primary = matchOnce(request, useFallbackTitle = false)
+        return if (canFallBack(request, primary)) matchOnce(request, useFallbackTitle = true) else primary
+    }
+
+    private suspend fun matchOnce(request: ScoreRequest, useFallbackTitle: Boolean): ScoreEntry = ask(request) {
+        client.match(listOf(buildMatchItem("0", request.query, useFallbackTitle)))["0"]
             ?: throw ScoresException("unexpected answer")
-        onSuccess(generation, startedAt)
-
-        if (primary.status == ScoreStatus.NONE &&
-            query.fallbackTitle != null &&
-            query.ids?.mangabaka == null
-        ) {
-            if (!isStillCurrent(cacheKey, query, generation, autoGeneration, isExplicit())) {
-                throw StaleLookupException()
-            }
-            val fallbackStartedAt = clock()
-            val fallback = client.match(listOf(buildMatchItem("0", query, useFallbackTitle = true)))["0"]
-                ?: throw ScoresException("unexpected answer")
-            onSuccess(generation, fallbackStartedAt)
-            return fallback
-        }
-        return primary
     }
 
-    suspend fun executeBatch(
-        batch: List<Pair<String, ScoreQuery>>,
-        generation: Long,
-        autoGeneration: Long,
-        requestSeq: Long,
-        matchDeferreds: Map<String, CompletableDeferred<ScoreEntry>>,
-    ) {
+    private suspend fun <T> ask(request: ScoreRequest, question: suspend () -> T): T {
+        if (!mayAsk(request)) throw StaleLookupException()
         val startedAt = clock()
-        val requestItems = batch.mapIndexed { index, (_, q) ->
-            buildMatchItem(index.toString(), q)
-        }
+        val answer = question()
+        if (!isStillCurrent(request)) throw StaleLookupException()
+        onSuccess(request.configuration, startedAt)
+        return answer
+    }
+
+    private fun mayAsk(request: ScoreRequest): Boolean =
+        isStillCurrent(request) && (request.isExplicit || !isBackingOff())
+
+    private fun canFallBack(request: ScoreRequest, primary: ScoreEntry): Boolean =
+        primary.status == ScoreStatus.NONE &&
+            request.query.fallbackTitle != null &&
+            request.query.ids?.mangabaka == null
+
+    suspend fun executeBatch(batch: List<BatchItem>) {
         try {
-            val responseMap = try {
-                client.match(requestItems)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                for (deferred in matchDeferreds.values) {
-                    deferred.completeExceptionally(e)
-                }
-                onBackoffFailure(generation, startedAt, e)
-                return
+            val answers = matchAll(batch, useFallbackTitle = false) ?: return
+            val found = ArrayList<Pair<ScoreRequest, ScoreEntry>>(batch.size)
+            fun settle(item: BatchItem, entry: ScoreEntry) {
+                item.answer.complete(entry)
+                found += item.request to entry
             }
 
-            if (!isBatchActive(generation, autoGeneration)) return
-            onSuccess(generation, startedAt)
-
-            val fallbackQueries = mutableListOf<Pair<String, ScoreQuery>>()
-            val toStore = LinkedHashMap<String, Pair<ScoreEntry, ScoreQuery>>(batch.size)
-
-            batch.forEachIndexed { index, (cacheKey, query) ->
-                val entry = responseMap[index.toString()] ?: throw ScoresException("unexpected answer")
-                val canFallback = entry.status == ScoreStatus.NONE &&
-                    query.fallbackTitle != null &&
-                    query.ids?.mangabaka == null
-                if (canFallback) {
-                    if (isStillCurrent(cacheKey, query, generation, autoGeneration, false)) {
-                        fallbackQueries.add(cacheKey to query)
-                    }
-                } else {
-                    matchDeferreds[cacheKey]?.complete(entry)
-                    if (isStillCurrent(cacheKey, query, generation, autoGeneration, false)) {
-                        toStore[cacheKey] = entry to query
-                    }
-                }
+            val (withoutMatch, settled) = batch.zip(answers).partition { (item, entry) ->
+                canFallBack(item.request, entry)
             }
+            settled.forEach { (item, entry) -> settle(item, entry) }
 
-            if (fallbackQueries.isNotEmpty() && isBatchActive(generation, autoGeneration)) {
-                val fallbackStartedAt = clock()
-                val fallbackItems = fallbackQueries.mapIndexed { index, (_, q) ->
-                    buildMatchItem(index.toString(), q, useFallbackTitle = true)
-                }
-                val fallbackMap = try {
-                    client.match(fallbackItems)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    for ((cacheKey, _) in fallbackQueries) {
-                        matchDeferreds[cacheKey]?.completeExceptionally(e)
-                    }
-                    onBackoffFailure(generation, fallbackStartedAt, e)
-                    null
-                }
-                if (!isBatchActive(generation, autoGeneration)) return
-                if (fallbackMap != null) {
-                    onSuccess(generation, fallbackStartedAt)
-                    fallbackQueries.forEachIndexed { index, (cacheKey, query) ->
-                        val entry = fallbackMap[index.toString()] ?: throw ScoresException("unexpected answer")
-                        matchDeferreds[cacheKey]?.complete(entry)
-                        if (isStillCurrent(cacheKey, query, generation, autoGeneration, false)) {
-                            toStore[cacheKey] = entry to query
-                        }
-                    }
-                }
+            val fallback = withoutMatch.map { (item, _) -> item }.filter { mayAsk(it.request) }
+            if (fallback.isNotEmpty()) {
+                val fallbackAnswers = matchAll(fallback, useFallbackTitle = true).orEmpty()
+                fallback.zip(fallbackAnswers).forEach { (item, entry) -> settle(item, entry) }
             }
-
-            if (!isBatchActive(generation, autoGeneration) || toStore.isEmpty()) return
-            storeAndEmitBatch(toStore, generation, autoGeneration, requestSeq)
+            store(found)
         } finally {
-            for (deferred in matchDeferreds.values) {
-                if (!deferred.isCompleted) {
-                    deferred.completeExceptionally(StaleLookupException())
-                }
-            }
+            batch.forEach { it.answer.completeExceptionally(StaleLookupException()) }
         }
+    }
+
+    /** Null when there was no usable answer. */
+    private suspend fun matchAll(batch: List<BatchItem>, useFallbackTitle: Boolean): List<ScoreEntry>? {
+        val configuration = batch.first().request.configuration
+        val startedAt = clock()
+        val answers = try {
+            client.match(
+                batch.mapIndexed { index, item ->
+                    buildMatchItem(index.toString(), item.request.query, useFallbackTitle)
+                },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            batch.forEach { it.answer.completeExceptionally(e) }
+            onFailure(configuration, startedAt, e)
+            return null
+        }
+        onSuccess(configuration, startedAt)
+        return batch.indices.map { answers[it.toString()] ?: throw ScoresException("unexpected answer") }
     }
 
     companion object {

@@ -60,7 +60,7 @@ object SettingsScoresScreen : SearchableSettings {
             if (scoresEnabled) {
                 add(getPlacesGroup(preferences = preferences, enabled = true))
                 add(getSitesGroup(preferences = preferences, enabled = true))
-                add(getAppearanceGroup(preferences = preferences, enabled = true))
+                add(getAppearanceGroup(preferences = preferences, repository = repository, enabled = true))
             }
             add(getCreditGroup())
         }
@@ -81,14 +81,15 @@ object SettingsScoresScreen : SearchableSettings {
         // Another server, also one from a sync or a restored backup, starts anew: a test that still runs ends in the
         // state of the server it was started for
         var testResult by remember(server) { mutableStateOf<ScoresTestResult>(ScoresTestResult.Idle) }
-        var showKeyDialog by remember { mutableStateOf(false) }
+        // Belongs to this address and key, and closes when a sync or a restored backup replaces them
+        var showKeyDialog by remember(address, apiKey) { mutableStateOf(false) }
 
         if (showKeyDialog) {
             ScoresApiKeyDialog(
                 initialValue = apiKey,
                 onDismiss = { showKeyDialog = false },
                 onConfirm = { newKey ->
-                    preferences.setServer(address, newKey)
+                    preferences.replaceApiKey(expectedAddress = address, expectedKey = apiKey, newKey = newKey)
                     showKeyDialog = false
                 },
             )
@@ -240,6 +241,7 @@ object SettingsScoresScreen : SearchableSettings {
     @Composable
     private fun getAppearanceGroup(
         preferences: ScoresPreferences,
+        repository: ScoresRepository,
         enabled: Boolean,
     ): Preference.PreferenceGroup {
         val server by remember(preferences) { preferences.serverChanges() }
@@ -247,6 +249,7 @@ object SettingsScoresScreen : SearchableSettings {
         val themeId by preferences.theme.collectAsState()
         val sitesRaw by preferences.sitesConfig.collectAsState()
         val coverPictureId by preferences.coverPicture.collectAsState()
+        val serverRevision by repository.configurationFlow.collectFlowAsState()
 
         val sampleUrl = remember(server, themeId, sitesRaw) {
             if (server == null) {
@@ -290,6 +293,7 @@ object SettingsScoresScreen : SearchableSettings {
                     ScoresSampleCoverSection(
                         sampleCoverModel = sampleUrl?.let { RatedCoverModel(it) },
                         enabled = enabled,
+                        serverRevision = serverRevision,
                     )
                 },
             )

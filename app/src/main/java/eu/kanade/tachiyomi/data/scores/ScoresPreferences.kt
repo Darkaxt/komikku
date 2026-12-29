@@ -61,6 +61,17 @@ class ScoresPreferences(
         }
     }
 
+    /**
+     * Sets the key of the server that has [expectedAddress] and [expectedKey]. Writes nothing when either has changed
+     * since, for example by a sync, as the new key was not meant for that server.
+     */
+    fun replaceApiKey(expectedAddress: String, expectedKey: String, newKey: String): Boolean =
+        synchronized(serverLock) {
+            if (serverAddress.get() != expectedAddress || apiKey.get() != expectedKey) return false
+            setServer(expectedAddress, newKey)
+            true
+        }
+
     fun server(): ScoreServer? = synchronized(serverLock) {
         serverFrom(serverAddress.get(), apiKey.get(), confirmedServer.get())
     }

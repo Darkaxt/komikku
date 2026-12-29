@@ -2,6 +2,12 @@ package eu.kanade.tachiyomi.data.scores
 
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import exh.metadata.metadata.MangaDexSearchMetadata
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import tachiyomi.domain.manga.interactor.GetFlatMetadataById
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.track.interactor.GetTracks
@@ -18,6 +24,7 @@ class ScoreQueryResolver(
     private val overrides: ScoreOverridesStore,
     private val getTracks: suspend (Long) -> List<Track>,
     private val getMangaDexMetadata: suspend (Long) -> MangaDexSearchMetadata?,
+    private val trackChanges: (Long) -> Flow<List<Track>> = { mangaId -> flow { emit(getTracks(mangaId)) } },
 ) {
     constructor(
         overrides: ScoreOverridesStore,
@@ -37,9 +44,21 @@ class ScoreQueryResolver(
                 null
             }
         },
+        trackChanges = { mangaId ->
+            if (mangaId > 0L) {
+                getTracksInteractor.subscribe(mangaId).catch { emit(getTracksInteractor.await(mangaId)) }
+            } else {
+                flowOf(emptyList())
+            }
+        },
     )
 
-    suspend fun resolve(manga: Manga): ScoreQuery {
+    /** The ids of [manga] in its tracking services, now and whenever they change. */
+    fun trackIds(manga: Manga): Flow<ScoreIds> =
+        trackChanges(manga.id).map(::extractTrackIds).distinctUntilChanged()
+
+    /** @param knownTrackIds when they were already looked up */
+    suspend fun resolve(manga: Manga, knownTrackIds: ScoreIds? = null): ScoreQuery {
         val key = ScoreKey(manga.source, manga.url)
         val primaryTitle = manga.ogTitle.ifBlank { manga.title }
         val fallbackTitle = manga.title.takeIf { it.isNotBlank() && it != primaryTitle }
@@ -67,7 +86,7 @@ class ScoreQueryResolver(
             null -> Unit
         }
 
-        val trackIds = extractTrackIds(getTracks(manga.id))
+        val trackIds = knownTrackIds ?: extractTrackIds(getTracks(manga.id))
         val sourceIds = if (trackIds.isEmpty()) {
             extractSourceIds(manga)
         } else {

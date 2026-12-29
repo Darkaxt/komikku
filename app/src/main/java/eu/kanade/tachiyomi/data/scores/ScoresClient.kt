@@ -155,7 +155,7 @@ class ScoresClient private constructor(
                 year = obj.int("year"),
                 type = obj.string("type"),
                 score = obj.finiteDouble("score"),
-                ratings = parseRatings(obj["ratings"], requireArray = false),
+                ratings = parseRatings(obj["ratings"], strict = false),
                 cover = obj.string("cover"),
             )
         }
@@ -285,7 +285,8 @@ class ScoresClient private constructor(
             return ScoreEntry(status = ScoreStatus.NONE)
         }
         val id = obj.long("id")?.takeIf { it > 0L } ?: throw ScoresException(UNEXPECTED_ANSWER)
-        val ratings = parseRatings(obj["ratings"], requireArray = true)
+        val ratings = parseRatings(obj["ratings"], strict = true)
+        if (status == ScoreStatus.MATCHED && ratings.isEmpty()) throw ScoresException(UNEXPECTED_ANSWER)
         return ScoreEntry(
             status = status,
             id = id,
@@ -301,7 +302,7 @@ class ScoresClient private constructor(
 
     private fun parseDetailEntry(obj: JsonObject): ScoreEntry {
         val id = obj.long("id")?.takeIf { it > 0L } ?: throw ScoresException(UNEXPECTED_ANSWER)
-        val ratings = parseRatings(obj["ratings"], requireArray = true)
+        val ratings = parseRatings(obj["ratings"], strict = true)
         val status = if (ratings.isNotEmpty()) ScoreStatus.MATCHED else ScoreStatus.UNRATED
         return ScoreEntry(
             status = status,
@@ -316,13 +317,14 @@ class ScoresClient private constructor(
         )
     }
 
+    /** @param strict false where the ratings only accompany a result, which is still good without them */
     private fun parseRatings(
         element: kotlinx.serialization.json.JsonElement?,
-        requireArray: Boolean,
+        strict: Boolean,
     ): List<ScoreRating> {
         val arr = element as? JsonArray
-            ?: if (requireArray) throw ScoresException(UNEXPECTED_ANSWER) else return emptyList()
-        return arr.mapNotNull { item ->
+            ?: if (strict) throw ScoresException(UNEXPECTED_ANSWER) else return emptyList()
+        val ratings = arr.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null
             val source = obj.string("source") ?: return@mapNotNull null
             val value = obj.finiteDouble("value") ?: return@mapNotNull null
@@ -334,6 +336,8 @@ class ScoresClient private constructor(
                 url = obj.string("url"),
             )
         }
+        if (strict && ratings.isEmpty() && arr.isNotEmpty()) throw ScoresException(UNEXPECTED_ANSWER)
+        return ratings
     }
 
     private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
