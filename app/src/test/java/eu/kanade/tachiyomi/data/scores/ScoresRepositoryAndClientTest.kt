@@ -606,4 +606,163 @@ class ScoresRepositoryAndClientTest {
             ScoreQuery(ScoreKey(1L, "/a"), "T", author = "Auth"),
         ) shouldBe false
     }
+
+    @Test
+    fun `linking while old query is in flight queues new query and delivers linked score`(
+        @TempDir tempDir: File,
+    ) = runBlocking {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val server = startServer { req ->
+            val body = req.body?.utf8().orEmpty()
+            val item = Json.parseToJsonElement(body).jsonObject["items"]!!.jsonArray[0].jsonObject
+            val mbId = item["ids"]?.jsonObject?.get("mangabaka")?.jsonPrimitive?.content?.toLong()
+            if (mbId == null) {
+                firstStarted.countDown()
+                releaseFirst.await(5, TimeUnit.SECONDS)
+                jsonResponse(
+                    200,
+                    """{"items":[{"ref":"0","status":"matched","id":10,"title":"Old","ratings":[{"source":"anilist","value":60,"score":60}],"cover":"c10"}]}""",
+                )
+            } else {
+                jsonResponse(
+                    200,
+                    """{"items":[{"ref":"0","status":"matched","id":$mbId,"title":"Linked","ratings":[{"source":"anilist","value":95,"score":95}],"cover":"c$mbId"}]}""",
+                )
+            }
+        }
+
+        val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+            serverAddress.set(server.url("/").toString())
+            apiKey.set("k")
+        }
+        val overrides = ScoreOverridesStore(prefs)
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = ScoresDiskCache(File(tempDir, "inflight.json")),
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            batchWindowMillis = 15L,
+            dispatcher = Dispatchers.IO,
+        )
+
+        val emissions = CopyOnWriteArrayList<ScoreEntry?>()
+        val job = launch {
+            repo.observe(ScoreQuery(ScoreKey(1L, "/m"), "Title")).collect { emissions.add(it) }
+        }
+        firstStarted.await(5, TimeUnit.SECONDS) shouldBe true
+
+        // Link while the old query is still in flight
+        repo.link(1L, "/m", 777L)
+        delay(50L)
+        releaseFirst.countDown()
+        delay(200L)
+        job.cancel()
+
+        emissions.last()?.id shouldBe 777L
+    }
+
+    @Test
+    fun `502 and 400 do not trigger backoff, and 30 concurrent failures count as one backoff step`(
+        @TempDir tempDir: File,
+    ) {
+        var now = 1_000_000L
+        val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+            serverAddress.set("https://scores.example.com")
+            apiKey.set("k")
+        }
+        val overrides = ScoreOverridesStore(prefs)
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = ScoresDiskCache(File(tempDir, "backoff.json"), clock = { now }),
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            initialBackoffMillis = 10_000L,
+            maxBackoffMillis = 100_000L,
+            clock = { now },
+            dispatcher = Dispatchers.IO,
+        )
+
+        // 502 and 400 do not trigger backoff
+        repo.recordCoverFailure(ScoresException("HTTP 502", httpCode = 502), now)
+        repo.recordCoverFailure(ScoresException("HTTP 400", httpCode = 400), now)
+        repo.isBackingOff() shouldBe false
+
+        // 30 concurrent 503 failures started at the same time count as ONE step (10s, not 100s)
+        val startedAt = now
+        repeat(30) {
+            repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), startedAt)
+        }
+        repo.isBackingOff() shouldBe true
+
+        // Advancing 10s ends the single 10s rest (would still be resting if 30 failures stacked)
+        now += 10_001L
+        repo.isBackingOff() shouldBe false
+
+        // Late failure from a request started before the rest began does not trigger a second rest
+        repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), startedAt - 1)
+        repo.isBackingOff() shouldBe false
+    }
+
+    @Test
+    fun `two observers with different knowledge keep better query, keep showing cached score, and accept refresh`(
+        @TempDir tempDir: File,
+    ) = runBlocking {
+        val server = startServer { req ->
+            when (req.url.encodedPath) {
+                "/mangabaka/manga/100/" -> jsonResponse(
+                    200,
+                    """{"id":100,"title":"T","ratings":[{"source":"anilist","value":92,"score":92}],"cover":"v2"}""",
+                )
+                else -> jsonResponse(
+                    200,
+                    """{"items":[{"ref":"0","status":"matched","id":100,"title":"T","ratings":[{"source":"anilist","value":85,"score":85}],"cover":"v1"}]}""",
+                )
+            }
+        }
+
+        val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+            serverAddress.set(server.url("/").toString())
+            apiKey.set("k")
+        }
+        val cache = ScoresDiskCache(File(tempDir, "two.json"))
+        val overrides = ScoreOverridesStore(prefs)
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = cache,
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            batchWindowMillis = 15L,
+            dispatcher = Dispatchers.IO,
+        )
+
+        val key = ScoreKey(1L, "/shared")
+        val tileQuery = ScoreQuery(key, "T", author = null)
+        val pageQuery = ScoreQuery(key, "T", author = "Known Author")
+        val cachedEntry = ScoreEntry(ScoreStatus.MATCHED, id = 100L, cover = "v0")
+        cache.put(key.serialize(), cachedEntry, tileQuery)
+
+        // Opening title page with new author keeps showing cached score (does not flash null)
+        val pageEmissions = CopyOnWriteArrayList<ScoreEntry?>()
+        val pageJob = launch { repo.observe(pageQuery).collect { pageEmissions.add(it) } }
+        delay(20L)
+        pageEmissions.first() shouldBe cachedEntry
+
+        // Tile without author subscribes afterwards — must not downgrade page's query or block page's refresh
+        val tileEmissions = CopyOnWriteArrayList<ScoreEntry?>()
+        val tileJob = launch { repo.observe(tileQuery).collect { tileEmissions.add(it) } }
+        delay(80L)
+
+        val refreshed = repo.refresh(pageQuery)
+        refreshed?.cover shouldBe "v2"
+        delay(50L)
+        pageEmissions.last()?.cover shouldBe "v2"
+        tileEmissions.last()?.cover shouldBe "v2"
+
+        pageJob.cancel()
+        tileJob.cancel()
+    }
 }
