@@ -440,8 +440,8 @@
           }
         ],
         "next": "page2",
-        "fetched": 1800000000.2,
-        "fresh_until": 1800021600.2,
+        "fetched": 1800000000.0,
+        "fresh_until": 1800021600.0,
         "stale": false
       }
     ],
