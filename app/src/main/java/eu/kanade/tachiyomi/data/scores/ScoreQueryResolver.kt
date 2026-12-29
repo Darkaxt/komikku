@@ -1,0 +1,158 @@
+package eu.kanade.tachiyomi.data.scores
+
+import eu.kanade.tachiyomi.data.track.TrackerManager
+import exh.metadata.metadata.MangaDexSearchMetadata
+import tachiyomi.domain.manga.interactor.GetFlatMetadataById
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.track.interactor.GetTracks
+import tachiyomi.domain.track.model.Track
+
+/**
+ * Resolves a [Manga] into a [ScoreQuery] following S4 priority:
+ * 1. User's link / "no scores" choice (by sourceId + url)
+ * 2. Tracking service IDs (AniList, MyAnimeList, MangaUpdates, Kitsu)
+ * 3. Source metadata IDs (MangaDexSearchMetadata) or recommendation URL IDs (AniList, MAL, MangaUpdates)
+ * 4. Source's original title (with fallback to user-renamed title) and author
+ */
+class ScoreQueryResolver(
+    private val overrides: ScoreOverridesStore,
+    private val getTracks: suspend (Long) -> List<Track>,
+    private val getMangaDexMetadata: suspend (Long) -> MangaDexSearchMetadata?,
+) {
+    constructor(
+        overrides: ScoreOverridesStore,
+        getTracksInteractor: GetTracks,
+        getFlatMetadataById: GetFlatMetadataById,
+    ) : this(
+        overrides = overrides,
+        getTracks = { mangaId ->
+            if (mangaId > 0L) getTracksInteractor.await(mangaId) else emptyList()
+        },
+        getMangaDexMetadata = { mangaId ->
+            if (mangaId > 0L) {
+                runCatching {
+                    getFlatMetadataById.await(mangaId)?.raise<MangaDexSearchMetadata>()
+                }.getOrNull()
+            } else {
+                null
+            }
+        },
+    )
+
+    suspend fun resolve(manga: Manga): ScoreQuery {
+        val key = ScoreKey(manga.source, manga.url)
+        val primaryTitle = manga.ogTitle.ifBlank { manga.title }
+        val fallbackTitle = manga.title.takeIf { it.isNotBlank() && it != primaryTitle }
+        val author = manga.author?.takeIf { it.isNotBlank() }
+
+        when (val override = overrides.get(key)) {
+            is ScoreOverride.Suppress -> {
+                return ScoreQuery(
+                    key = key,
+                    title = primaryTitle,
+                    fallbackTitle = fallbackTitle,
+                    author = author,
+                    suppressed = true,
+                )
+            }
+            is ScoreOverride.Link -> {
+                return ScoreQuery(
+                    key = key,
+                    title = primaryTitle,
+                    fallbackTitle = fallbackTitle,
+                    author = author,
+                    ids = ScoreIds(mangabaka = override.mangabakaId),
+                )
+            }
+            null -> Unit
+        }
+
+        val trackIds = extractTrackIds(getTracks(manga.id))
+        val sourceIds = if (trackIds.isEmpty()) {
+            extractSourceIds(manga)
+        } else {
+            null
+        }
+
+        val ids = when {
+            !trackIds.isEmpty() -> trackIds
+            sourceIds != null && !sourceIds.isEmpty() -> sourceIds
+            else -> null
+        }
+
+        return ScoreQuery(
+            key = key,
+            title = primaryTitle,
+            fallbackTitle = fallbackTitle,
+            author = author,
+            ids = ids,
+        )
+    }
+
+    private fun extractTrackIds(tracks: List<Track>): ScoreIds {
+        var anilist: Long? = null
+        var mal: Long? = null
+        var mangaupdates: Long? = null
+        var kitsu: Long? = null
+        for (track in tracks) {
+            val remoteId = track.remoteId
+            if (remoteId <= 0L) continue
+            when (track.trackerId) {
+                TRACKER_MAL -> if (mal == null) mal = remoteId
+                TrackerManager.ANILIST -> if (anilist == null) anilist = remoteId
+                TrackerManager.KITSU -> if (kitsu == null) kitsu = remoteId
+                TRACKER_MANGAUPDATES -> if (mangaupdates == null) mangaupdates = remoteId
+            }
+        }
+        return ScoreIds(
+            anilist = anilist,
+            mal = mal,
+            mangaupdates = mangaupdates,
+            kitsu = kitsu,
+        )
+    }
+
+    private suspend fun extractSourceIds(manga: Manga): ScoreIds {
+        val recIds = extractIdsFromUrl(manga.url)
+        val mdMeta = getMangaDexMetadata(manga.id)
+        if (mdMeta == null) return recIds
+
+        return ScoreIds(
+            anilist = mdMeta.anilistId?.toPositiveLong() ?: recIds.anilist,
+            mal = mdMeta.myAnimeListId?.toPositiveLong() ?: recIds.mal,
+            mangaupdates = mdMeta.mangaUpdatesId?.toPositiveLong() ?: recIds.mangaupdates,
+            kitsu = mdMeta.kitsuId?.toPositiveLong() ?: recIds.kitsu,
+        )
+    }
+
+    companion object {
+        // Matches TrackerManager.myAnimeList (1L) and TrackerManager.mangaUpdates (7L)
+        const val TRACKER_MAL = 1L
+        const val TRACKER_MANGAUPDATES = 7L
+
+        private val ANILIST_URL_REGEX = Regex("""https?://(?:www\.)?anilist\.co/manga/(\d+)""", RegexOption.IGNORE_CASE)
+        private val MAL_URL_REGEX = Regex("""https?://(?:www\.)?myanimelist\.net/manga/(\d+)""", RegexOption.IGNORE_CASE)
+        private val MU_LEGACY_URL_REGEX = Regex(
+            """https?://(?:www\.)?mangaupdates\.com/series\.html\?[^#]*\bid=(\d+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val MU_SERIES_NUMERIC_REGEX = Regex(
+            """https?://(?:www\.)?mangaupdates\.com/series/(\d+)(?:/|$|\?)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        fun extractIdsFromUrl(url: String): ScoreIds {
+            val anilist = ANILIST_URL_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
+            val mal = MAL_URL_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
+            val mu = MU_LEGACY_URL_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
+                ?: MU_SERIES_NUMERIC_REGEX.find(url)?.groupValues?.get(1)?.toPositiveLong()
+            return ScoreIds(
+                anilist = anilist,
+                mal = mal,
+                mangaupdates = mu,
+            )
+        }
+
+        private fun String.toPositiveLong(): Long? = trim().toLongOrNull()?.takeIf { it > 0L }
+    }
+}

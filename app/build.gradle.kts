@@ -326,6 +326,9 @@ dependencies {
     implementation(libs.leakCanary.plumber)
 
     testImplementation(libs.kotlinx.coroutines.test)
+    // KMK -->
+    testImplementation(libs.okhttp.mockwebserver)
+    // KMK <--
 
     // SY -->
     // Better logging (EH)

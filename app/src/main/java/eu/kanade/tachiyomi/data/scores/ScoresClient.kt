@@ -1,0 +1,327 @@
+package eu.kanade.tachiyomi.data.scores
+
+import eu.kanade.tachiyomi.network.await
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
+
+/**
+ * Plain HTTP client for the user's Manga Scores server.
+ * Uses its own [OkHttpClient] with no cookies, no redirects, short timeouts, and sends
+ * the API key only via the `X-Api-Key` header to the configured server origin.
+ */
+class ScoresClient(
+    private val addressProvider: () -> String,
+    private val apiKeyProvider: () -> String,
+    private val clientFactory: () -> OkHttpClient = ::defaultClient,
+) {
+    private val client: OkHttpClient by lazy(clientFactory)
+
+    val isConfigured: Boolean
+        get() = normalizeAddress(addressProvider()) != null && apiKeyProvider().isNotBlank()
+
+    suspend fun match(items: List<MatchRequestItem>): Map<String, ScoreEntry> {
+        if (items.isEmpty()) return emptyMap()
+        require(items.size <= MAX_BATCH_SIZE) { "Batch size exceeds $MAX_BATCH_SIZE" }
+        val (base, key) = requireCredentials()
+        val payload = buildJsonObject {
+            put(
+                "items",
+                buildJsonArray {
+                    for (item in items) {
+                        add(
+                            buildJsonObject {
+                                put("ref", item.ref)
+                                put("title", item.title)
+                                item.author?.takeIf { it.isNotBlank() }?.let { put("author", it) }
+                                item.ids?.takeIf { !it.isEmpty() }?.let { ids ->
+                                    put(
+                                        "ids",
+                                        buildJsonObject {
+                                            ids.mangabaka?.let { put("mangabaka", it) }
+                                            ids.anilist?.let { put("anilist", it) }
+                                            ids.mal?.let { put("mal", it) }
+                                            ids.mangaupdates?.let { put("mangaupdates", it) }
+                                            ids.kitsu?.let { put("kitsu", it) }
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        val request = Request.Builder()
+            .url("$base/match")
+            .header(HEADER_API_KEY, key)
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val root = executeJson(request)
+        val arr = root["items"] as? JsonArray ?: throw ScoresException(UNEXPECTED_ANSWER)
+        val result = LinkedHashMap<String, ScoreEntry>(arr.size)
+        for (element in arr) {
+            val obj = element as? JsonObject ?: throw ScoresException(UNEXPECTED_ANSWER)
+            val ref = obj.string("ref") ?: throw ScoresException(UNEXPECTED_ANSWER)
+            result[ref] = parseMatchItem(obj)
+        }
+        return result
+    }
+
+    suspend fun refresh(mangabakaId: Long): ScoreEntry? {
+        val (base, key) = requireCredentials()
+        val request = Request.Builder()
+            .url("$base/mangabaka/manga/$mangabakaId/?refresh=true")
+            .header(HEADER_API_KEY, key)
+            .get()
+            .build()
+        val root = executeJsonOrNullOn404(request) ?: return null
+        return parseDetailEntry(root)
+    }
+
+    suspend fun search(query: String, limit: Int = 20): List<ScoreSearchResult> {
+        val (base, key) = requireCredentials()
+        val baseUrl = base.toHttpUrlOrNull() ?: throw ScoresException(NOT_CONFIGURED)
+        val url = baseUrl.newBuilder()
+            .addPathSegment("search")
+            .addPathSegment("manga")
+            .addQueryParameter("query", query)
+            .addQueryParameter("limit", limit.toString())
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header(HEADER_API_KEY, key)
+            .get()
+            .build()
+        val root = executeJson(request)
+        val arr = root["search"] as? JsonArray ?: throw ScoresException(UNEXPECTED_ANSWER)
+        return arr.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val id = obj.long("id") ?: return@mapNotNull null
+            val title = obj.string("title") ?: return@mapNotNull null
+            ScoreSearchResult(
+                id = id,
+                title = title,
+                year = obj.int("year"),
+                type = obj.string("type"),
+                score = obj.double("score"),
+                ratings = parseRatings(obj["ratings"]),
+                cover = obj.string("cover"),
+            )
+        }
+    }
+
+    suspend fun isValid(
+        address: String = addressProvider(),
+        apiKey: String = apiKeyProvider(),
+    ): Boolean {
+        val base = normalizeAddress(address) ?: throw ScoresException(NOT_CONFIGURED)
+        val key = apiKey.trim()
+        if (key.isEmpty()) throw ScoresException(NOT_CONFIGURED)
+        val request = Request.Builder()
+            .url("$base/-/isValid")
+            .header(HEADER_API_KEY, key)
+            .get()
+            .build()
+        val (code, body) = executeRaw(request)
+        if (code == 403) return false
+        checkHttpCode(code)
+        val obj = parseJsonObject(body)
+        return (obj["valid"] as? JsonPrimitive)?.booleanOrNull == true
+    }
+
+    /**
+     * Fetches a rated cover from the configured server. Refuses any URL whose origin
+     * (scheme, host, port) does not match the configured server address so the API key
+     * is never sent elsewhere.
+     */
+    suspend fun fetchRatedCover(ratedUrl: String): Response {
+        val (base, key) = requireCredentials()
+        val baseHttp = base.toHttpUrlOrNull() ?: throw ScoresException(NOT_CONFIGURED)
+        val targetHttp = ratedUrl.toHttpUrlOrNull() ?: throw ScoresException("invalid cover url")
+        if (!sameOrigin(baseHttp, targetHttp)) {
+            throw ScoresException("refused non-server cover url")
+        }
+        val request = Request.Builder()
+            .url(targetHttp)
+            .header(HEADER_API_KEY, key)
+            .get()
+            .build()
+        val response = try {
+            client.newCall(request).await()
+        } catch (e: IOException) {
+            throw mapIoException(e)
+        }
+        if (!response.isSuccessful) {
+            val code = response.code
+            response.close()
+            checkHttpCode(code)
+        }
+        return response
+    }
+
+    private fun requireCredentials(): Pair<String, String> {
+        val base = normalizeAddress(addressProvider()) ?: throw ScoresException(NOT_CONFIGURED)
+        val key = apiKeyProvider().trim()
+        if (key.isEmpty()) throw ScoresException(NOT_CONFIGURED)
+        return base to key
+    }
+
+    private suspend fun executeJson(request: Request): JsonObject {
+        val (code, body) = executeRaw(request)
+        checkHttpCode(code)
+        return parseJsonObject(body)
+    }
+
+    private suspend fun executeJsonOrNullOn404(request: Request): JsonObject? {
+        val (code, body) = executeRaw(request)
+        if (code == 404) return null
+        checkHttpCode(code)
+        return parseJsonObject(body)
+    }
+
+    private suspend fun executeRaw(request: Request): Pair<Int, String> {
+        return try {
+            client.newCall(request).await().use { response ->
+                response.code to response.body.string()
+            }
+        } catch (e: IOException) {
+            throw mapIoException(e)
+        }
+    }
+
+    private fun mapIoException(e: IOException): ScoresException {
+        val isTimeout = e is SocketTimeoutException || e.message == "timeout"
+        return ScoresException(if (isTimeout) "request timed out" else "server not reachable")
+    }
+
+    private fun checkHttpCode(code: Int) {
+        when (code) {
+            in 200..299 -> Unit
+            403 -> throw ScoresException("invalid api key", httpCode = 403, isAuthError = true)
+            429 -> throw ScoresException("rate limited", httpCode = 429, isRateLimited = true)
+            else -> throw ScoresException("HTTP $code", httpCode = code)
+        }
+    }
+
+    private fun parseJsonObject(body: String): JsonObject {
+        return runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: throw ScoresException(UNEXPECTED_ANSWER)
+    }
+
+    private fun parseMatchItem(obj: JsonObject): ScoreEntry {
+        val status = when (obj.string("status")) {
+            "matched" -> ScoreStatus.MATCHED
+            "unrated" -> ScoreStatus.UNRATED
+            "none" -> ScoreStatus.NONE
+            else -> throw ScoresException(UNEXPECTED_ANSWER)
+        }
+        if (status == ScoreStatus.NONE) {
+            return ScoreEntry(status = ScoreStatus.NONE)
+        }
+        return ScoreEntry(
+            status = status,
+            id = obj.long("id"),
+            title = obj.string("title"),
+            year = obj.int("year"),
+            type = obj.string("type"),
+            score = obj.double("score"),
+            scoreAverage = obj.double("score_average"),
+            ratings = parseRatings(obj["ratings"]),
+            cover = obj.string("cover"),
+        )
+    }
+
+    private fun parseDetailEntry(obj: JsonObject): ScoreEntry {
+        val id = obj.long("id") ?: throw ScoresException(UNEXPECTED_ANSWER)
+        val ratings = parseRatings(obj["ratings"])
+        val status = if (ratings.isNotEmpty()) ScoreStatus.MATCHED else ScoreStatus.UNRATED
+        return ScoreEntry(
+            status = status,
+            id = id,
+            title = obj.string("title"),
+            year = obj.int("year"),
+            type = obj.string("type"),
+            score = obj.double("score"),
+            scoreAverage = obj.double("score_average"),
+            ratings = ratings,
+            cover = obj.string("cover"),
+        )
+    }
+
+    private fun parseRatings(element: kotlinx.serialization.json.JsonElement?): List<ScoreRating> {
+        val arr = element as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { item ->
+            val obj = item as? JsonObject ?: return@mapNotNull null
+            val source = obj.string("source") ?: return@mapNotNull null
+            val value = obj.double("value") ?: return@mapNotNull null
+            val score = obj.int("score") ?: return@mapNotNull null
+            ScoreRating(
+                source = source.lowercase(),
+                value = value,
+                score = score,
+                url = obj.string("url"),
+            )
+        }
+    }
+
+    private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.int(key: String) = (get(key) as? JsonPrimitive)?.intOrNull
+    private fun JsonObject.long(key: String) = (get(key) as? JsonPrimitive)?.longOrNull
+    private fun JsonObject.double(key: String) = (get(key) as? JsonPrimitive)?.doubleOrNull
+
+    companion object {
+        const val HEADER_API_KEY = "X-Api-Key"
+        const val MAX_BATCH_SIZE = 200
+
+        private const val CONNECT_TIMEOUT_SECONDS = 5L
+        private const val READ_TIMEOUT_SECONDS = 8L
+        private const val CALL_TIMEOUT_SECONDS = 10L
+        private const val NOT_CONFIGURED = "scores server not configured"
+        private const val UNEXPECTED_ANSWER = "unexpected answer"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        fun normalizeAddress(input: String): String? {
+            val address = input.trim().trimEnd('/')
+            val url = address.toHttpUrlOrNull() ?: return null
+            if (url.scheme != "http" && url.scheme != "https") return null
+            return address.takeIf { url.query == null && url.fragment == null }
+        }
+
+        fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean =
+            a.scheme.equals(b.scheme, ignoreCase = true) &&
+                a.host.equals(b.host, ignoreCase = true) &&
+                a.port == b.port
+    }
+}

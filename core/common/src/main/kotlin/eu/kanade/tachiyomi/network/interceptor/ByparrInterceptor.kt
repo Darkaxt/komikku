@@ -30,6 +30,8 @@ class ByparrInterceptor(
     // The hosts the solver failed for
     private val solverPauses = ConcurrentHashMap<String, SolverPause>()
 
+    fun usesByparr(host: String): Boolean = solverPauses.containsKey(host)
+
     override fun intercept(chain: Interceptor.Chain): Response {
         if (chain.call().tag(WithoutByparr::class) != null) return chain.proceed(chain.request())
         val request = chain.request()

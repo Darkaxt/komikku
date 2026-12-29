@@ -26,6 +26,12 @@ import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
 import eu.kanade.tachiyomi.data.saver.ImageSaver
+import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
+import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
+import eu.kanade.tachiyomi.data.scores.ScoresClient
+import eu.kanade.tachiyomi.data.scores.ScoresDiskCache
+import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import eu.kanade.tachiyomi.data.sync.service.GoogleDriveService
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.extension.ExtensionManager
@@ -198,6 +204,33 @@ class AppModule(val app: Application) : InjektModule {
         addSingletonFactory { BackupRestoreStatus() }
         addSingletonFactory { SyncStatus() }
         addSingletonFactory { LibraryUpdateStatus() }
+        addSingletonFactory { ScoreOverridesStore(get()) }
+        addSingletonFactory {
+            val prefs = get<ScoresPreferences>()
+            ScoresClient(
+                addressProvider = { prefs.serverAddress.get() },
+                apiKeyProvider = { prefs.apiKey.get() },
+            )
+        }
+        addSingletonFactory {
+            ScoresDiskCache(java.io.File(app.cacheDir, "scores_cache.json"))
+        }
+        addSingletonFactory {
+            ScoreQueryResolver(
+                overrides = get(),
+                getTracksInteractor = get(),
+                getFlatMetadataById = get(),
+            )
+        }
+        addSingletonFactory {
+            ScoresRepository(
+                preferences = get(),
+                client = get(),
+                diskCache = get(),
+                queryResolver = get(),
+                overrides = get(),
+            )
+        }
         // KMK <--
 
         // AM (CONNECTIONS) -->

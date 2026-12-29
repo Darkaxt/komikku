@@ -1,0 +1,187 @@
+package eu.kanade.tachiyomi.data.scores
+
+import eu.kanade.tachiyomi.network.interceptor.ByparrInterceptor
+import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.source.online.LoginSource
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.util.Locale
+
+/**
+ * Builds rated cover URLs according to the server contract and S6 rules,
+ * including deciding whether a source's own cover URL may be sent as `img=`.
+ */
+object RatedCoverUrlBuilder {
+
+    const val THREE_CHIPS_MIN_WIDTH_DP = 130f
+
+    private val ALLOWED_SOURCE_HEADERS = setOf(
+        "user-agent",
+        "accept",
+        "accept-language",
+    )
+
+    private val SENSITIVE_QUERY_KEYS = setOf(
+        "key",
+        "apikey",
+        "api_key",
+        "token",
+        "access_token",
+        "auth",
+        "sig",
+        "signature",
+        "pass",
+        "password",
+        "secret",
+        "session",
+        "cookie",
+    )
+
+    private val PRIVATE_HOST_SUFFIXES = listOf(
+        ".local",
+        ".localhost",
+        ".internal",
+        ".lan",
+        ".home",
+        ".arpa",
+        ".localdomain",
+    )
+
+    fun build(
+        entry: ScoreEntry,
+        aspect: Float,
+        widthPx: Int,
+        widthDp: Float,
+        chipPosition: ChipPosition,
+        preferences: ScoresPreferences,
+        sourceCoverUrl: String? = null,
+        source: Source? = null,
+    ): String? {
+        if (!preferences.isActive()) return null
+        val base = ScoresClient.normalizeAddress(preferences.serverAddress.get()) ?: return null
+        val id = entry.id ?: return null
+        val enabledSites = preferences.getEnabledSites()
+        if (!entry.hasAnyRatingFor(enabledSites)) return null
+
+        val baseHttp = base.toHttpUrlOrNull() ?: return null
+        val maxRatings = if (widthDp >= THREE_CHIPS_MIN_WIDTH_DP) 3 else 2
+        val safeAspect = aspect.takeIf { it.isFinite() && it > 0f } ?: (2f / 3f)
+        val safeWidth = widthPx.coerceAtLeast(1)
+
+        val builder = baseHttp.newBuilder()
+            .addPathSegment("-")
+            .addPathSegment("mangabaka")
+            .addPathSegment("rating-order")
+            .addPathSegment("$id.jpg")
+            .addQueryParameter("order", enabledSites.joinToString(",") { it.id })
+            .addQueryParameter("maxRatings", maxRatings.toString())
+            .addQueryParameter("theme", preferences.getTheme().id)
+            .addQueryParameter("ratingBarPos", chipPosition.paramValue)
+            .addQueryParameter("aspect", String.format(Locale.US, "%.3f", safeAspect))
+            .addQueryParameter("width", safeWidth.toString())
+            .addQueryParameter("fallback", "true")
+
+        entry.cover?.takeIf { it.isNotBlank() }?.let {
+            builder.addQueryParameter("v", it)
+        }
+
+        if (preferences.getCoverPicture() == CoverPicture.SOURCE &&
+            sourceCoverUrl != null &&
+            isSourceCoverEligible(sourceCoverUrl, source)
+        ) {
+            builder.addQueryParameter("img", sourceCoverUrl)
+        }
+
+        return builder.build().toString()
+    }
+
+    /**
+     * S6: The source's own cover address may be sent only when it is an ordinary public http(s)
+     * address without login/key, and not from a source that needs headers of its own, cookies,
+     * login, or Byparr. Refuses when in doubt.
+     */
+    fun isSourceCoverEligible(coverUrl: String, source: Source?): Boolean {
+        if (source == null || source !is HttpSource) return false
+        if (source is LoginSource) return false
+
+        val parsed = coverUrl.toHttpUrlOrNull() ?: return false
+        if (parsed.scheme != "http" && parsed.scheme != "https") return false
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        if (hasSensitiveQueryParam(parsed)) return false
+        if (isPrivateOrLocalHost(parsed.host)) return false
+
+        // Refuse if the source sets custom headers (e.g. Referer, Authorization, Cookie, X-Api-Key)
+        val headerNames = source.headers.names()
+        if (headerNames.any { it.lowercase(Locale.US) !in ALLOWED_SOURCE_HEADERS }) {
+            return false
+        }
+
+        // Refuse if the source has cookies for this cover URL or its base URL
+        val client = runCatching { source.client }.getOrNull() ?: return false
+        if (runCatching { client.cookieJar.loadForRequest(parsed).isNotEmpty() }.getOrDefault(true)) {
+            return false
+        }
+        val baseHttp = source.baseUrl.toHttpUrlOrNull()
+        if (baseHttp != null &&
+            runCatching { client.cookieJar.loadForRequest(baseHttp).isNotEmpty() }.getOrDefault(true)
+        ) {
+            return false
+        }
+
+        // Refuse if Byparr is active for the cover host or the source's base host
+        val byparrInterceptors = client.interceptors.filterIsInstance<ByparrInterceptor>()
+        if (byparrInterceptors.any { it.usesByparr(parsed.host) || (baseHttp != null && it.usesByparr(baseHttp.host)) }) {
+            return false
+        }
+
+        return true
+    }
+
+    private fun hasSensitiveQueryParam(url: HttpUrl): Boolean {
+        for (name in url.queryParameterNames) {
+            if (name.lowercase(Locale.US) in SENSITIVE_QUERY_KEYS) return true
+        }
+        return false
+    }
+
+    internal fun isPrivateOrLocalHost(rawHost: String): Boolean {
+        val host = rawHost.trim().lowercase(Locale.US).trim('[', ']')
+        if (host.isEmpty() || host == "localhost") return true
+        if (PRIVATE_HOST_SUFFIXES.any { host.endsWith(it) }) return true
+
+        val isIpLiteral = host.all { it.isDigit() || it == '.' } || host.contains(':')
+        if (!isIpLiteral) {
+            // Single-label hostname (e.g. "nas", "server") is local/intranet
+            return '.' !in host
+        }
+
+        val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return true
+        if (addr.isAnyLocalAddress ||
+            addr.isLoopbackAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress ||
+            addr.isMulticastAddress
+        ) {
+            return true
+        }
+        if (addr is Inet4Address) {
+            val b = addr.address
+            val b0 = b[0].toInt() and 0xFF
+            val b1 = b[1].toInt() and 0xFF
+            // CGNAT 100.64.0.0/10, benchmark 198.18.0.0/15, 0.0.0.0/8
+            if (b0 == 0 || (b0 == 100 && b1 in 64..127) || (b0 == 198 && (b1 == 18 || b1 == 19))) {
+                return true
+            }
+        }
+        if (addr is Inet6Address) {
+            val b0 = addr.address[0].toInt() and 0xFF
+            // Unique local fc00::/7
+            if ((b0 and 0xFE) == 0xFC) return true
+        }
+        return false
+    }
+}
