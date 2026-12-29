@@ -65,7 +65,7 @@ internal class ScoresFlightCoordinator(
         val jobToStart: Job? = synchronized(lock) {
             if (isCoveredByInFlightLocked(cacheKey, query, currentConfig)) return
             pending[cacheKey] = query
-            if (batchJob?.isActive != true) {
+            if (batchJob == null || batchJob?.isCompleted == true) {
                 scope.launch(start = CoroutineStart.LAZY) {
                     delay(batchWindowMillis)
                     drainBatches(executeBatch)
