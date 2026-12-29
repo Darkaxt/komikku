@@ -57,6 +57,12 @@ import eu.kanade.presentation.manga.components.MangaCoverDialog
 import eu.kanade.presentation.manga.components.ScanlatorFilterDialog
 import eu.kanade.presentation.manga.components.SetIntervalDialog
 import eu.kanade.presentation.more.settings.screen.SettingsEhScreen
+// KMK -->
+import eu.kanade.presentation.scores.ScoresDialogScreen
+import eu.kanade.tachiyomi.data.scores.ScoreSite
+import eu.kanade.tachiyomi.data.scores.ScoresClient
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
+// KMK <--
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
@@ -265,6 +271,31 @@ class MangaScreen(
         val isHentaiEnabled: Boolean = Injekt.get<ExhPreferences>().isHentaiEnabled.get()
         val isConfigurableSource = successState.source.anyIs<ConfigurableSource>() ||
             (successState.source.isEhBasedSource() && isHentaiEnabled)
+
+        val scoresPrefs = screenModel.scoresPreferences
+        val scoresServerAddress by scoresPrefs.serverAddress.collectPrefAsState()
+        val scoresApiKey by scoresPrefs.apiKey.collectPrefAsState()
+        val scoresEnabled by scoresPrefs.enabled.collectPrefAsState()
+        val scoresShowOnTitlePage by scoresPrefs.showOnTitlePage.collectPrefAsState()
+        val scoresSitesConfig by scoresPrefs.sitesConfig.collectPrefAsState()
+        val scoresServerConfigured = remember(scoresServerAddress, scoresApiKey) {
+            ScoresClient.normalizeAddress(scoresServerAddress) != null && scoresApiKey.isNotBlank()
+        }
+        val scoreEnabledSites = remember(scoresSitesConfig) {
+            scoresPrefs.getEnabledSites()
+        }
+        val scoreEntry by remember(
+            successState.manga.id,
+            scoresServerConfigured,
+            scoresEnabled,
+            scoresShowOnTitlePage,
+        ) {
+            screenModel.observeTitlePageScores(successState.manga)
+        }.collectAsStateWithLifecycle(initialValue = null)
+
+        LaunchedEffect(successState.manga.id) {
+            screenModel.refreshScoresOnceOnOpen(successState.manga)
+        }
         // KMK <--
 
         MangaScreen(
@@ -463,6 +494,10 @@ class MangaScreen(
             coverRatio = coverRatio,
             onPaletteScreenClick = { navigator.push(PaletteScreen(successState.seedColor?.toArgb())) },
             hazeState = hazeState,
+            scoreEntry = scoreEntry,
+            scoreEnabledSites = scoreEnabledSites,
+            showScoresMenu = scoresServerConfigured,
+            onScoresClicked = screenModel::showScoresDialog,
             // KMK <--
         )
 
@@ -545,6 +580,20 @@ class MangaScreen(
                     onDismissRequest = onDismissRequest,
                 )
             }
+            // KMK -->
+            MangaScreenModel.Dialog.ScoresSheet -> {
+                NavigatorAdaptiveSheet(
+                    screen = ScoresDialogScreen(
+                        mangaId = successState.manga.id,
+                        sourceId = successState.source.id,
+                        mangaUrl = successState.manga.url,
+                        mangaTitle = successState.manga.title,
+                    ),
+                    enableSwipeDismiss = { it.lastItem is ScoresDialogScreen },
+                    onDismissRequest = onDismissRequest,
+                )
+            }
+            // KMK <--
             MangaScreenModel.Dialog.FullCover -> {
                 val sm = rememberScreenModel { MangaCoverScreenModel(successState.manga.id) }
                 val manga by sm.state.collectAsState()

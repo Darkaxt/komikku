@@ -91,6 +91,11 @@ import com.mikepenz.markdown.model.markdownAnnotatorConfig
 import com.mikepenz.markdown.utils.getUnescapedTextInNode
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.components.DropdownMenu
+// KMK -->
+import eu.kanade.presentation.scores.TitlePageScoresRow
+import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoreSite
+// KMK <--
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -137,6 +142,9 @@ fun MangaInfoBox(
     onSourceClick: () -> Unit,
     onCoverLoaded: (DomainMangaCover) -> Unit,
     coverRatio: MutableFloatState,
+    scoreEntry: ScoreEntry? = null,
+    scoreEnabledSites: List<ScoreSite> = emptyList(),
+    onScoresClick: () -> Unit = {},
     // KMK <--
 ) {
     // KMK -->
@@ -203,6 +211,9 @@ fun MangaInfoBox(
                     coverRatio = coverRatio,
                     usePanoramaCover = usePanoramaCover,
                     topAlignCover = topAlignCover,
+                    scoreEntry = scoreEntry,
+                    scoreEnabledSites = scoreEnabledSites,
+                    onScoresClick = onScoresClick,
                     // KMK <--
                 )
             } else {
@@ -222,6 +233,9 @@ fun MangaInfoBox(
                     onCoverLoaded = onCoverLoaded,
                     coverRatio = coverRatio,
                     usePanoramaCover = usePanoramaCover,
+                    scoreEntry = scoreEntry,
+                    scoreEnabledSites = scoreEnabledSites,
+                    onScoresClick = onScoresClick,
                     // KMK <--
                 )
             }
@@ -500,6 +514,9 @@ private fun MangaAndSourceTitlesLarge(
     onCoverLoaded: (DomainMangaCover) -> Unit,
     coverRatio: MutableFloatState,
     usePanoramaCover: Boolean = false,
+    scoreEntry: ScoreEntry? = null,
+    scoreEnabledSites: List<ScoreSite> = emptyList(),
+    onScoresClick: () -> Unit = {},
     // KMK <--
 ) {
     Column(
@@ -561,6 +578,9 @@ private fun MangaAndSourceTitlesLarge(
             // KMK -->
             librarySearch = librarySearch,
             onSourceClick = onSourceClick,
+            scoreEntry = scoreEntry,
+            scoreEnabledSites = scoreEnabledSites,
+            onScoresClick = onScoresClick,
             // KMK <--
         )
     }
@@ -584,6 +604,9 @@ private fun MangaAndSourceTitlesSmall(
     coverRatio: MutableFloatState,
     usePanoramaCover: Boolean = false,
     topAlignCover: Boolean = false,
+    scoreEntry: ScoreEntry? = null,
+    scoreEnabledSites: List<ScoreSite> = emptyList(),
+    onScoresClick: () -> Unit = {},
     // KMK <--
 ) {
     Row(
@@ -655,6 +678,9 @@ private fun MangaAndSourceTitlesSmall(
                 // KMK -->
                 librarySearch = librarySearch,
                 onSourceClick = onSourceClick,
+                scoreEntry = scoreEntry,
+                scoreEnabledSites = scoreEnabledSites,
+                onScoresClick = onScoresClick,
                 // KMK <--
             )
         }
@@ -678,6 +704,9 @@ private fun ColumnScope.MangaContentInfo(
     // KMK -->
     librarySearch: (query: String) -> Unit,
     onSourceClick: () -> Unit,
+    scoreEntry: ScoreEntry? = null,
+    scoreEnabledSites: List<ScoreSite> = emptyList(),
+    onScoresClick: () -> Unit = {},
     // KMK <--
 ) {
     val context = LocalContext.current
@@ -869,6 +898,15 @@ private fun ColumnScope.MangaContentInfo(
             )
         }
     }
+
+    // KMK -->
+    TitlePageScoresRow(
+        entry = scoreEntry,
+        enabledSites = scoreEnabledSites,
+        onClick = onScoresClick,
+        centerAlign = textAlign == TextAlign.Center,
+    )
+    // KMK <--
 }
 
 @Composable

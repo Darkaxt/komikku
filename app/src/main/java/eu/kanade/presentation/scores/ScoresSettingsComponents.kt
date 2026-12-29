@@ -1,0 +1,332 @@
+package eu.kanade.presentation.scores
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.tachiyomi.data.scores.ChipPosition
+import eu.kanade.tachiyomi.data.scores.RatedCoverUrlBuilder
+import eu.kanade.tachiyomi.data.scores.ScoreSite
+import eu.kanade.tachiyomi.data.scores.ScoreTheme
+import eu.kanade.tachiyomi.data.scores.ScoresClient
+import eu.kanade.tachiyomi.data.scores.ScoresException
+import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import eu.kanade.tachiyomi.data.scores.ScoresRepository
+import kotlinx.coroutines.CancellationException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
+import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
+import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.i18n.stringResource
+import java.util.Locale
+
+sealed interface ScoresTestResult {
+    data object Idle : ScoresTestResult
+    data object Testing : ScoresTestResult
+    data object Success : ScoresTestResult
+    data object WrongKey : ScoresTestResult
+    data object Unreachable : ScoresTestResult
+    data object NotConfigured : ScoresTestResult
+}
+
+suspend fun runScoresConnectionTest(
+    repository: ScoresRepository,
+    address: String,
+    apiKey: String,
+): ScoresTestResult {
+    val normalized = ScoresClient.normalizeAddress(address)
+    if (normalized == null || apiKey.isBlank()) {
+        return ScoresTestResult.NotConfigured
+    }
+    return try {
+        if (repository.testConnection(normalized, apiKey.trim())) {
+            ScoresTestResult.Success
+        } else {
+            ScoresTestResult.WrongKey
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ScoresException) {
+        if (e.isAuthError) ScoresTestResult.WrongKey else ScoresTestResult.Unreachable
+    } catch (_: Throwable) {
+        ScoresTestResult.Unreachable
+    }
+}
+
+fun isHttpPublicAddress(address: String): Boolean {
+    val normalized = ScoresClient.normalizeAddress(address) ?: return false
+    val url = normalized.toHttpUrlOrNull() ?: return false
+    if (!url.scheme.equals("http", ignoreCase = true)) return false
+    return !RatedCoverUrlBuilder.isPrivateOrLocalHost(url.host)
+}
+
+fun buildSampleCoverUrl(
+    preferences: ScoresPreferences,
+    sampleMangabakaId: Long = 1L,
+    widthPx: Int = 384,
+    aspect: Float = 2f / 3f,
+): String? {
+    if (!preferences.isConfigured()) return null
+    val base = ScoresClient.normalizeAddress(preferences.serverAddress.get()) ?: return null
+    val baseHttp = base.toHttpUrlOrNull() ?: return null
+    val enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder }
+    return baseHttp.newBuilder()
+        .addPathSegment("-")
+        .addPathSegment("mangabaka")
+        .addPathSegment("rating-order")
+        .addPathSegment("$sampleMangabakaId.jpg")
+        .addQueryParameter("order", enabledSites.joinToString(",") { it.id })
+        .addQueryParameter("maxRatings", "3")
+        .addQueryParameter("theme", preferences.getTheme().id)
+        .addQueryParameter("ratingBarPos", ChipPosition.BOTTOM.paramValue)
+        .addQueryParameter("aspect", String.format(Locale.US, "%.3f", aspect))
+        .addQueryParameter("width", widthPx.coerceAtLeast(1).toString())
+        .addQueryParameter("fallback", "true")
+        .build()
+        .toString()
+}
+
+fun ScoreTheme.titleRes(): StringResource = when (this) {
+    ScoreTheme.ROUNDED_BLOCKS -> KMR.strings.scores_theme_rounded_blocks
+    ScoreTheme.BLOCKS -> KMR.strings.scores_theme_blocks
+    ScoreTheme.BAR -> KMR.strings.scores_theme_bar
+    ScoreTheme.BOXES -> KMR.strings.scores_theme_boxes
+    ScoreTheme.SHARP_BLOCKS -> KMR.strings.scores_theme_sharp_blocks
+    ScoreTheme.STRIPES -> KMR.strings.scores_theme_stripes
+    ScoreTheme.ROUNDED_BLOCKS_LIGHT -> KMR.strings.scores_theme_rounded_blocks_light
+    ScoreTheme.BLOCKS_LIGHT -> KMR.strings.scores_theme_blocks_light
+    ScoreTheme.BAR_LIGHT -> KMR.strings.scores_theme_bar_light
+    ScoreTheme.BOXES_LIGHT -> KMR.strings.scores_theme_boxes_light
+    ScoreTheme.SHARP_BLOCKS_LIGHT -> KMR.strings.scores_theme_sharp_blocks_light
+    ScoreTheme.STRIPES_LIGHT -> KMR.strings.scores_theme_stripes_light
+}
+
+@Composable
+fun ScoresTestResultMessage(result: ScoresTestResult): String? = when (result) {
+    ScoresTestResult.Idle -> null
+    ScoresTestResult.Testing -> stringResource(KMR.strings.scores_test_testing)
+    ScoresTestResult.Success -> stringResource(KMR.strings.scores_test_success)
+    ScoresTestResult.WrongKey -> stringResource(KMR.strings.scores_test_wrong_key)
+    ScoresTestResult.Unreachable -> stringResource(KMR.strings.scores_test_unreachable)
+    ScoresTestResult.NotConfigured -> stringResource(KMR.strings.scores_test_not_configured)
+}
+
+@Composable
+fun ScoresApiKeyDialog(
+    initialValue: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var value by remember { mutableStateOf(initialValue) }
+    var visible by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(KMR.strings.scores_api_key)) },
+        text = {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                singleLine = true,
+                visualTransformation = if (visible) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    IconButton(onClick = { visible = !visible }) {
+                        Icon(
+                            imageVector = if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = null,
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value.trim()) }) {
+                Text(text = stringResource(MR.strings.action_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(MR.strings.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+fun ScoresSitesOrderSection(
+    sites: List<Pair<ScoreSite, Boolean>>,
+    enabled: Boolean,
+    onToggleSite: (ScoreSite, Boolean) -> Unit,
+    onMoveSite: (fromIndex: Int, toIndex: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
+            .padding(horizontal = MaterialTheme.padding.medium, vertical = MaterialTheme.padding.small),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        sites.forEachIndexed { index, (site, siteEnabled) ->
+            val moveUpLabel = stringResource(KMR.strings.scores_site_move_up, site.displayName)
+            val moveDownLabel = stringResource(KMR.strings.scores_site_move_down, site.displayName)
+            val dragLabel = stringResource(KMR.strings.scores_site_drag_handle, site.displayName)
+
+            val accessibilityActions = buildList {
+                if (enabled && index > 0) {
+                    add(
+                        CustomAccessibilityAction(moveUpLabel) {
+                            onMoveSite(index, index - 1)
+                            true
+                        },
+                    )
+                }
+                if (enabled && index < sites.lastIndex) {
+                    add(
+                        CustomAccessibilityAction(moveDownLabel) {
+                            onMoveSite(index, index + 1)
+                            true
+                        },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        if (accessibilityActions.isNotEmpty()) {
+                            customActions = accessibilityActions
+                        }
+                    }
+                    .clickable(enabled = enabled) { onToggleSite(site, !siteEnabled) }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DragHandle,
+                    contentDescription = dragLabel,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                ScoreSiteLogo(
+                    site = site,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = site.displayName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = { onMoveSite(index, index - 1) },
+                    enabled = enabled && index > 0,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowUp,
+                        contentDescription = moveUpLabel,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { onMoveSite(index, index + 1) },
+                    enabled = enabled && index < sites.lastIndex,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = moveDownLabel,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Switch(
+                    checked = siteEnabled,
+                    onCheckedChange = { onToggleSite(site, it) },
+                    enabled = enabled,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ScoresSampleCoverSection(
+    sampleCoverModel: Any?,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else DISABLED_ALPHA)
+            .padding(horizontal = MaterialTheme.padding.medium, vertical = MaterialTheme.padding.small),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (sampleCoverModel == null) {
+            Text(
+                text = stringResource(KMR.strings.scores_sample_no_server),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            AsyncImage(
+                model = sampleCoverModel,
+                contentDescription = stringResource(KMR.strings.scores_group_appearance),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .width(120.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+        }
+    }
+}

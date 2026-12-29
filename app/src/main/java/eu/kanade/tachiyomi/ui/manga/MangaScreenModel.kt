@@ -47,6 +47,12 @@ import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
+// KMK -->
+import eu.kanade.presentation.scores.TitlePageScoresController
+import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import eu.kanade.tachiyomi.data.scores.ScoresRepository
+// KMK <--
 import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.data.coil.getBestColor
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -228,6 +234,9 @@ class MangaScreenModel(
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
     // KMK -->
     private val deleteLibraryUpdateErrors: DeleteLibraryUpdateErrors = Injekt.get(),
+    private val scoresRepository: ScoresRepository = Injekt.get(),
+    val scoresPreferences: ScoresPreferences = Injekt.get(),
+    // KMK <--
     private val insertLibraryUpdateErrors: InsertLibraryUpdateErrors = Injekt.get(),
     private val insertLibraryUpdateErrorMessages: InsertLibraryUpdateErrorMessages = Injekt.get(),
     private val deleteChaptersFromDb: DeleteChapters = Injekt.get(),
@@ -585,6 +594,19 @@ class MangaScreenModel(
     }
     // KMK <--
 
+    // KMK -->
+    val scoresController = TitlePageScoresController(scoresRepository, scoresPreferences)
+
+    fun refreshScoresOnceOnOpen(manga: Manga) {
+        screenModelScope.launchIO {
+            scoresController.refreshOnceOnOpen(manga)
+        }
+    }
+
+    fun observeTitlePageScores(manga: Manga): Flow<ScoreEntry?> =
+        scoresController.observeTitlePage(manga)
+    // KMK <--
+
     fun fetchAllFromSource(manualFetch: Boolean = true) {
         screenModelScope.launch {
             updateSuccessState { it.copy(isRefreshingData = true) }
@@ -595,6 +617,9 @@ class MangaScreenModel(
             )
             // KMK -->
             launch { syncTrackers() }
+            successState?.manga?.let { manga ->
+                launchIO { scoresController.refreshOnPullToRefresh(manga) }
+            }
             // KMK <--
             updateSuccessState { it.copy(isRefreshingData = false) }
         }
@@ -1914,6 +1939,9 @@ class MangaScreenModel(
         data object SettingsSheet : Dialog
         data object TrackSheet : Dialog
         data object FullCover : Dialog
+        // KMK -->
+        data object ScoresSheet : Dialog
+        // KMK <--
     }
 
     fun dismissDialog() {
@@ -1931,6 +1959,12 @@ class MangaScreenModel(
     fun showTrackDialog() {
         updateSuccessState { it.copy(dialog = Dialog.TrackSheet) }
     }
+
+    // KMK -->
+    fun showScoresDialog() {
+        updateSuccessState { it.copy(dialog = Dialog.ScoresSheet) }
+    }
+    // KMK <--
 
     fun showCoverDialog() {
         updateSuccessState { it.copy(dialog = Dialog.FullCover) }

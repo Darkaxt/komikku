@@ -75,6 +75,10 @@ import eu.kanade.presentation.manga.components.MangaActionRow
 import eu.kanade.presentation.manga.components.MangaBottomActionMenu
 import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.presentation.manga.components.MangaInfoBox
+// KMK -->
+import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoreSite
+// KMK <--
 import eu.kanade.presentation.manga.components.MangaInfoButtons
 import eu.kanade.presentation.manga.components.MangaToolbar
 import eu.kanade.presentation.manga.components.MissingChapterCountListItem
@@ -208,6 +212,10 @@ fun MangaScreen(
     coverRatio: MutableFloatState,
     onPaletteScreenClick: () -> Unit,
     hazeState: HazeState,
+    scoreEntry: ScoreEntry? = null,
+    scoreEnabledSites: List<ScoreSite> = emptyList(),
+    showScoresMenu: Boolean = false,
+    onScoresClicked: () -> Unit = {},
     // KMK <--
 ) {
     val context = LocalContext.current
@@ -277,6 +285,10 @@ fun MangaScreen(
             coverRatio = coverRatio,
             onPaletteScreenClick = onPaletteScreenClick,
             hazeState = hazeState,
+            scoreEntry = scoreEntry,
+            scoreEnabledSites = scoreEnabledSites,
+            showScoresMenu = showScoresMenu,
+            onScoresClicked = onScoresClicked,
             // KMK <--
         )
     } else {
@@ -339,6 +351,10 @@ fun MangaScreen(
             coverRatio = coverRatio,
             onPaletteScreenClick = onPaletteScreenClick,
             hazeState = hazeState,
+            scoreEntry = scoreEntry,
+            scoreEnabledSites = scoreEnabledSites,
+            showScoresMenu = showScoresMenu,
+            onScoresClicked = onScoresClicked,
             // KMK <--
         )
     }
@@ -418,6 +434,10 @@ private fun MangaScreenSmallImpl(
     coverRatio: MutableFloatState,
     onPaletteScreenClick: () -> Unit,
     hazeState: HazeState,
+    scoreEntry: ScoreEntry? = null,
+    scoreEnabledSites: List<ScoreSite> = emptyList(),
+    showScoresMenu: Boolean = false,
+    onScoresClicked: () -> Unit = {},
     // KMK <--
 ) {
     val chapterListState = rememberLazyListState()
@@ -507,6 +527,7 @@ private fun MangaScreenSmallImpl(
                 backgroundAlphaProvider = { backgroundAlpha },
                 // KMK -->
                 onPaletteScreenClick = onPaletteScreenClick,
+                onClickScores = onScoresClicked.takeIf { showScoresMenu },
                 // KMK <--
             )
         },
@@ -629,6 +650,9 @@ private fun MangaScreenSmallImpl(
                             onSourceClick = onSourceClick,
                             onCoverLoaded = onCoverLoaded,
                             coverRatio = coverRatio,
+                            scoreEntry = scoreEntry,
+                            scoreEnabledSites = scoreEnabledSites,
+                            onScoresClick = onScoresClicked,
                             // KMK <--
                         )
                     }
@@ -878,6 +902,10 @@ private fun MangaScreenLargeImpl(
     coverRatio: MutableFloatState,
     onPaletteScreenClick: () -> Unit,
     hazeState: HazeState,
+    scoreEntry: ScoreEntry? = null,
+    scoreEnabledSites: List<ScoreSite> = emptyList(),
+    showScoresMenu: Boolean = false,
+    onScoresClicked: () -> Unit = {},
     // KMK <--
 ) {
     val layoutDirection = LocalLayoutDirection.current
@@ -958,6 +986,7 @@ private fun MangaScreenLargeImpl(
                 backgroundAlphaProvider = { 1f },
                 // KMK -->
                 onPaletteScreenClick = onPaletteScreenClick,
+                onClickScores = onScoresClicked.takeIf { showScoresMenu },
                 // KMK <--
             )
         },
@@ -1081,6 +1110,9 @@ private fun MangaScreenLargeImpl(
                             onSourceClick = onSourceClick,
                             onCoverLoaded = onCoverLoaded,
                             coverRatio = coverRatio,
+                            scoreEntry = scoreEntry,
+                            scoreEnabledSites = scoreEnabledSites,
+                            onScoresClick = onScoresClicked,
                             // KMK <--
                         )
                         MangaActionRow(

@@ -166,6 +166,14 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+
+    // KMK -->
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+    // KMK <--
 }
 
 kotlin {
@@ -328,6 +336,12 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // KMK -->
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.43.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.43.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4:1.7.8")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.7.8")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
     // KMK <--
 
     // SY -->
