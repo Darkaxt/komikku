@@ -19,22 +19,29 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Remembers which questions came and how many are still open. No question ever gets its answer. */
 class RecordingCommentsRepository : CommentsRepository {
     val shown = CommentsPlace.entries.associateWith { MutableStateFlow(true) }
-    val questions = mutableListOf<CommentsSubject>()
-    var open = 0
-        private set
 
-    override fun observe(subject: CommentsSubject): Flow<CommentsState> = flow {
+    /** Filled at the call, on the main thread. */
+    val questions = mutableListOf<CommentsSubject>()
+    private val collectors = AtomicInteger()
+
+    /** Changes on another thread a little later: wait for it. */
+    val open get() = collectors.get()
+
+    override fun observe(subject: CommentsSubject): Flow<CommentsState> {
         questions += subject
-        open++
-        try {
-            emit(CommentsState())
-            awaitCancellation()
-        } finally {
-            open--
+        return flow {
+            collectors.incrementAndGet()
+            try {
+                emit(CommentsState())
+                awaitCancellation()
+            } finally {
+                collectors.decrementAndGet()
+            }
         }
     }
 

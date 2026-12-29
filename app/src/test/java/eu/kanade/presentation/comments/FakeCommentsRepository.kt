@@ -53,9 +53,10 @@ internal class FakeCommentsRepository(first: CommentsState = CommentsState()) : 
 
     override fun isShown(place: CommentsPlace): Flow<Boolean> = shown
 
-    override fun observe(subject: CommentsSubject): Flow<CommentsState> = comments.onStart {
+    /** Remembered at the call: collecting starts later on another thread, too late to tell that nothing was asked. */
+    override fun observe(subject: CommentsSubject): Flow<CommentsState> {
         observed += subject
-        observeFailure?.let { throw it }
+        return comments.onStart { observeFailure?.let { throw it } }
     }
 
     override suspend fun refresh(subject: CommentsSubject): Boolean {

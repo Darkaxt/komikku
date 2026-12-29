@@ -90,6 +90,7 @@ class ReaderCommentsTest(private val mode: Mode) {
     private lateinit var viewer: Viewer
 
     private val titles = listOf(11L, 12L).associateWith { Manga.create().copy(id = it, source = it, url = "/$it") }
+    private val titlesAsked = mutableListOf<Long>()
     private val stored = listOf(
         chapter(id = 1, title = 11, number = 1.1),
         chapter(id = 2, title = 12, number = 2.0),
@@ -122,7 +123,7 @@ class ReaderCommentsTest(private val mode: Mode) {
             coEvery { getChapterByMangaId(any(), any()) } answers { stored.filter { it.mangaId == firstArg<Long>() } }
         }
         composeRule.runOnUiThread {
-            comments = ReaderComments(scope, titles::get, GetChaptersByMangaId(chapters), repository)
+            comments = ReaderComments(scope, ::titleOf, GetChaptersByMangaId(chapters), repository)
             every { readerViewModel.comments } returns comments
             every { readerViewModel.manga } returns titles.getValue(11)
             every { readerViewModel.state } returns MutableStateFlow(ReaderViewModel.State())
@@ -153,7 +154,7 @@ class ReaderCommentsTest(private val mode: Mode) {
 
         forward()
         subject().chapter.id shouldBe 1
-        repository.open shouldBe 1
+        awaitOpen(1)
         viewer.chapterInView() shouldBe first
     }
 
@@ -179,9 +180,9 @@ class ReaderCommentsTest(private val mode: Mode) {
         open(ViewerChapters(first, null, second), at = first.pages!!.last())
         awaitSubjectOf(first)
         forward()
-        repository.open shouldBe 1
+        awaitOpen(1)
         forward(screens = 1.5f)
-        repository.open shouldBe 0
+        awaitOpen(0)
         viewer.chapterInView() shouldBe second
     }
 
@@ -202,7 +203,7 @@ class ReaderCommentsTest(private val mode: Mode) {
         backward()
         buttons() shouldBe 0
         repository.questions shouldBe emptyList()
-        comments.remembered(first) shouldBe null
+        (titles.keys.first() in titlesAsked) shouldBe false
     }
 
     @Test
@@ -212,7 +213,7 @@ class ReaderCommentsTest(private val mode: Mode) {
         open(ViewerChapters(first, null, second), at = first.pages!!.last())
         forward(screens = 1.5f)
         viewer.chapterInView() shouldBe second
-        buttons() shouldBe 0
+        (titles.keys.first() in titlesAsked) shouldBe false
         repository.questions shouldBe emptyList()
     }
 
@@ -244,7 +245,7 @@ class ReaderCommentsTest(private val mode: Mode) {
         forward()
         buttons() shouldBe 0
         repository.questions shouldBe emptyList()
-        comments.remembered(first) shouldBe null
+        titlesAsked shouldBe emptyList()
     }
 
     @Test
@@ -273,15 +274,22 @@ class ReaderCommentsTest(private val mode: Mode) {
         open(chapters, at = first.pages!!.last())
         awaitSubjectOf(first)
         forward()
-        repository.open shouldBe 1
+        awaitOpen(1)
 
         composeRule.runOnUiThread { viewer.destroy() }
         open(chapters, at = first.pages!!.last())
-        repository.open shouldBe 0
+        awaitOpen(0)
         viewer.chapterInView() shouldBe first
+        repository.questions.size shouldBe 1
         forward()
-        repository.open shouldBe 1
+        awaitOpen(1)
         repository.questions.toSet().size shouldBe 1
+    }
+
+    /** The first thing done for a chapter's button, on the main thread. */
+    private fun titleOf(id: Long): Manga? {
+        titlesAsked += id
+        return titles[id]
     }
 
     private fun readerChapters() = stored.map { chapter ->
@@ -332,6 +340,8 @@ class ReaderCommentsTest(private val mode: Mode) {
         composeRule.waitUntil(10_000) { comments.remembered(chapter) != null }
         settle()
     }
+
+    private fun awaitOpen(questions: Int) = composeRule.waitUntil(10_000) { repository.open == questions }
 
     private fun settle() {
         composeRule.waitForIdle()
