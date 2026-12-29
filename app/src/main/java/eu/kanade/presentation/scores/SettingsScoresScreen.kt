@@ -88,7 +88,7 @@ object SettingsScoresScreen : SearchableSettings {
         val showHttpWarning = remember(address) { isHttpPublicAddress(address) }
         val testSubtitle = ScoresTestResultMessage(testResult)
 
-        val items = buildList<Preference.PreferenceItem<*, *>> {
+        val items = buildList<Preference.PreferenceItem<out Any, out Any>> {
             add(
                 Preference.PreferenceItem.EditTextPreference(
                     preference = preferences.serverAddress,
@@ -159,7 +159,7 @@ object SettingsScoresScreen : SearchableSettings {
 
         return Preference.PreferenceGroup(
             title = stringResource(KMR.strings.scores_group_server),
-            preferenceItems = persistentListOf<Preference.PreferenceItem<*, *>>().addAll(items),
+            preferenceItems = persistentListOf<Preference.PreferenceItem<out Any, out Any>>().addAll(items),
         )
     }
 
@@ -261,7 +261,7 @@ object SettingsScoresScreen : SearchableSettings {
             CoverPicture.SOURCE.id to stringResource(KMR.strings.scores_cover_picture_source),
         ).toImmutableMap()
 
-        val items = buildList<Preference.PreferenceItem<*, *>> {
+        val items = buildList<Preference.PreferenceItem<out Any, out Any>> {
             add(
                 Preference.PreferenceItem.ListPreference(
                     preference = preferences.theme,
@@ -297,7 +297,7 @@ object SettingsScoresScreen : SearchableSettings {
 
         return Preference.PreferenceGroup(
             title = stringResource(KMR.strings.scores_group_appearance),
-            preferenceItems = persistentListOf<Preference.PreferenceItem<*, *>>().addAll(items),
+            preferenceItems = persistentListOf<Preference.PreferenceItem<out Any, out Any>>().addAll(items),
         )
     }
 

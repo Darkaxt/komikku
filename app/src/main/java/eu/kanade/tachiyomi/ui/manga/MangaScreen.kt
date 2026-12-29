@@ -57,16 +57,13 @@ import eu.kanade.presentation.manga.components.MangaCoverDialog
 import eu.kanade.presentation.manga.components.ScanlatorFilterDialog
 import eu.kanade.presentation.manga.components.SetIntervalDialog
 import eu.kanade.presentation.more.settings.screen.SettingsEhScreen
-// KMK -->
 import eu.kanade.presentation.scores.ScoresDialogScreen
-import eu.kanade.tachiyomi.data.scores.ScoreSite
-import eu.kanade.tachiyomi.data.scores.ScoresClient
-import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
-// KMK <--
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
+import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.isLocalOrStub
@@ -125,6 +122,7 @@ import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import tachiyomi.presentation.core.util.collectAsState as collectPrefAsState
 
 class MangaScreen(
     private val mangaId: Long,
@@ -291,7 +289,7 @@ class MangaScreen(
             scoresShowOnTitlePage,
         ) {
             screenModel.observeTitlePageScores(successState.manga)
-        }.collectAsStateWithLifecycle(initialValue = null)
+        }.collectAsStateWithLifecycle<ScoreEntry?>(initialValue = null)
 
         LaunchedEffect(successState.manga.id) {
             screenModel.refreshScoresOnceOnOpen(successState.manga)
