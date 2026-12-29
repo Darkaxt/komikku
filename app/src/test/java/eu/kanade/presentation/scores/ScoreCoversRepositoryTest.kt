@@ -24,6 +24,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -35,7 +36,7 @@ import org.robolectric.annotation.Config
 class ScoreCoversRepositoryTest {
 
     @get:Rule
-    val setup = ScoreTestSetup()
+    val setup: ExternalResource = ScoreTestSetup()
 
     @get:Rule
     val folder = TemporaryFolder()
