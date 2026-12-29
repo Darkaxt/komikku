@@ -204,6 +204,28 @@ fun ScoresSitesOrderSection(
     onToggleSite: (ScoreSite, Boolean) -> Unit,
     onMoveSite: (fromIndex: Int, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+) = SitesOrderSection(
+    sites = sites,
+    id = { it.id },
+    name = { it.displayName },
+    enabled = enabled,
+    onToggleSite = onToggleSite,
+    onMoveSite = onMoveSite,
+    modifier = modifier,
+    logo = { ScoreSiteLogo(site = it, modifier = Modifier.size(20.dp)) },
+)
+
+/** Sites with a switch each, in an order the user can change. For the scores and the comments. */
+@Composable
+fun <T> SitesOrderSection(
+    sites: List<Pair<T, Boolean>>,
+    id: (T) -> String,
+    name: (T) -> String,
+    enabled: Boolean,
+    onToggleSite: (T, Boolean) -> Unit,
+    onMoveSite: (fromIndex: Int, toIndex: Int) -> Unit,
+    modifier: Modifier = Modifier,
+    logo: @Composable (T) -> Unit,
 ) {
     ReorderableColumn(
         list = sites,
@@ -218,11 +240,11 @@ fun ScoresSitesOrderSection(
             .padding(horizontal = MaterialTheme.padding.medium, vertical = MaterialTheme.padding.small),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) { index, (site, siteEnabled), _ ->
-        key(site.id) {
+        key(id(site)) {
             ReorderableItem {
-                val moveUpLabel = stringResource(KMR.strings.scores_site_move_up, site.displayName)
-                val moveDownLabel = stringResource(KMR.strings.scores_site_move_down, site.displayName)
-                val dragLabel = stringResource(KMR.strings.scores_site_drag_handle, site.displayName)
+                val moveUpLabel = stringResource(KMR.strings.scores_site_move_up, name(site))
+                val moveDownLabel = stringResource(KMR.strings.scores_site_move_down, name(site))
+                val dragLabel = stringResource(KMR.strings.scores_site_drag_handle, name(site))
 
                 val accessibilityActions = buildList {
                     if (enabled && index > 0) {
@@ -259,7 +281,7 @@ fun ScoresSitesOrderSection(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("site-drag-${site.id}")
+                            .testTag("site-drag-${id(site)}")
                             .draggableHandle(enabled = enabled),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -270,12 +292,9 @@ fun ScoresSitesOrderSection(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    ScoreSiteLogo(
-                        site = site,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Box(Modifier.size(20.dp)) { logo(site) }
                     Text(
-                        text = site.displayName,
+                        text = name(site),
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.weight(1f),
                     )
