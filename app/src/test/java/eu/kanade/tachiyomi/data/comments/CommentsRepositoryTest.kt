@@ -8,30 +8,23 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.track.model.Track
 import java.io.File
-import java.io.IOException
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -42,6 +35,23 @@ class CommentsRepositoryTest {
         url: String = "/en/fantasy/tower/list?title_no=95",
         title: String = "Secret Tower",
     ): Manga = Manga.create().copy(id = id, source = 10L, url = url, ogTitle = title, ogAuthor = "Lee Writer")
+
+    private fun malTrack(remoteId: Long) = Track(
+        id = 1L,
+        mangaId = 1L,
+        trackerId = ScoreQueryResolver.TRACKER_MAL,
+        remoteId = remoteId,
+        libraryId = null,
+        title = "",
+        lastChapterRead = 0.0,
+        totalChapters = 0L,
+        status = 0L,
+        score = 0.0,
+        remoteUrl = "",
+        startDate = 0L,
+        finishDate = 0L,
+        private = false,
+    )
 
     private fun groupJson(
         ref: String = "toons:en:95:e1",
@@ -82,44 +92,25 @@ class CommentsRepositoryTest {
     """.trimIndent()
 
     private fun buildEnv(
-        dispatcher: CoroutineDispatcher,
+        dispatcher: TestDispatcher,
         networkOnline: MutableStateFlow<Boolean> = MutableStateFlow(true),
         tracksFlow: MutableStateFlow<List<Track>> = MutableStateFlow(emptyList()),
         sourceBaseUrl: (Long) -> String? = { "https://www.webtoons.com" },
-        handler: (String, String, String) -> Pair<Int, String>,
+        appLocale: Locale = Locale.ENGLISH,
+        handler: suspend (String, String, String) -> Pair<Int, String>,
     ): TestEnv {
+        val clock = dispatcher.scheduler::currentTime
         val store = InMemoryPreferenceStore()
         val scoresPrefs = ScoresPreferences(store)
         scoresPrefs.setServer("https://scores.example.test", "test-key")
         val commentsPrefs = CommentsPreferences(store)
         val overrides = ScoreOverridesStore(scoresPrefs)
         val pickedStore = CommentsPickedStore(commentsPrefs)
-        val requests = CopyOnWriteArrayList<Triple<String, String, String>>()
-
-        val http = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                val buf = Buffer()
-                req.body?.writeTo(buf)
-                val bodyStr = buf.readUtf8()
-                val host = req.url.host
-                requests.add(Triple(host, req.url.encodedPath, bodyStr))
-                val (code, resp) = handler(host, req.url.encodedPath, bodyStr)
-                if (code == -1) throw IOException("Simulated network error")
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(code)
-                    .message("ok")
-                    .body(resp.toResponseBody("application/json".toMediaType()))
-                    .build()
-            }
-            .build()
-
-        val client = CommentsClient(scoresPrefs, clientFactory = { http })
+        val server = FakeCommentsServer(dispatcher) { handler(it.host, it.path, it.body) }
+        val client = CommentsClient(scoresPrefs, clientFactory = { server.client }, clock = clock)
         val dir = File.createTempFile("comments-dir", "").apply { delete(); mkdirs(); deleteOnExit() }
         val cacheFile = File(dir, "comments_cache.json")
-        val diskCache = CommentsDiskCache(commentsFile = cacheFile, persistDelayMillis = 0L)
+        val diskCache = CommentsDiskCache(commentsFile = cacheFile, persistDelayMillis = 0L, clock = clock)
         val resolver = ScoreQueryResolver(
             overrides = overrides,
             getTracks = { tracksFlow.value },
@@ -138,9 +129,11 @@ class CommentsRepositoryTest {
             networkOnline = networkOnline,
             pendingRetryMillis = 100L,
             initialBackoffMillis = 5000L,
+            clock = clock,
+            appLocale = { appLocale },
             dispatcher = dispatcher,
         )
-        return TestEnv(scoresPrefs, commentsPrefs, overrides, pickedStore, diskCache, repo, requests, dir)
+        return TestEnv(scoresPrefs, commentsPrefs, overrides, pickedStore, diskCache, repo, server.questions, cacheFile)
     }
 
     private data class TestEnv(
@@ -150,9 +143,12 @@ class CommentsRepositoryTest {
         val pickedStore: CommentsPickedStore,
         val diskCache: CommentsDiskCache,
         val repo: CommentsRepositoryImpl,
-        val requests: CopyOnWriteArrayList<Triple<String, String, String>>,
-        val dir: File,
-    )
+        val requests: List<CommentsQuestion>,
+        val cacheFile: File,
+    ) {
+        /** Those for comments. */
+        val questions get() = requests.filter { it.path == "/comments" }
+    }
 
     @Test
     fun `sets CommentGroup picked when ref matches sent pick and stores it in cache`() = runTest {
@@ -191,7 +187,7 @@ class CommentsRepositoryTest {
                 "/comments/languages" -> 200 to """{"from":["en","fr"],"to":["en","fr"]}"""
                 "/comments" -> {
                     if (host == "scores.example.test" && body.contains(""""mode":"auto"""")) {
-                        runBlocking { gate.await() }
+                        gate.await()
                         200 to groupJson(text = "STALE_AUTO")
                     } else {
                         200 to groupJson(text = "FRESH_NEW")
@@ -204,6 +200,7 @@ class CommentsRepositoryTest {
         val states = mutableListOf<CommentsState>()
         val job = launch(dispatcher) { env.repo.observe(CommentsSubject.Title(manga)).collect { states.add(it) } }
         advanceUntilIdle()
+        env.questions.size shouldBe 1
 
         // Switch server while first request is still in flight
         env.scoresPrefs.setServer("https://other-server.example.test", "key2")
@@ -215,6 +212,8 @@ class CommentsRepositoryTest {
         states.none { st ->
             st.groups.any { g -> g.items.any { it.text.first().spans.first() == CommentSpan.Text("STALE_AUTO") } }
         } shouldBe true
+        env.questions.size shouldBe 2
+        env.cacheFile.readText().contains("STALE_AUTO") shouldBe false
         job.cancel()
     }
 
@@ -229,7 +228,7 @@ class CommentsRepositoryTest {
                 "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
                 "/comments" -> {
                     calls.incrementAndGet()
-                    runBlocking { gate.await() }
+                    gate.await()
                     200 to groupJson(text = "SHARED")
                 }
                 else -> 404 to "{}"
@@ -241,6 +240,9 @@ class CommentsRepositoryTest {
         val j1 = launch(dispatcher) { env.repo.observe(subject).collect { s1.add(it) } }
         val j2 = launch(dispatcher) { env.repo.observe(subject).collect { s2.add(it) } }
         advanceUntilIdle()
+
+        // Not before the sites are known, so with the user's order
+        env.questions.single().body.contains(""""order":["toons"]""") shouldBe true
 
         // First collector leaves before answer arrives
         j1.cancel()
@@ -290,7 +292,7 @@ class CommentsRepositoryTest {
                 "/comments" -> {
                     when (attempt.incrementAndGet()) {
                         1 -> 200 to groupJson(text = "FIRST_PENDING", siteState = "pending")
-                        2 -> -1 to "" // second attempt fails
+                        2 -> FakeCommentsServer.NO_CONNECTION to "" // second attempt fails
                         else -> 200 to groupJson(text = "AFTER_REOPEN", siteState = "ok")
                     }
                 }
@@ -300,12 +302,19 @@ class CommentsRepositoryTest {
         val subject = CommentsSubject.Title(testManga())
         val states = mutableListOf<CommentsState>()
         val job = launch(dispatcher) { env.repo.observe(subject).collect { states.add(it) } }
+        // Not until idle: that would skip the pause after the failure
         advanceTimeBy(500L)
-        advanceUntilIdle()
+        runCurrent()
 
         // Must keep FIRST_PENDING groups when second attempt fails (Item 10)
         states.last().phase shouldBe CommentsState.Phase.UNREACHABLE
         states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("FIRST_PENDING")
+
+        advanceTimeBy(5000L)
+        runCurrent()
+        attempt.get() shouldBe 3
+        states.last().phase shouldBe CommentsState.Phase.DONE
+        states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("AFTER_REOPEN")
         job.cancel()
     }
 
@@ -330,7 +339,7 @@ class CommentsRepositoryTest {
         (env.requests.size > callsAfter502) shouldBe true
 
         // Connection error (-1 -> IOException) starts backoff: next episodes() does not hit network
-        nextCode = -1
+        nextCode = FakeCommentsServer.NO_CONNECTION
         env.repo.episodes(PickFrom("toons", "95", "en"), near = 1.0).shouldBeNull()
         val callsAfterIo = env.requests.size
         env.repo.episodes(PickFrom("toons", "95", "en"), near = 1.0).shouldBeNull()
@@ -352,14 +361,12 @@ class CommentsRepositoryTest {
         val subject = CommentsSubject.Title(testManga())
         val job = launch(dispatcher) { env.repo.observe(subject).collect { } }
         advanceUntilIdle()
-        env.requests.any { it.second == "/comments" && it.third.contains(""""mode":"auto"""") } shouldBe true
+        env.requests.any { it.path == "/comments" && it.body.contains(""""mode":"auto"""") } shouldBe true
 
         // Link tracker while open -> asks again in linked mode (Item 12)
-        tracks.value = listOf(
-            Track.create(ScoreQueryResolver.TRACKER_MAL).copy(mangaId = 1L, remoteId = 12345L),
-        )
+        tracks.value = listOf(malTrack(remoteId = 12345L))
         advanceUntilIdle()
-        env.requests.any { it.second == "/comments" && it.third.contains(""""mode":"linked"""") } shouldBe true
+        env.requests.any { it.path == "/comments" && it.body.contains(""""mode":"linked"""") } shouldBe true
         job.cancel()
     }
 
@@ -386,7 +393,7 @@ class CommentsRepositoryTest {
     @Test
     fun `refreshSites completes getLanguages even when sites emit and preserves forced refresh`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val env = buildEnv(dispatcher) { _, path, _ ->
+        val env = buildEnv(dispatcher, appLocale = Locale.FRENCH) { _, path, _ ->
             when (path) {
                 "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
                 "/comments/languages" -> 200 to """{"from":["en","ko"],"to":["en","fr"]}"""
@@ -399,8 +406,10 @@ class CommentsRepositoryTest {
         advanceUntilIdle()
 
         // Item 1: getLanguages must NOT be cancelled when _sites updates
-        env.requests.any { it.second == "/comments/languages" } shouldBe true
+        env.requests.any { it.path == "/comments/languages" } shouldBe true
         env.repo.languages.value.to shouldBe listOf("en", "fr")
+        // Neither the sites nor the languages that arrive cause a question of their own
+        env.questions.single().body.contains(""""target":"fr"""") shouldBe true
         job.cancel()
     }
 
@@ -413,7 +422,7 @@ class CommentsRepositoryTest {
                 "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
                 "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
                 "/comments" -> {
-                    if (commentsCalls.incrementAndGet() == 1) -1 to "" else 200 to groupJson(text = "RECOVERED")
+                    if (commentsCalls.incrementAndGet() == 1) FakeCommentsServer.NO_CONNECTION to "" else 200 to groupJson(text = "RECOVERED")
                 }
                 else -> 404 to "{}"
             }
@@ -421,12 +430,16 @@ class CommentsRepositoryTest {
         val subject = CommentsSubject.Title(testManga())
         val states = mutableListOf<CommentsState>()
         val job = launch(dispatcher) { env.repo.observe(subject).collect { states.add(it) } }
-        advanceUntilIdle()
+        runCurrent()
         states.last().phase shouldBe CommentsState.Phase.UNREACHABLE
 
-        // Item 2: advancing past initialBackoffMillis (5000ms) wakes the UNREACHABLE page
-        advanceTimeBy(6000L)
-        advanceUntilIdle()
+        // Item 2: the end of initialBackoffMillis (5000ms) wakes the UNREACHABLE page, nothing before
+        advanceTimeBy(4999L)
+        runCurrent()
+        commentsCalls.get() shouldBe 1
+        advanceTimeBy(1L)
+        runCurrent()
+        commentsCalls.get() shouldBe 2
         states.last().phase shouldBe CommentsState.Phase.DONE
         states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("RECOVERED")
         job.cancel()
@@ -443,7 +456,7 @@ class CommentsRepositoryTest {
                 "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
                 "/comments" -> {
                     if (calls.incrementAndGet() == 1) {
-                        runBlocking { firstGate.await() }
+                        firstGate.await()
                         200 to groupJson(text = "OLD_FLIGHT")
                     } else {
                         200 to groupJson(text = "NEW_REFRESH")
@@ -462,11 +475,13 @@ class CommentsRepositoryTest {
         advanceUntilIdle()
         refreshDeferred.await() shouldBe true
         states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("NEW_REFRESH")
+        calls.get() shouldBe 2
 
         // Item 4: release old flight -> must NOT overwrite newer answer in state or cache
         firstGate.complete(Unit)
         advanceUntilIdle()
         states.last().groups.first().items.first().text.first().spans.first() shouldBe CommentSpan.Text("NEW_REFRESH")
+        env.cacheFile.readText().contains("OLD_FLIGHT") shouldBe false
         job.cancel()
     }
 
@@ -514,9 +529,9 @@ class CommentsRepositoryTest {
                 "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
                 "/comments" -> when (mode) {
                     "ok" -> 200 to groupJson()
-                    "fail" -> -1 to ""
+                    "fail" -> FakeCommentsServer.NO_CONNECTION to ""
                     else -> {
-                        runBlocking { gate.await() }
+                        gate.await()
                         200 to groupJson()
                     }
                 }
@@ -525,38 +540,40 @@ class CommentsRepositoryTest {
         }
         val subject = CommentsSubject.Title(testManga())
 
+        // Below never until idle: a server that keeps failing is asked again without end
         // No observer -> false at once
         env.repo.refresh(subject) shouldBe false
 
         val job = launch(dispatcher) { env.repo.observe(subject).collect { } }
-        advanceUntilIdle()
+        runCurrent()
 
         // Answer -> true
         val rOk = async(dispatcher) { env.repo.refresh(subject) }
-        advanceUntilIdle()
+        runCurrent()
         rOk.await() shouldBe true
 
         // Failure -> false
         mode = "fail"
         val rFail = async(dispatcher) { env.repo.refresh(subject) }
-        advanceUntilIdle()
+        runCurrent()
         rFail.await() shouldBe false
 
         // Offline -> false
         online.value = false
-        advanceUntilIdle()
+        runCurrent()
         val rOff = async(dispatcher) { env.repo.refresh(subject) }
-        advanceUntilIdle()
+        runCurrent()
         rOff.await() shouldBe false
 
         // Observer leaves while waiting -> false
         online.value = true
         mode = "wait"
-        advanceUntilIdle()
+        runCurrent()
         val rLeave = async(dispatcher) { env.repo.refresh(subject) }
-        advanceUntilIdle()
+        runCurrent()
+        rLeave.isCompleted shouldBe false
         job.cancel()
-        advanceUntilIdle()
+        runCurrent()
         rLeave.await() shouldBe false
         gate.complete(Unit)
     }
@@ -573,7 +590,7 @@ class CommentsRepositoryTest {
                 "/comments/languages" -> 200 to """{"from":["en"],"to":["en"]}"""
                 "/comments" -> {
                     val n = calls.incrementAndGet()
-                    if (n == 2) runBlocking { gate.await() }
+                    if (n == 2) gate.await()
                     200 to groupJson(text = "v$n")
                 }
                 else -> 404 to "{}"
@@ -586,7 +603,7 @@ class CommentsRepositoryTest {
         // Start forced refresh (call #2 blocks on gate), then restart snapshot via trackIds change
         val r1 = async(dispatcher) { env.repo.refresh(subject) }
         advanceUntilIdle()
-        tracks.value = listOf(Track.create(ScoreQueryResolver.TRACKER_MAL).copy(mangaId = 1L, remoteId = 99L))
+        tracks.value = listOf(malTrack(remoteId = 99L))
         advanceUntilIdle()
         gate.complete(Unit)
         advanceUntilIdle()

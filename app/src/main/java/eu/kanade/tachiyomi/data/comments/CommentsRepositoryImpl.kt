@@ -511,6 +511,10 @@ class CommentsRepositoryImpl(
             return@flow
         }
 
+        // The sites or languages that just arrived begin a new snapshot: only that one asks, with the user's switches
+        val currentTarget = preferences.resolveTargetLanguage(_languages.value.to, appLocale())
+        if (cfg.sites != _sites.value || cfg.target != currentTarget) return@flow
+
         if (forceRefresh) {
             consumedRefresh.set(sub.refreshTick)
         }

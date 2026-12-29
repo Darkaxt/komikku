@@ -9,68 +9,48 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 import org.junit.jupiter.api.Test
 import java.io.File
-import java.io.IOException
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommentsTranslationTest {
 
     private fun buildRepo(
-        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        dispatcher: TestDispatcher,
         mode: CommentsTranslateMode = CommentsTranslateMode.AUTO,
         networkOnline: MutableStateFlow<Boolean> = MutableStateFlow(true),
-        handler: (String) -> Pair<Int, String>,
-    ): Triple<CommentsPreferences, CommentsRepositoryImpl, CopyOnWriteArrayList<String>> {
+        handler: suspend (String) -> Pair<Int, String>,
+    ): Triple<CommentsPreferences, CommentsRepositoryImpl, List<String>> {
         val store = InMemoryPreferenceStore()
         val scoresPrefs = ScoresPreferences(store)
         scoresPrefs.setServer("https://scores.example.test", "key")
         val commentsPrefs = CommentsPreferences(store)
         commentsPrefs.translateMode.set(mode.id)
-        val bodies = CopyOnWriteArrayList<String>()
-
-        val http = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                val buf = Buffer()
-                req.body?.writeTo(buf)
-                val body = buf.readUtf8()
-                if (req.url.encodedPath == "/comments/translate") bodies.add(body)
-                val (code, resp) = handler(body)
-                if (code == -1) throw IOException("Network failure")
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(code)
-                    .message("ok")
-                    .body(resp.toResponseBody("application/json".toMediaType()))
-                    .build()
-            }
-            .build()
+        val bodies = mutableListOf<String>()
+        val server = FakeCommentsServer(dispatcher) {
+            if (it.path == "/comments/translate") bodies += it.body
+            handler(it.body)
+        }
 
         val dir = File.createTempFile("comments-tr-test", "").apply { delete(); mkdirs(); deleteOnExit() }
         val overrides = ScoreOverridesStore(scoresPrefs)
         val repo = CommentsRepositoryImpl(
             scoresPreferences = scoresPrefs,
             preferences = commentsPrefs,
-            client = CommentsClient(scoresPrefs, clientFactory = { http }),
+            client = CommentsClient(scoresPrefs, clientFactory = { server.client }),
             diskCache = CommentsDiskCache(File(dir, "comments_cache.json"), persistDelayMillis = 0L),
             queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
             overrides = overrides,
             pickedStore = CommentsPickedStore(commentsPrefs),
             networkOnline = networkOnline,
             initialBackoffMillis = 5000L,
+            clock = dispatcher.scheduler::currentTime,
             dispatcher = dispatcher,
         )
         return Triple(commentsPrefs, repo, bodies)
@@ -261,10 +241,15 @@ class CommentsTranslationTest {
         }
         val comment = sampleComment()
         val j1 = launch(dispatcher) { repo.translation("ref1", comment).collect { } }
+        // Not until idle: that would skip the sleep
         advanceTimeBy(100L)
-        advanceUntilIdle()
+        runCurrent()
+        calls.get() shouldBe 1
         // Scroll away during pending sleep (cancels retryJob)
         j1.cancel()
+        advanceTimeBy(5000L)
+        runCurrent()
+        calls.get() shouldBe 1
 
         // Item 6: scroll back -> must re-queue and finish instead of staying at Running
         val states2 = mutableListOf<Translation>()
@@ -272,6 +257,7 @@ class CommentsTranslationTest {
         advanceTimeBy(200L)
         advanceUntilIdle()
         (states2.last() is Translation.Done) shouldBe true
+        calls.get() shouldBe 2
         j2.cancel()
     }
 
