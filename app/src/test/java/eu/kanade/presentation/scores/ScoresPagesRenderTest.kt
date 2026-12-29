@@ -25,7 +25,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -47,8 +50,10 @@ import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -60,6 +65,8 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Draws title page rows, dialog states, and real SettingsScoresScreen states into build/score-pictures. */
 @RunWith(RobolectricTestRunner::class)
@@ -243,6 +250,87 @@ class ScoresPagesRenderTest {
         prefs.serverAddress.get() shouldBe ""
         prefs.apiKey.get() shouldBe ""
         prefs.server() shouldBe null
+    }
+
+    @Test
+    fun switchingServerInRealSettingsCancelsInFlightTestAndBlocksRequestsToNewServerUntilKeyIsSet() {
+        val testStarted = CountDownLatch(1)
+        val releaseTest = CountDownLatch(1)
+        val serverA = MockWebServer()
+        serverA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.target.contains("isValid")) {
+                    testStarted.countDown()
+                    releaseTest.await(5, TimeUnit.SECONDS)
+                    return MockResponse.Builder().code(200).body("""{"valid":true}""").build()
+                }
+                return MockResponse.Builder().code(200).body("{}").build()
+            }
+        }
+        val serverB = MockWebServer()
+        serverA.start()
+        serverB.start()
+        try {
+            val urlA = serverA.url("").toString().trimEnd('/')
+            val urlB = serverB.url("").toString().trimEnd('/')
+            val env = ScoreTestEnvironment()
+            val prefs = env.preferences
+            prefs.setServer(urlA, "key-a")
+            prefs.enabled.set(true)
+
+            val overrides = ScoreOverridesStore(prefs)
+            val cacheDir = Files.createTempDirectory("scores-switch-test").toFile().apply { deleteOnExit() }
+            val repo = ScoresRepository(
+                preferences = prefs,
+                client = ScoresClient({ prefs.server()?.address.orEmpty() }, { prefs.server()?.apiKey.orEmpty() }),
+                diskCache = ScoresDiskCache(cacheDir),
+                queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+                overrides = overrides,
+            )
+            Injekt.addSingleton<ScoresPreferences>(prefs)
+            Injekt.addSingleton<ScoresRepository>(repo)
+
+            composeRule.setContent {
+                RenderWrapper(widthDp = 380, heightDp = 1900) {
+                    Box {
+                        Navigator(SettingsScoresScreen)
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            // Sample cover for A was requested
+            env.askedCovers.any { it.toString().startsWith(urlA) } shouldBe true
+            env.askedCovers.clear()
+
+            // Start "Test connection" against A (delayed)
+            composeRule.onNodeWithText("Test connection").performClick()
+            testStarted.await(5, TimeUnit.SECONDS) shouldBe true
+
+            // Switch address to B while A's test is still in flight
+            applyServerAddressChange(prefs, urlB) shouldBe true
+            composeRule.waitForIdle()
+
+            // Release A's delayed test response
+            releaseTest.countDown()
+            composeRule.waitForIdle()
+
+            // Delayed success from A must NOT appear, B must receive zero requests, and key row must say "Not set"
+            composeRule.onAllNodesWithText("Connected to the scores server.").fetchSemanticsNodes().isEmpty() shouldBe true
+            serverB.requestCount shouldBe 0
+            env.askedCovers.none { it.toString().startsWith(urlB) } shouldBe true
+            composeRule.onAllNodesWithText("Not set").fetchSemanticsNodes().isNotEmpty() shouldBe true
+
+            // Entering B's key completes the pair and loads B's sample
+            prefs.setServer(urlB, "key-b")
+            composeRule.waitForIdle()
+            prefs.server()?.address shouldBe urlB
+            prefs.server()?.apiKey shouldBe "key-b"
+            env.askedCovers.any { it.toString().startsWith(urlB) } shouldBe true
+        } finally {
+            releaseTest.countDown()
+            serverA.close()
+            serverB.close()
+        }
     }
 
     @Test
