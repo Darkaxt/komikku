@@ -5,10 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -45,22 +45,20 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.icerock.moko.resources.StringResource
-import eu.kanade.tachiyomi.data.scores.ChipPosition
 import eu.kanade.tachiyomi.data.scores.RatedCoverUrlBuilder
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreTheme
 import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresException
-import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import sh.calvin.reorderable.ReorderableColumn
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
-import java.util.Locale
 
 sealed interface ScoresTestResult {
     data object Idle : ScoresTestResult
@@ -100,32 +98,6 @@ fun isHttpPublicAddress(address: String): Boolean {
     val url = normalized.toHttpUrlOrNull() ?: return false
     if (!url.scheme.equals("http", ignoreCase = true)) return false
     return !RatedCoverUrlBuilder.isPrivateOrLocalHost(url.host)
-}
-
-fun buildSampleCoverUrl(
-    preferences: ScoresPreferences,
-    sampleMangabakaId: Long = 1L,
-    widthPx: Int = 384,
-    aspect: Float = 2f / 3f,
-): String? {
-    if (!preferences.isConfigured()) return null
-    val base = ScoresClient.normalizeAddress(preferences.serverAddress.get()) ?: return null
-    val baseHttp = base.toHttpUrlOrNull() ?: return null
-    val enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder }
-    return baseHttp.newBuilder()
-        .addPathSegment("-")
-        .addPathSegment("mangabaka")
-        .addPathSegment("rating-order")
-        .addPathSegment("$sampleMangabakaId.jpg")
-        .addQueryParameter("order", enabledSites.joinToString(",") { it.id })
-        .addQueryParameter("maxRatings", "3")
-        .addQueryParameter("theme", preferences.getTheme().id)
-        .addQueryParameter("ratingBarPos", ChipPosition.BOTTOM.paramValue)
-        .addQueryParameter("aspect", String.format(Locale.US, "%.3f", aspect))
-        .addQueryParameter("width", widthPx.coerceAtLeast(1).toString())
-        .addQueryParameter("fallback", "true")
-        .build()
-        .toString()
 }
 
 fun ScoreTheme.titleRes(): StringResource = when (this) {
@@ -179,7 +151,9 @@ fun ScoresApiKeyDialog(
                     IconButton(onClick = { visible = !visible }) {
                         Icon(
                             imageVector = if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = null,
+                            contentDescription = stringResource(
+                                if (visible) KMR.strings.scores_hide_api_key else KMR.strings.scores_show_api_key,
+                            ),
                         )
                     }
                 },
@@ -207,92 +181,104 @@ fun ScoresSitesOrderSection(
     onMoveSite: (fromIndex: Int, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    ReorderableColumn(
+        list = sites,
+        onSettle = { fromIndex, toIndex ->
+            if (enabled && fromIndex != toIndex) {
+                onMoveSite(fromIndex, toIndex)
+            }
+        },
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(horizontal = MaterialTheme.padding.medium, vertical = MaterialTheme.padding.small),
         verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        sites.forEachIndexed { index, (site, siteEnabled) ->
-            val moveUpLabel = stringResource(KMR.strings.scores_site_move_up, site.displayName)
-            val moveDownLabel = stringResource(KMR.strings.scores_site_move_down, site.displayName)
-            val dragLabel = stringResource(KMR.strings.scores_site_drag_handle, site.displayName)
+    ) { index, (site, siteEnabled), _ ->
+        key(site.id) {
+            ReorderableItem {
+                val moveUpLabel = stringResource(KMR.strings.scores_site_move_up, site.displayName)
+                val moveDownLabel = stringResource(KMR.strings.scores_site_move_down, site.displayName)
+                val dragLabel = stringResource(KMR.strings.scores_site_drag_handle, site.displayName)
 
-            val accessibilityActions = buildList {
-                if (enabled && index > 0) {
-                    add(
-                        CustomAccessibilityAction(moveUpLabel) {
-                            onMoveSite(index, index - 1)
-                            true
-                        },
-                    )
-                }
-                if (enabled && index < sites.lastIndex) {
-                    add(
-                        CustomAccessibilityAction(moveDownLabel) {
-                            onMoveSite(index, index + 1)
-                            true
-                        },
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        if (accessibilityActions.isNotEmpty()) {
-                            customActions = accessibilityActions
-                        }
+                val accessibilityActions = buildList {
+                    if (enabled && index > 0) {
+                        add(
+                            CustomAccessibilityAction(moveUpLabel) {
+                                onMoveSite(index, index - 1)
+                                true
+                            },
+                        )
                     }
-                    .clickable(enabled = enabled) { onToggleSite(site, !siteEnabled) }
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DragHandle,
-                    contentDescription = dragLabel,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-                ScoreSiteLogo(
-                    site = site,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = site.displayName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = { onMoveSite(index, index - 1) },
-                    enabled = enabled && index > 0,
-                    modifier = Modifier.size(32.dp),
+                    if (enabled && index < sites.lastIndex) {
+                        add(
+                            CustomAccessibilityAction(moveDownLabel) {
+                                onMoveSite(index, index + 1)
+                                true
+                            },
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            if (accessibilityActions.isNotEmpty()) {
+                                customActions = accessibilityActions
+                            }
+                        }
+                        .clickable(enabled = enabled) { onToggleSite(site, !siteEnabled) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowUp,
-                        contentDescription = moveUpLabel,
-                        modifier = Modifier.size(18.dp),
+                        imageVector = Icons.Outlined.DragHandle,
+                        contentDescription = dragLabel,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .padding(4.dp)
+                            .testTag("site-drag-${site.id}")
+                            .draggableHandle(enabled = enabled),
+                    )
+                    ScoreSiteLogo(
+                        site = site,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = site.displayName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { onMoveSite(index, index - 1) },
+                        enabled = enabled && index > 0,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowUp,
+                            contentDescription = moveUpLabel,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { onMoveSite(index, index + 1) },
+                        enabled = enabled && index < sites.lastIndex,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = moveDownLabel,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Switch(
+                        checked = siteEnabled,
+                        onCheckedChange = { onToggleSite(site, it) },
+                        enabled = enabled,
                     )
                 }
-                IconButton(
-                    onClick = { onMoveSite(index, index + 1) },
-                    enabled = enabled && index < sites.lastIndex,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = moveDownLabel,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Switch(
-                    checked = siteEnabled,
-                    onCheckedChange = { onToggleSite(site, it) },
-                    enabled = enabled,
-                )
             }
         }
     }
@@ -304,6 +290,8 @@ fun ScoresSampleCoverSection(
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    var loadFailed by remember(sampleCoverModel) { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -317,11 +305,18 @@ fun ScoresSampleCoverSection(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        } else if (loadFailed) {
+            Text(
+                text = stringResource(KMR.strings.scores_sample_load_failed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         } else {
             AsyncImage(
                 model = sampleCoverModel,
                 contentDescription = stringResource(KMR.strings.scores_group_appearance),
                 contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
                 modifier = Modifier
                     .width(120.dp)
                     .aspectRatio(2f / 3f)

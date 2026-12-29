@@ -14,8 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.screen.SearchableSettings
+import eu.kanade.tachiyomi.data.scores.ChipPosition
 import eu.kanade.tachiyomi.data.scores.CoverPicture
 import eu.kanade.tachiyomi.data.scores.RatedCoverModel
+import eu.kanade.tachiyomi.data.scores.RatedCoverUrlBuilder
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreTheme
 import eu.kanade.tachiyomi.data.scores.ScoresClient
@@ -249,7 +251,16 @@ object SettingsScoresScreen : SearchableSettings {
         val coverPictureId by preferences.coverPicture.collectAsState()
 
         val sampleUrl = remember(address, apiKey, themeId, sitesRaw) {
-            buildSampleCoverUrl(preferences)
+            RatedCoverUrlBuilder.buildForId(
+                mangabakaId = SAMPLE_MANGABAKA_ID,
+                aspect = 2f / 3f,
+                widthPx = 384,
+                widthDp = 120f,
+                chipPosition = ChipPosition.BOTTOM,
+                preferences = preferences,
+                requireActive = false,
+                maxRatingsOverride = 3,
+            )
         }
 
         val themeEntries = ScoreTheme.entries
@@ -286,7 +297,7 @@ object SettingsScoresScreen : SearchableSettings {
                     entries = pictureEntries,
                     title = stringResource(KMR.strings.scores_cover_picture),
                     subtitle = if (coverPictureId == CoverPicture.SOURCE.id) {
-                        stringResource(KMR.strings.scores_cover_picture_source_note)
+                        "%s\n${stringResource(KMR.strings.scores_cover_picture_source_note)}"
                     } else {
                         "%s"
                     },
@@ -313,11 +324,18 @@ object SettingsScoresScreen : SearchableSettings {
                     onClick = { context.openInBrowser("https://mangabaka.org") },
                 ),
                 Preference.PreferenceItem.TextPreference(
-                    title = stringResource(KMR.strings.scores_credit_models),
-                    subtitle = "RPDB (https://ratingposterdb.com) · mdblist (https://mdblist.com)",
+                    title = stringResource(KMR.strings.scores_credit_rpdb),
+                    subtitle = "https://ratingposterdb.com",
                     onClick = { context.openInBrowser("https://ratingposterdb.com") },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.scores_credit_mdblist),
+                    subtitle = "https://mdblist.com",
+                    onClick = { context.openInBrowser("https://mdblist.com") },
                 ),
             ),
         )
     }
+
+    private const val SAMPLE_MANGABAKA_ID = 2060L
 }
