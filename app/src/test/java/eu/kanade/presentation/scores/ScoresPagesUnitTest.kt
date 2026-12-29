@@ -18,10 +18,13 @@ import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.jupiter.api.Test
@@ -110,10 +113,11 @@ class ScoresPagesUnitTest {
 
     @Test
     fun `dialog model link suppress and automatic actions update overrides and state`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
         val server = MockWebServer()
         server.start()
         try {
-            val dispatcher = StandardTestDispatcher(testScheduler)
             val (prefs, overrides, repo) = createEnv(server, dispatcher)
             val manga = testManga()
 
@@ -168,6 +172,7 @@ class ScoresPagesUnitTest {
             (model.state.value.detailState as ScoresDetailState.Matched).entry.id shouldBe 100L
         } finally {
             server.close()
+            Dispatchers.resetMain()
         }
     }
 
