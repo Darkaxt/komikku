@@ -93,7 +93,7 @@ A repository of its own, a container on the user's server behind its existing HT
 
 **V5 Matching.** In this order: ids the caller knows; the title. Titles are compared after normalizing (NFKC, bracket endings such as "(Official)" dropped, lower case, only letters and digits), against main and alternative titles, never by similarity. Novels never match. When several entries share the title: the author decides if exactly one has it; then a series goes before a one-shot; then a main title before an alternative one; then five times better popularity rank; otherwise no match. Entries without scores take part, so that a new comic never gets the scores of an older one with the same title. An author who differs never rejects the only entry. Conflicting ids: no match by id, the title decides among those entries. Measured with 1,500 MangaDex titles of known ids: at most 1.5% wrong in each sample.
 
-**V6 Running.** Small container, read-only, without rights, limits for memory and processor; restarts by itself; one compose file; backups are not needed as everything can be made again. Watched by the server's existing uptime monitor. Nothing else on that server is changed.
+**V6 Running.** Small container, read-only, without rights, limits for memory and processor; restarts by itself; one compose file; backups are not needed as everything can be made again. A scheduled check asks `/health` every six hours and wakes the maintainer when the answer changes. Nothing else on that server is changed.
 
 ## The app
 
