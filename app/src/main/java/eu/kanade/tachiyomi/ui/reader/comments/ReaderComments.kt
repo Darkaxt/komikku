@@ -1,0 +1,79 @@
+package eu.kanade.tachiyomi.ui.reader.comments
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import eu.kanade.tachiyomi.data.comments.CommentsPlace
+import eu.kanade.tachiyomi.data.comments.CommentsRepository
+import eu.kanade.tachiyomi.data.comments.CommentsSubject
+import eu.kanade.tachiyomi.data.database.models.toDomainChapter
+import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
+import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
+import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
+import exh.source.isEhBasedManga
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
+import tachiyomi.domain.manga.model.Manga
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Finds out for the reader what the comments of a chapter belong to.
+ *
+ * @param titleOf the title with this id, in a merged title one of those it is made of
+ */
+class ReaderComments(
+    scope: CoroutineScope,
+    private val titleOf: (mangaId: Long) -> Manga?,
+    private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
+    repository: CommentsRepository = Injekt.get(),
+) {
+    val isShown: StateFlow<Boolean> = repository.isShown(CommentsPlace.READER)
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    private val subjects = ConcurrentHashMap<Long, CommentsSubject.Chapter>()
+
+    /** Known without waiting, so that the button is there at once when the reader builds a page again. */
+    fun remembered(chapter: ReaderChapter): CommentsSubject.Chapter? = chapter.chapter.id?.let { subjects[it] }
+
+    suspend fun subjectOf(chapter: ReaderChapter): CommentsSubject.Chapter? {
+        remembered(chapter)?.let { return it }
+        val readerChapter = chapter.chapter.toDomainChapter() ?: return null
+        val title = titleOf(readerChapter.mangaId)?.takeUnless { it.isEhBasedManga() } ?: return null
+        val siblings = withIOContext { getChaptersByMangaId.await(title.id) }
+        // The reader's own copy has a rounded number, and in merged titles another position
+        val stored = siblings.find { it.id == readerChapter.id }
+        val subject = CommentsSubject.Chapter(title, stored ?: readerChapter, siblings)
+        if (stored != null) subjects[stored.id] = subject
+        return subject
+    }
+}
+
+/** The chapter whose page is in view. The reader's state follows only once that chapter is loaded. */
+fun Viewer.chapterInView(): ReaderChapter? {
+    val item = when (this) {
+        is PagerViewer -> currentPage
+        is WebtoonViewer -> currentPage
+        else -> null
+    }
+    return when (item) {
+        is ReaderPage -> item.chapter
+        is ChapterTransition -> item.from
+        else -> null
+    }
+}
+
+@Composable
+fun commentsShownAsState(
+    place: CommentsPlace,
+    repository: CommentsRepository = remember { Injekt.get<CommentsRepository>() },
+): State<Boolean> = remember(repository, place) { repository.isShown(place) }.collectAsState(initial = false)

@@ -10,6 +10,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import androidx.annotation.ColorInt
 import androidx.appcompat.widget.AppCompatTextView
+import eu.kanade.tachiyomi.ui.reader.comments.ChapterEndComments
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderButton
@@ -56,18 +57,24 @@ class PagerTransitionHolder(
         gravity = Gravity.CENTER
     }
 
+    // KMK -->
+    private val transitionView = ReaderTransitionView(context, seedColor = seedColor)
+    var isInView by transitionView::isInView
+    // KMK <--
+
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER
         val sidePadding = 64.dpToPx
         setPadding(sidePadding, 0, sidePadding, 0)
 
-        val transitionView = ReaderTransitionView(
-            context,
-            // KMK -->
-            seedColor = seedColor,
-            // KMK <--
+        // KMK -->
+        transitionView.comments = ChapterEndComments(
+            comments = viewer.activity.viewModel.comments,
+            onOpen = viewer.activity::openComments,
+            onTouch = { viewer.pager.setGestureDetectorEnabled(!it) },
         )
+        // KMK <--
         addView(transitionView)
         addView(pagesContainer)
 
@@ -75,6 +82,13 @@ class PagerTransitionHolder(
 
         transition.to?.let(::observeStatus)
     }
+
+    // KMK -->
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewer.transitionInView.update()
+    }
+    // KMK <--
 
     /**
      * Called when this view is detached from the window. Unsubscribes any active subscription.

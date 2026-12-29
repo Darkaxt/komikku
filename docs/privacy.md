@@ -16,6 +16,16 @@ This is optional and off until you choose it and sign in to Google.
 
 The app's use of information received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 
+## Scores and comments
+
+This is optional and off until you enter the address and key of your own Manga Scores server. The developer doesn't run it and receives nothing from it.
+
+- **What the app sends to that server for comments:** the title and author of what you open, its ids at tracking services and at the site you read it from, and for a chapter also its name and number. It also sends the sites you switched off, the language to translate into, and which comments to translate. It doesn't send the address of the page you read or your logins.
+- **When:** when you open a title's page, reach the page after a chapter or open the comments, and only while comments are switched on for that place.
+- **What the server does with it:** it asks WEBTOON, Tapas, MangaDex, AniList, MyAnimeList, MangaUpdates and Kitsu for the comments, and translates them itself with open models (Tencent's Hy-MT3, and Firefox Translations through MTranServer). No translation service gets the texts. Those sites see your server, not your device.
+- **What stays on the device:** a limited number of answers, so that they needn't be asked for again.
+- **Opening a comment at its site** opens that site's page, which then sees your visit like any other.
+
 ## Other connections
 
 The app connects to the sources and extensions you use, to trackers and sync services you sign in to, to GitHub to look for updates, and to the Byparr server you set, if any. Each receives what it needs to answer, such as the address of the page you open.

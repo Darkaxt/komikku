@@ -46,6 +46,7 @@ import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.presentation.browse.components.BulkFavoriteDialogs
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
+import eu.kanade.presentation.comments.CommentsScreen
 import eu.kanade.presentation.components.NavigatorAdaptiveSheet
 import eu.kanade.presentation.manga.ChapterSettingsDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
@@ -62,6 +63,7 @@ import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.presentation.util.AssistContentScreen
 import eu.kanade.presentation.util.Screen
 import eu.kanade.presentation.util.isTabletUi
+import eu.kanade.tachiyomi.data.comments.CommentsPlace
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
@@ -80,6 +82,7 @@ import eu.kanade.tachiyomi.ui.manga.merged.EditMergedSettingsDialog
 import eu.kanade.tachiyomi.ui.manga.notes.MangaNotesScreen
 import eu.kanade.tachiyomi.ui.manga.track.TrackInfoDialogHomeScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.reader.comments.commentsShownAsState
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.util.system.copyToClipboard
@@ -294,6 +297,8 @@ class MangaScreen(
         LaunchedEffect(successState.manga.id) {
             screenModel.refreshScoresOnceOnOpen(successState.manga)
         }
+
+        val commentsShown by commentsShownAsState(CommentsPlace.TITLE_PAGE)
         // KMK <--
 
         MangaScreen(
@@ -496,6 +501,8 @@ class MangaScreen(
             scoreEnabledSites = scoreEnabledSites,
             showScoresMenu = scoresServerConfigured,
             onScoresClicked = screenModel::showScoresDialog,
+            onCommentsClicked = { navigator.push(CommentsScreen(successState.manga.id)) }
+                .takeIf { commentsShown && !successState.source.isEhBasedSource() },
             // KMK <--
         )
 

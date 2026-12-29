@@ -3,6 +3,7 @@ package eu.kanade.presentation.reader.appbars
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Comment
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Public
@@ -22,6 +23,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderOrientation
 import eu.kanade.tachiyomi.ui.reader.setting.ReadingMode
 import kotlinx.collections.immutable.ImmutableSet
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
 import tachiyomi.i18n.sy.SYMR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -48,6 +50,9 @@ fun ReaderBottomBar(
     onClickPageLayout: () -> Unit,
     onClickShiftPage: () -> Unit,
     // SY <--
+    // KMK -->
+    onClickComments: (() -> Unit)?,
+    // KMK <--
     modifier: Modifier = Modifier,
 ) {
     // KMK -->
@@ -178,6 +183,18 @@ fun ReaderBottomBar(
                 )
             }
         }
+
+        // KMK -->
+        if (ReaderBottomButton.Comments.isIn(enabledButtons) && onClickComments != null) {
+            IconButton(onClick = onClickComments) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.Comment,
+                    contentDescription = stringResource(KMR.strings.comments_title),
+                    tint = iconColor,
+                )
+            }
+        }
+        // KMK <--
 
         IconButton(onClick = onClickSettings) {
             Icon(

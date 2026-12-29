@@ -19,6 +19,7 @@ import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
+import eu.kanade.tachiyomi.data.comments.CommentsSubject
 import eu.kanade.tachiyomi.data.database.models.toDomainChapter
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadProvider
@@ -32,6 +33,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.online.MetadataSource
 import eu.kanade.tachiyomi.source.online.all.MergedSource
 import eu.kanade.tachiyomi.ui.reader.chapter.ReaderChapterItem
+import eu.kanade.tachiyomi.ui.reader.comments.ReaderComments
 import eu.kanade.tachiyomi.ui.reader.loader.ChapterLoader
 import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
@@ -174,6 +176,25 @@ class ReaderViewModel @JvmOverloads constructor(
         }
 
     // KMK -->
+    val comments by lazy {
+        ReaderComments(
+            scope = viewModelScope,
+            titleOf = { id ->
+                val state = state.value
+                if (state.manga?.source == MERGED_SOURCE_ID) state.mergedManga?.get(id) else state.manga
+            },
+            getChaptersByMangaId = getChaptersByMangaId,
+        )
+    }
+
+    fun openComments(chapter: ReaderChapter) {
+        viewModelScope.launch { comments.subjectOf(chapter)?.let(::openCommentsDialog) }
+    }
+
+    fun openCommentsDialog(subject: CommentsSubject.Chapter) {
+        mutableState.update { if (it.dialog == null) it.copy(dialog = Dialog.Comments(subject)) else it }
+    }
+
     fun handleDownloadAction(chapter: Chapter, action: ChapterDownloadAction) {
         when (action) {
             ChapterDownloadAction.START -> downloadChapter(chapter)
@@ -1529,6 +1550,10 @@ class ReaderViewModel @JvmOverloads constructor(
         data object RetryAllHelp : Dialog
         data object BoostPageHelp : Dialog
         // SY <--
+
+        // KMK -->
+        data class Comments(val subject: CommentsSubject.Chapter) : Dialog
+        // KMK <--
     }
 
     sealed interface Event {

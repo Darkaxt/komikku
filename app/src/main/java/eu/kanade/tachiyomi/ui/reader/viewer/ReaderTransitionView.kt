@@ -17,6 +17,8 @@ import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.reader.ChapterTransition
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.ui.reader.comments.ChapterEndComments
+import eu.kanade.tachiyomi.ui.reader.comments.ChapterEndCommentsButton
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.source.local.isLocal
@@ -33,6 +35,18 @@ class ReaderTransitionView @JvmOverloads constructor(
     AbstractComposeView(context, attrs) {
 
     private var data: Data? by mutableStateOf(null)
+
+    // KMK -->
+    var comments: ChapterEndComments? by mutableStateOf(null)
+
+    /** Whether the reader has come to rest on this page. It is built before that. */
+    var isInView by mutableStateOf(false)
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        isInView = false
+    }
+    // KMK <--
 
     init {
         layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
@@ -80,6 +94,13 @@ class ReaderTransitionView @JvmOverloads constructor(
                         transition = it.transition,
                         currChapterDownloaded = it.currChapterDownloaded,
                         goingToChapterDownloaded = it.goingToChapterDownloaded,
+                        // KMK -->
+                        finishedChapterActions = {
+                            comments?.let { end ->
+                                ChapterEndCommentsButton(it.transition.from, inView = isInView, end = end)
+                            }
+                        },
+                        // KMK <--
                     )
                 }
             }

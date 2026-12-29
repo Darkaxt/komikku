@@ -277,7 +277,7 @@ object SettingsAppearanceScreen : SearchableSettings {
                 ),
                 // KMK -->
                 Preference.PreferenceItem.TextPreference(
-                    title = stringResource(KMR.strings.scores_title),
+                    title = stringResource(KMR.strings.scores_and_comments),
                     subtitle = stringResource(KMR.strings.scores_summary),
                     onClick = { navigator.push(SettingsScoresScreen) },
                 ),

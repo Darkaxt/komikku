@@ -14,6 +14,7 @@ import androidx.viewpager.widget.ViewPager
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.ui.reader.comments.PagerTransitionInView
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import eu.kanade.tachiyomi.ui.reader.model.InsertPage
 import eu.kanade.tachiyomi.ui.reader.model.ReaderItem
@@ -62,6 +63,10 @@ abstract class PagerViewer(
         seedColor = seedColor,
         // KMK <--
     )
+
+    // KMK -->
+    val transitionInView = PagerTransitionInView(pager) { adapter.joinedItems.getOrNull(pager.currentItem)?.first }
+    // KMK <--
 
     /**
      * Currently active item. It can be a chapter page or a chapter transition.
@@ -117,6 +122,9 @@ abstract class PagerViewer(
         pager.id = R.id.reader_pager
         pager.adapter = adapter
         pager.addOnPageChangeListener(pagerListener)
+        // KMK -->
+        pager.addOnPageChangeListener(transitionInView)
+        // KMK <--
         pager.tapListener = { event ->
             val viewPosition = IntArray(2)
             pager.getLocationOnScreen(viewPosition)
@@ -220,6 +228,9 @@ abstract class PagerViewer(
                 is ChapterTransition -> onTransitionSelected(page)
             }
         }
+        // KMK -->
+        transitionInView.update()
+        // KMK <--
     }
 
     private fun checkAllowPreload(page: ReaderPage?): Boolean {

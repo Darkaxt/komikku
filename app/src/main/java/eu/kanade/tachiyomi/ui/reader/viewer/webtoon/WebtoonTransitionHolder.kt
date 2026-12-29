@@ -9,6 +9,7 @@ import androidx.appcompat.widget.AppCompatButton
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
+import eu.kanade.tachiyomi.ui.reader.comments.ChapterEndComments
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
@@ -42,6 +43,10 @@ class WebtoonTransitionHolder(
         // KMK <--
     )
 
+    // KMK -->
+    var isInView by transitionView::isInView
+    // KMK <--
+
     /**
      * View container of the current status of the transition page. Child views will be added
      * dynamically.
@@ -65,6 +70,12 @@ class WebtoonTransitionHolder(
             setMargins(0, childMargins, 0, childMargins)
         }
 
+        // KMK -->
+        transitionView.comments = ChapterEndComments(
+            comments = viewer.activity.viewModel.comments,
+            onOpen = viewer.activity::openComments,
+        )
+        // KMK <--
         layout.addView(transitionView)
         layout.addView(pagesContainer, childParams)
     }
@@ -82,6 +93,9 @@ class WebtoonTransitionHolder(
      * Called when the view is recycled and being added to the view pool.
      */
     override fun recycle() {
+        // KMK -->
+        isInView = false
+        // KMK <--
         stateJob?.cancel()
     }
 
