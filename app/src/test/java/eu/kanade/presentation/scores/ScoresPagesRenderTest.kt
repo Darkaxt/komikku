@@ -282,7 +282,7 @@ class ScoresPagesRenderTest {
             val cacheDir = Files.createTempDirectory("scores-switch-test").toFile().apply { deleteOnExit() }
             val repo = ScoresRepository(
                 preferences = prefs,
-                client = ScoresClient({ prefs.server()?.address.orEmpty() }, { prefs.server()?.apiKey.orEmpty() }),
+                client = ScoresClient(serverProvider = { prefs.server() }),
                 diskCache = ScoresDiskCache(cacheDir),
                 queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
                 overrides = overrides,
@@ -538,7 +538,7 @@ class ScoresPagesRenderTest {
         val cacheDir = Files.createTempDirectory("scores-settings-render").toFile().apply { deleteOnExit() }
         val repo = ScoresRepository(
             preferences = prefs,
-            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            client = ScoresClient(serverProvider = { prefs.server() }),
             diskCache = ScoresDiskCache(cacheDir),
             queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
             overrides = overrides,
