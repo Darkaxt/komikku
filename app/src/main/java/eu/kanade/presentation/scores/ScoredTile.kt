@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import coil3.Image
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
 import coil3.compose.asPainter
@@ -26,15 +27,28 @@ import coil3.size.Size
 import eu.kanade.tachiyomi.data.scores.RatedCoverModel
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreRating
+import eu.kanade.tachiyomi.data.scores.cacheKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-/** A rated cover that is ready to be drawn, with the scores that are on it. */
+/** A rated cover that is ready to be drawn, with the scores that are on it and what it was made for. */
 internal class RatedPicture(
     val url: String,
     val painter: Painter,
     val ratings: List<ScoreRating>,
-)
+    private val entry: ScoreEntry,
+    private val sourceCover: String?,
+    private val place: CoverPlace,
+) {
+    fun isOf(entry: ScoreEntry?): Boolean = this.entry.id == entry?.id
+
+    /** Whether it differs from what is wanted now in nothing but its size. */
+    fun canReplace(entry: ScoreEntry, sourceCover: String?, place: CoverPlace): Boolean =
+        this.entry == entry &&
+            this.sourceCover == sourceCover &&
+            this.place == place.copy(widthPx = this.place.widthPx, widthDp = this.place.widthDp)
+}
 
 /** The scores of one title in one tile. A tile that is reused for another title gets a new one. */
 @Stable
@@ -72,34 +86,65 @@ class ScoredTile internal constructor(
         if (picture != null || entry == null) return
         val url = covers.recallAddress(title, entry, settings, newPlace) ?: return
         val memoryCache = SingletonImageLoader.get(context).memoryCache ?: return
-        val image = memoryCache[MemoryCache.Key(memoryKey(url))]?.image ?: return
-        picture = RatedPicture(url, image.asPainter(context), ratings.take(newPlace.maxChips))
+        val image = memoryCache[MemoryCache.Key(RatedCoverModel(url).cacheKey)]?.image ?: return
+        picture = ratedPicture(url, image, entry, title.manga.thumbnailUrl, newPlace, context)
     }
 
-    /** Puts the rated cover in place once it has loaded. Until then, and when it fails, nothing changes. */
+    /**
+     * Puts the rated cover in place once it has loaded. Until then the last one of the same entry stays. When it
+     * fails the source's cover comes back, unless only the size changed.
+     */
     internal suspend fun load(entry: ScoreEntry?, place: CoverPlace?, context: Context) {
-        val ratings = entry?.ratingsOf(settings.sites).orEmpty()
-        if (entry == null || ratings.isEmpty()) {
+        if (picture?.isOf(entry) == false) picture = null
+        if (entry == null || entry.ratingsOf(settings.sites).isEmpty()) {
             picture = null
             return
         }
         if (place == null) return
-        val url = covers.address(title, entry, settings, place)
-        if (url == null) {
-            picture = null
-            return
+        val title = title
+        val sourceCover = title.manga.thumbnailUrl
+        try {
+            val url = covers.address(title, entry, settings, place)
+            if (url != null && picture?.url == url && !covers.isExpired(url)) return
+            val image = url?.let { loadImage(it, context) }
+            if (url != null && image != null) {
+                picture = ratedPicture(url, image, entry, sourceCover, place, context)
+                return
+            }
+            // An expired picture that is still good enough would have come back
+            if (url == null || picture?.url == url) picture = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logScoresError("Failed to load a rated cover", e)
         }
-        if (picture?.url == url) return
-        val request = ImageRequest.Builder(context)
-            .data(RatedCoverModel(url))
-            .memoryCacheKey(memoryKey(url))
-            .size(Size.ORIGINAL)
-            .build()
-        val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return
-        picture = RatedPicture(url, result.image.asPainter(context), ratings.take(place.maxChips))
+        if (picture?.canReplace(entry, sourceCover, place) == false) picture = null
     }
 
-    private fun memoryKey(url: String) = "rated:$url"
+    private suspend fun loadImage(url: String, context: Context): Image? {
+        val request = ImageRequest.Builder(context)
+            .data(RatedCoverModel(url))
+            .memoryCacheKey(RatedCoverModel(url).cacheKey)
+            .size(Size.ORIGINAL)
+            .build()
+        return (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image
+    }
+
+    private fun ratedPicture(
+        url: String,
+        image: Image,
+        entry: ScoreEntry,
+        sourceCover: String?,
+        place: CoverPlace,
+        context: Context,
+    ) = RatedPicture(
+        url = url,
+        painter = image.asPainter(context),
+        ratings = entry.ratingsOf(settings.sites).take(place.maxChips),
+        entry = entry,
+        sourceCover = sourceCover,
+        place = place,
+    )
 }
 
 /**

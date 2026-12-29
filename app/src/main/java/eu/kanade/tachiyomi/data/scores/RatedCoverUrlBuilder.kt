@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.network.interceptor.ByparrInterceptor
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.online.LoginSource
+import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.Inet4Address
@@ -108,8 +109,7 @@ object RatedCoverUrlBuilder {
         } else {
             if (!preferences.isConfigured()) return null
         }
-        val base = ScoresClient.normalizeAddress(preferences.serverAddress.get()) ?: return null
-        val baseHttp = base.toHttpUrlOrNull() ?: return null
+        val baseHttp = preferences.server()?.address?.toHttpUrlOrNull() ?: return null
         val enabledSites = preferences.getEnabledSites().ifEmpty { ScoreSite.defaultOrder }
         val maxRatings = maxRatingsOverride ?: if (widthDp >= THREE_CHIPS_MIN_WIDTH_DP) 3 else 2
         val safeAspect = aspect.takeIf { it.isFinite() && it > 0f } ?: (2f / 3f)
@@ -157,9 +157,19 @@ object RatedCoverUrlBuilder {
     /**
      * S6: The source's own cover address may be sent only when it is an ordinary public http(s)
      * address without login/key, and not from a source that needs headers of its own, cookies,
-     * login, or Byparr. Refuses when in doubt.
+     * login, or Byparr. Refuses when in doubt, also when the source, which is an extension's code, fails to answer.
      */
     fun isSourceCoverEligible(coverUrl: String, source: Source?): Boolean {
+        return try {
+            isOrdinaryCover(coverUrl, source)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isOrdinaryCover(coverUrl: String, source: Source?): Boolean {
         if (source == null || source !is HttpSource) return false
         if (source is LoginSource) return false
 
@@ -176,16 +186,10 @@ object RatedCoverUrlBuilder {
         }
 
         // Refuse if the source has cookies for this cover URL or its base URL
-        val client = runCatching { source.client }.getOrNull() ?: return false
-        if (runCatching { client.cookieJar.loadForRequest(parsed).isNotEmpty() }.getOrDefault(true)) {
-            return false
-        }
+        val client = source.client
+        if (client.cookieJar.loadForRequest(parsed).isNotEmpty()) return false
         val baseHttp = source.baseUrl.toHttpUrlOrNull()
-        if (baseHttp != null &&
-            runCatching { client.cookieJar.loadForRequest(baseHttp).isNotEmpty() }.getOrDefault(true)
-        ) {
-            return false
-        }
+        if (baseHttp != null && client.cookieJar.loadForRequest(baseHttp).isNotEmpty()) return false
 
         // Refuse if Byparr is active for the cover host or the source's base host
         val byparrInterceptors = client.interceptors.filterIsInstance<ByparrInterceptor>()

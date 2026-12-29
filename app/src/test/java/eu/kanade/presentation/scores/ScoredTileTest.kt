@@ -30,15 +30,19 @@ import eu.kanade.presentation.library.components.MangaComfortableGridItem
 import eu.kanade.presentation.library.components.MangaCompactGridItem
 import eu.kanade.presentation.library.components.MangaListItem
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
+import eu.kanade.tachiyomi.data.scores.CoverPicture
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
+import eu.kanade.tachiyomi.source.online.HttpSource
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -262,6 +266,143 @@ class ScoredTileTest {
         setGridTile()
         show(first)
         environment.askedCovers shouldHaveSize 1
+        showsRatedCover() shouldBe false
+        spoken() shouldBe ""
+    }
+
+    @Test
+    fun `a removed entry takes its cover along, also from what is remembered`() {
+        setGridTile()
+        show(first)
+        showsRatedCover() shouldBe true
+
+        val answer = environment.answer(first.url)
+        rule.runOnIdle { answer.value = ScoreEntry(ScoreStatus.NONE) }
+        rule.waitForIdle()
+        showsRatedCover() shouldBe false
+        spoken() shouldBe ""
+
+        // Neither when the title scrolls back while it is asked for again
+        show(null)
+        rule.runOnIdle { answer.value = null }
+        show(first)
+        showsRatedCover() shouldBe false
+        spoken() shouldBe ""
+    }
+
+    @Test
+    fun `a removed entry takes its scores out of a list`() {
+        setListTile(width = 800.dp)
+        show(first)
+        spoken() shouldBe "MyAnimeList 87 percent, AniList 86 percent"
+
+        val answer = environment.answer(first.url)
+        rule.runOnIdle { answer.value = ScoreEntry(ScoreStatus.NONE) }
+        rule.waitForIdle()
+        spoken() shouldBe ""
+
+        show(null)
+        rule.runOnIdle { answer.value = null }
+        show(first)
+        spoken() shouldBe ""
+    }
+
+    @Test
+    fun `new scores whose picture fails bring the source's cover back`() {
+        setGridTile()
+        show(first)
+        environment.ratedAnswer = RatedAnswer.FAILS
+        rule.runOnIdle { environment.answer(first.url).value = ScoreTestEnvironment.rated(1, version = "b") }
+        rule.waitForIdle()
+        environment.askedCovers shouldHaveSize 2
+        showsRatedCover() shouldBe false
+        spoken() shouldBe ""
+    }
+
+    @Test
+    fun `another entry removes the cover before its own is there`() {
+        setGridTile()
+        show(first)
+        environment.ratedAnswer = RatedAnswer.WAITS
+        rule.runOnIdle { environment.answer(first.url).value = ScoreTestEnvironment.rated(2) }
+        rule.waitForIdle()
+        showsRatedCover() shouldBe false
+        spoken() shouldBe ""
+
+        environment.letCoversThrough()
+        rule.waitForIdle()
+        showsRatedCover() shouldBe true
+    }
+
+    @Test
+    fun `a cover stays when only another size of it fails`() {
+        var width by mutableStateOf(160.dp)
+        setTile {
+            Box(Modifier.width(width)) {
+                MangaComfortableGridItem(
+                    coverData = it.asMangaCover(),
+                    title = it.title,
+                    onClick = {},
+                    onLongClick = {},
+                    usePanoramaCover = false,
+                    scoredTitle = it.scoredIn(ScorePlacement.BROWSE),
+                )
+            }
+        }
+        show(first)
+        environment.ratedAnswer = RatedAnswer.FAILS
+        rule.runOnIdle { width = 200.dp }
+        rule.waitForIdle()
+        environment.askedCovers shouldHaveSize 2
+        showsRatedCover() shouldBe true
+    }
+
+    @Test
+    fun `an expired cover in memory is shown and renewed`() {
+        environment.expiresAt = 60
+        setGridTile()
+        show(first)
+        show(null)
+        environment.now = 59
+        show(first)
+        environment.askedCovers shouldHaveSize 1
+
+        show(null)
+        environment.now = 60
+        environment.expiresAt = 120
+        environment.ratedAnswer = RatedAnswer.WAITS
+        show(first)
+        showsRatedCover() shouldBe true
+        environment.askedCovers shouldHaveSize 2
+
+        environment.letCoversThrough()
+        rule.waitForIdle()
+        show(null)
+        show(first)
+        environment.askedCovers shouldHaveSize 2
+    }
+
+    @Test
+    fun `an extension that throws gets the standard rated cover`() {
+        preferences.coverPicture.set(CoverPicture.SOURCE.id)
+        val source = mockk<HttpSource> { every { headers } throws IllegalStateException("not logged in") }
+        environment.getSource = { source }
+        setGridTile()
+        show(first)
+        showsRatedCover() shouldBe true
+
+        environment.getSource = { throw NoClassDefFoundError("Missing") }
+        show(second)
+        showsRatedCover() shouldBe true
+        environment.askedCovers.map { it.queryParameter("img") } shouldContainExactly listOf(null, null)
+    }
+
+    @Test
+    fun `an error while asking for scores leaves the source's cover`() {
+        environment.observeFailure = IllegalStateException("broken")
+        setGridTile()
+        show(first)
+        environment.askedTitles shouldHaveSize 1
         showsRatedCover() shouldBe false
         spoken() shouldBe ""
     }

@@ -21,6 +21,8 @@ import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.scores.RatedCoverFreshness
+import eu.kanade.tachiyomi.data.scores.RatedCoverInterceptor
 import eu.kanade.tachiyomi.data.scores.RatedCoverModel
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreOverride
@@ -28,9 +30,11 @@ import eu.kanade.tachiyomi.data.scores.ScoreRating
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import eu.kanade.tachiyomi.source.Source
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.rules.ExternalResource
@@ -80,6 +84,13 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
     val askedTitles = mutableListOf<String>()
     val askedCovers = mutableListOf<HttpUrl>()
     var ratedAnswer = RatedAnswer.LOADS
+    var getSource: (Long) -> Source? = { null }
+    var observeFailure: Throwable? = null
+
+    /** The time, and until when the server says that its covers are good. */
+    var now = 0L
+    var expiresAt = Long.MAX_VALUE
+    private val freshness = RatedCoverFreshness { now }
     private var gate = CompletableDeferred<Unit>()
     private val answers = mutableMapOf<String, MutableStateFlow<ScoreEntry?>>()
 
@@ -87,8 +98,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
         val file = context.getSharedPreferences("scores", Context.MODE_PRIVATE)
         file.edit(commit = true) { clear() }
         preferences = ScoresPreferences(AndroidPreferenceStore(context, file))
-        preferences.serverAddress.set("https://scores.example.org")
-        preferences.apiKey.set("key")
+        preferences.setServer("https://scores.example.org", "key")
         SingletonImageLoader.setUnsafe(imageLoader())
     }
 
@@ -97,11 +107,12 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
             preferences = preferences,
             observeScores = {
                 askedTitles += it.url
-                answer(it.url)
+                observeFailure?.let { failure -> flow<ScoreEntry?> { throw failure } } ?: answer(it.url)
             },
             getOverride = { overrides[it.url] },
-            getSource = { null },
+            getSource = { getSource(it) },
             hasCustomCover = { it.id in customCovers },
+            freshness = freshness,
             dispatcher = Dispatchers.Main.immediate,
         )
     }
@@ -117,6 +128,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
 
     private fun imageLoader() = ImageLoader.Builder(context)
         .components {
+            add(RatedCoverInterceptor(freshness))
             add(
                 Fetcher.Factory<MangaCover> { data, _, _ ->
                     Fetcher { ImageFetchResult(sourceCover(data.url.orEmpty()).asImage(), false, DataSource.MEMORY) }
@@ -129,6 +141,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
                         askedCovers += url
                         if (ratedAnswer == RatedAnswer.WAITS) gate.await()
                         check(ratedAnswer != RatedAnswer.FAILS) { "No answer" }
+                        freshness.loaded(data.ratedUrl, expiresAt)
                         ImageFetchResult(ratedCover(context, url).asImage(), false, DataSource.NETWORK)
                     }
                 },

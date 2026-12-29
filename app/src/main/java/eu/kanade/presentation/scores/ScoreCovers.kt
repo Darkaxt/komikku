@@ -5,6 +5,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.tachiyomi.data.scores.ChipPosition
 import eu.kanade.tachiyomi.data.scores.CoverPicture
+import eu.kanade.tachiyomi.data.scores.RatedCoverFreshness
 import eu.kanade.tachiyomi.data.scores.RatedCoverUrlBuilder
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreKey
@@ -18,6 +19,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreTheme
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import eu.kanade.tachiyomi.source.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flow
@@ -35,6 +38,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.isLocal
@@ -106,6 +111,7 @@ class ScoreCovers internal constructor(
     private val getOverride: (ScoreKey) -> ScoreOverride?,
     private val getSource: (Long) -> Source?,
     private val hasCustomCover: (Manga) -> Boolean,
+    private val freshness: RatedCoverFreshness = RatedCoverFreshness.shared,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** Apart for lists, which also have scores for titles that keep their own cover. */
@@ -133,10 +139,9 @@ class ScoreCovers internal constructor(
         }
     }
 
-    private fun settingsChanges(): Flow<Any> = with(preferences) {
+    private fun settingsChanges(): Flow<Any?> = with(preferences) {
         merge(
-            serverAddress.changes(),
-            apiKey.changes(),
+            serverChanges(),
             enabled.changes(),
             showInBrowse.changes(),
             showInSearchAndFeeds.changes(),
@@ -151,7 +156,7 @@ class ScoreCovers internal constructor(
     private fun currentSettings(): ScoreDisplaySettings? {
         if (!preferences.isActive()) return null
         return ScoreDisplaySettings(
-            address = preferences.serverAddress.get(),
+            address = preferences.server()?.address ?: return null,
             placements = ScorePlacement.entries.filterTo(HashSet()) { preferences.isEnabledFor(it) },
             sites = preferences.getEnabledSites(),
             theme = preferences.getTheme(),
@@ -166,6 +171,7 @@ class ScoreCovers internal constructor(
 
     /**
      * The entry of a title, null when it has none. While the title is asked for again, the entry that is known stays.
+     * One that no longer applies is forgotten everywhere.
      *
      * @param withPicture true where the rated cover replaces the source's: null for titles that keep their own cover
      */
@@ -177,19 +183,26 @@ class ScoreCovers internal constructor(
         val titleKey = title.titleKey(withPicture)
         observeScores(title.manga).collect { entry ->
             val override = getOverride(title.key)
-            if (entry != null) {
-                known[titleKey] = Known(entry, override)
-                emit(entry)
-            } else {
-                // The repository also says null while it asks again, for example once the author is known
-                val last = known[titleKey]
-                if (last == null || last.override != override) {
-                    known.remove(titleKey)
+            val last = known[titleKey]
+            when {
+                entry != null && entry.status != ScoreStatus.NONE -> {
+                    known[titleKey] = Known(entry, override)
+                    emit(entry)
+                }
+                // Nothing is known yet, for example when the title scrolls back
+                entry == null && last != null && last.override == override -> Unit
+                else -> {
+                    if (entry != null || last != null) known.removeAll { it.key == title.key }
                     emit(null)
                 }
             }
         }
     }
+        .catch { e ->
+            // Scores are never a reason to close the screen
+            logScoresError("Failed to observe the scores of a title", e)
+            emit(null)
+        }
         .distinctUntilChanged()
         .flowOn(dispatcher)
 
@@ -212,9 +225,22 @@ class ScoreCovers internal constructor(
             chipPosition = place.chips,
             preferences = preferences,
             sourceCoverUrl = title.manga.thumbnailUrl.takeIf { sendsSourceCover },
-            source = if (sendsSourceCover) getSource(title.manga.source) else null,
+            source = if (sendsSourceCover) sourceOf(title.manga) else null,
         )?.also { addresses[AddressKey(title.titleKey(), settings, place)] = Address(entry, it) }
     }
+
+    /** Null also when the source fails to load: its cover's address is then not sent. */
+    private fun sourceOf(manga: Manga): Source? = try {
+        getSource(manga.source)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        logScoresError("Failed to look up a source", e)
+        null
+    }
+
+    /** Whether the server gave the picture only for a time that is over. */
+    internal fun isExpired(ratedUrl: String): Boolean = freshness.isExpired(ratedUrl)
 
     /** The address [address] made last for the same question, without waiting. */
     internal fun recallAddress(
@@ -243,6 +269,11 @@ class ScoreCovers internal constructor(
     }
 }
 
+/** Without the message, which may contain an address. */
+internal fun Any.logScoresError(what: String, error: Throwable) {
+    logcat(LogPriority.WARN) { "$what: ${error.javaClass.simpleName}" }
+}
+
 /** Local titles have no scores. Titles whose cover address the user changed keep their cover. */
 internal fun Manga.mayHaveScores(withPicture: Boolean): Boolean =
     !isLocal() && (!withPicture || thumbnailUrl == ogThumbnailUrl)
@@ -261,8 +292,8 @@ private class RecentMap<K : Any, V : Any>(private val maxSize: Int = 500) {
         synchronized(map) { map[key] = value }
     }
 
-    fun remove(key: K) {
-        synchronized(map) { map.remove(key) }
+    fun removeAll(predicate: (K) -> Boolean) {
+        synchronized(map) { map.keys.removeAll(predicate) }
     }
 
     fun clear() = synchronized(map) { map.clear() }

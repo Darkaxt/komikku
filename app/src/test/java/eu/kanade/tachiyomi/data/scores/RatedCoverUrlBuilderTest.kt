@@ -4,12 +4,14 @@ import eu.kanade.tachiyomi.network.interceptor.ByparrInterceptor
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.source.online.LoginSource
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Headers
@@ -33,8 +35,7 @@ class RatedCoverUrlBuilderTest {
     @Test
     fun `builds rated cover url with 2 chips below 130dp and 3 chips from 130dp`() {
         val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
-            serverAddress.set("https://scores.example.com/")
-            apiKey.set("k")
+            setServer("https://scores.example.com/", "k")
         }
         val entry = ScoreEntry(
             status = ScoreStatus.MATCHED,
@@ -168,5 +169,33 @@ class RatedCoverUrlBuilderTest {
         val byparrClient = OkHttpClient.Builder().addInterceptor(byparrInterceptor).build()
         val byparrSource = cleanHttpSource(client = byparrClient)
         RatedCoverUrlBuilder.isSourceCoverEligible("https://covers.example.org/1.jpg", byparrSource) shouldBe false
+    }
+
+    @Test
+    fun `a source that fails to answer gets the standard picture`() {
+        val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+            setServer("https://scores.example.com/", "k")
+            coverPicture.set(CoverPicture.SOURCE.id)
+        }
+        fun url(source: HttpSource) = RatedCoverUrlBuilder.buildForId(
+            mangabakaId = 2060L,
+            preferences = prefs,
+            sourceCoverUrl = "https://covers.example.org/1.jpg",
+            source = source,
+        )
+        url(cleanHttpSource()).shouldNotBeNull() shouldContain "img="
+
+        val failures = listOf(IllegalStateException("not logged in"), NoClassDefFoundError("Missing"))
+        for (failure in failures) {
+            val sources = listOf(
+                cleanHttpSource().also { every { it.headers } throws failure },
+                cleanHttpSource().also { every { it.baseUrl } throws failure },
+                cleanHttpSource().also { every { it.client } throws failure },
+            )
+            for (source in sources) url(source).shouldNotBeNull() shouldNotContain "img="
+        }
+
+        val cancelled = cleanHttpSource().also { every { it.headers } throws CancellationException() }
+        shouldThrow<CancellationException> { url(cancelled) }
     }
 }

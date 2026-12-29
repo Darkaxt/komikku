@@ -55,6 +55,7 @@ import eu.kanade.tachiyomi.data.coil.TachiyomiImageDecoder
 import eu.kanade.tachiyomi.data.connections.discord.DiscordRPCService
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.scores.RatedCoverFetcher
+import eu.kanade.tachiyomi.data.scores.RatedCoverInterceptor
 import eu.kanade.tachiyomi.data.scores.RatedCoverKeyer
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.di.AppModule
@@ -280,6 +281,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 // KMK -->
                 add(RatedCoverKeyer())
                 add(RatedCoverFetcher.Factory())
+                add(RatedCoverInterceptor())
                 // KMK <--
             }
 
