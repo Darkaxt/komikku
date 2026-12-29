@@ -159,9 +159,20 @@ data class Episode(
     val release: String = "",
 )
 
-/** A part of a site's list: [start] is the position of the first of [episodes] among [total]. */
+/**
+ * A part of a site's list: [start] is the position of the first of [episodes] among [total], of one release when one was
+ * asked for. [releases]: those in the target language first, then by number of chapters; empty at most sites.
+ */
 @Immutable
-data class EpisodeWindow(val episodes: List<Episode>, val start: Int, val total: Int)
+data class EpisodeWindow(
+    val episodes: List<Episode>,
+    val start: Int,
+    val total: Int,
+    val releases: List<Release> = emptyList(),
+)
+
+@Immutable
+data class Release(val name: String, val count: Int)
 
 /** A comment's translation. The original is always at hand in [Comment]. */
 @Immutable
@@ -217,7 +228,12 @@ interface CommentsRepository {
     ): CommentPage
 
     /** Around the number [near], or from the position [start]. Null when the server or the site doesn't answer. */
-    suspend fun episodes(from: PickFrom, near: Double? = null, start: Int? = null): EpisodeWindow?
+    suspend fun episodes(
+        from: PickFrom,
+        near: Double? = null,
+        start: Int? = null,
+        release: String? = null,
+    ): EpisodeWindow?
 
     /** Remembered for this title and site; the following chapters are then found by their distance. */
     suspend fun pick(subject: CommentsSubject.Chapter, from: PickFrom, episode: Episode)
