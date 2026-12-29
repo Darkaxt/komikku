@@ -206,7 +206,7 @@ interface CommentsRepository {
     /** Asks for the sites and languages: when the settings page opens, and by itself before comments are first asked. */
     suspend fun refreshSites()
 
-    /** False while comments, the scores or this place are off, without a server, and for a server without the calls. */
+    /** False while comments or this place are off, without a server, and for a server without the calls. */
     fun isShown(place: CommentsPlace): Flow<Boolean>
 
     /**

@@ -23,8 +23,14 @@ class CommentsPreferences(
         CommentsTranslateMode.AUTO.id,
     )
     val targetLanguage: Preference<String> = preferenceStore.getString("comments_target_language", "")
-    val knownSites: Preference<String> = preferenceStore.getString("comments_known_sites", "")
-    val knownLanguages: Preference<String> = preferenceStore.getString("comments_known_languages", "")
+    val knownSites: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey("comments_known_sites"),
+        "",
+    )
+    val knownLanguages: Preference<String> = preferenceStore.getString(
+        Preference.appStateKey("comments_known_languages"),
+        "",
+    )
     val pickedEpisodes: Preference<String> = preferenceStore.getString("comments_picked_episodes", "")
 
     fun isEnabledFor(place: CommentsPlace): Boolean {
@@ -117,15 +123,19 @@ class CommentsPreferences(
     }
 
     /**
-     * Resolves the effective target language: explicit preference if set, otherwise the app's
-     * locale if the server translates into it, otherwise English ("en").
+     * Resolves the effective target language: explicit preference if set and supported by the server
+     * (or while the server's list is unknown), otherwise the app's locale if the server translates
+     * into it, otherwise English ("en"). Never modifies the stored setting.
      */
     fun resolveTargetLanguage(
         availableTo: List<String>,
         appLocale: Locale = Locale.getDefault(),
     ): String {
         val explicit = targetLanguage.get().trim()
-        if (explicit.isNotEmpty()) return explicit
+        if (explicit.isNotEmpty()) {
+            if (availableTo.isEmpty()) return explicit
+            availableTo.firstOrNull { it.equals(explicit, ignoreCase = true) }?.let { return it }
+        }
         if (availableTo.isEmpty()) return DEFAULT_LANGUAGE
 
         val tag = appLocale.toLanguageTag()

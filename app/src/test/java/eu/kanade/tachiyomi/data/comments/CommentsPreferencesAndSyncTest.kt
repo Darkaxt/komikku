@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.sync.filterRemotePreferencesForSync
 import eu.kanade.tachiyomi.data.sync.syncBackupOptions
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.mockk.mockk
 import kotlinx.coroutines.flow.first
@@ -52,6 +53,17 @@ class CommentsPreferencesAndSyncTest {
         withoutPrivate shouldContain prefs.translateMode.key()
         withoutPrivate shouldContain prefs.targetLanguage.key()
         withoutPrivate shouldContain prefs.pickedEpisodes.key()
+        withoutPrivate shouldNotContain prefs.knownSites.key()
+        withoutPrivate shouldNotContain prefs.knownLanguages.key()
+
+        // Changing knownSites changes nothing that is backed up
+        val before = creator.createApp(includePrivatePreferences = true)
+        prefs.setRememberedSites(
+            listOf(CommentSiteInfo("toons", "Toons", listOf("chapter"), true, listOf("best"), true)),
+        )
+        prefs.setRememberedLanguages(TranslationLanguages(listOf("en"), listOf("en", "fr")))
+        val after = creator.createApp(includePrivatePreferences = true)
+        after shouldBe before
 
         val remotePrefs = store.getAll().map { (k, v) ->
             BackupPreference(k, StringPreferenceValue(v.toString()))
@@ -111,6 +123,12 @@ class CommentsPreferencesAndSyncTest {
 
         prefs.targetLanguage.set("fr")
         prefs.resolveTargetLanguage(available, Locale.US) shouldBe "fr"
+
+        // Stored language not supported by current server falls back without changing stored value
+        prefs.targetLanguage.set("de")
+        prefs.resolveTargetLanguage(available, Locale.FRANCE) shouldBe "fr"
+        prefs.resolveTargetLanguage(available, Locale("pl", "PL")) shouldBe "en"
+        prefs.targetLanguage.get() shouldBe "de"
     }
 
     @Test
