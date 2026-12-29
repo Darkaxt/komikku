@@ -1,6 +1,7 @@
 package eu.kanade.presentation.scores
 
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
+import eu.kanade.tachiyomi.data.scores.ScoreKey
 import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
@@ -37,6 +38,12 @@ class TitlePageScoresController(
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /** What the page shows until [observeTitlePage] says more. Right from the start after [cachedTitlePageScore]. */
+    fun rememberedTitlePageScore(manga: Manga): ScoreEntry? {
+        if (!preferences.isEnabledFor(ScorePlacement.TITLE_PAGE)) return null
+        return repository.rememberedEntry(ScoreKey(manga.source, manga.url))
     }
 
     fun observeTitlePage(manga: Manga): Flow<ScoreEntry?> {

@@ -48,6 +48,10 @@ class ScoresDiskCache(
     private var storedFingerprint: String? = null
     private val entries = LinkedHashMap<String, CachedRecord>()
 
+    /** What [entries] has, for [peek]. Null until it is known to be of the right server. */
+    @Volatile
+    private var view: Map<String, ScoreEntry>? = null
+
     /**
      * Ensures the cache belongs to [normalizedAddress]. If the stored non-reversible
      * fingerprint differs, clears the cache and records the new fingerprint.
@@ -58,13 +62,21 @@ class ScoresDiskCache(
             ensureLoaded()
             if (storedFingerprint != null && storedFingerprint != fp) {
                 entries.clear()
+                view = null
                 storedFingerprint = fp
                 persist()
             } else if (storedFingerprint == null) {
                 storedFingerprint = fp
             }
+            if (view == null) view = entries.mapValues { it.value.entry }
         }
     }
+
+    /**
+     * The entry that [get] would find, for the main thread: without waiting, without reading the file, and without
+     * counting as a use.
+     */
+    fun peek(key: String): ScoreEntry? = view?.get(key)
 
     fun get(key: String): CachedRecord? = synchronized(lock) {
         ensureLoaded()
@@ -131,7 +143,7 @@ class ScoresDiskCache(
                 query = query?.toSnapshot(),
             )
             evictIfNeeded()
-            persist()
+            onChanged()
         }
     }
 
@@ -149,7 +161,7 @@ class ScoresDiskCache(
                 )
             }
             evictIfNeeded()
-            persist()
+            onChanged()
         }
     }
 
@@ -157,7 +169,7 @@ class ScoresDiskCache(
         synchronized(lock) {
             ensureLoaded()
             if (entries.remove(key) != null) {
-                persist()
+                onChanged()
             }
         }
     }
@@ -166,6 +178,7 @@ class ScoresDiskCache(
         synchronized(lock) {
             loaded = true
             entries.clear()
+            view = null
             storedFingerprint = null
             if (file.exists()) {
                 file.delete()
@@ -201,6 +214,11 @@ class ScoresDiskCache(
         for (k in toRemove) {
             entries.remove(k)
         }
+    }
+
+    private fun onChanged() {
+        if (view != null) view = entries.mapValues { it.value.entry }
+        persist()
     }
 
     private fun persist() {

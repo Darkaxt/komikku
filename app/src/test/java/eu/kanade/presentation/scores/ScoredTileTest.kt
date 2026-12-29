@@ -32,7 +32,6 @@ import eu.kanade.presentation.library.components.MangaListItem
 import eu.kanade.presentation.theme.TachiyomiPreviewTheme
 import eu.kanade.tachiyomi.data.scores.CoverPicture
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
-import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -226,7 +225,6 @@ class ScoredTileTest {
         show(first)
         show(null)
         environment.ratedAnswer = RatedAnswer.WAITS
-        environment.answer(first.url).value = null
         show(first)
         showsRatedCover() shouldBe true
         environment.askedCovers shouldHaveSize 1
@@ -244,20 +242,20 @@ class ScoredTileTest {
     }
 
     @Test
-    fun `asking again keeps the cover, a choice of the user removes it`() {
+    fun `a title of which nothing is known any more loses its cover at once`() {
         setGridTile()
         show(first)
         val answer = environment.answer(first.url)
-        rule.runOnIdle { answer.value = null }
-        rule.waitForIdle()
-        showsRatedCover() shouldBe true
-
-        rule.runOnIdle { answer.value = ScoreTestEnvironment.rated(1) }
-        rule.waitForIdle()
-        environment.overrides[first.url] = ScoreOverride.Suppress
-        rule.runOnIdle { answer.value = null }
-        rule.waitForIdle()
-        showsRatedCover() shouldBe false
+        // The repository says NONE after a choice of the user, null when nothing that applies is remembered
+        for (nothing in listOf(null, ScoreEntry(ScoreStatus.NONE))) {
+            rule.runOnIdle { answer.value = ScoreTestEnvironment.rated(1) }
+            rule.waitForIdle()
+            showsRatedCover() shouldBe true
+            rule.runOnIdle { answer.value = nothing }
+            rule.waitForIdle()
+            showsRatedCover() shouldBe false
+            spoken() shouldBe ""
+        }
     }
 
     @Test

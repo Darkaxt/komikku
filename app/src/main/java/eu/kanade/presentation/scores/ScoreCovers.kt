@@ -9,8 +9,6 @@ import eu.kanade.tachiyomi.data.scores.RatedCoverFreshness
 import eu.kanade.tachiyomi.data.scores.RatedCoverUrlBuilder
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreKey
-import eu.kanade.tachiyomi.data.scores.ScoreOverride
-import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScorePlacement
 import eu.kanade.tachiyomi.data.scores.ScoreRating
 import eu.kanade.tachiyomi.data.scores.ScoreSite
@@ -29,14 +27,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -102,26 +99,25 @@ internal fun ScoreEntry.ratingsOf(sites: List<ScoreSite>): List<ScoreRating> {
 }
 
 /**
- * What the tiles of all lists and grids share: the current settings, and what was last known about a title, so
- * that a tile that scrolls back shows its scores at once instead of the source's cover first.
+ * What the tiles of all lists and grids share: the current settings, and what a tile that scrolls back needs to show
+ * its scores at once instead of the source's cover first. The scores themselves are only remembered by the repository.
  */
 class ScoreCovers internal constructor(
     private val preferences: ScoresPreferences,
     private val observeScores: (Manga) -> Flow<ScoreEntry?>,
-    private val getOverride: (ScoreKey) -> ScoreOverride?,
+    private val recallScores: (ScoreKey) -> ScoreEntry?,
     private val getSource: (Long) -> Source?,
     private val hasCustomCover: (Manga) -> Boolean,
     private val serverRevision: () -> Flow<Long>,
     private val freshness: RatedCoverFreshness = RatedCoverFreshness.shared,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    /** Apart for lists, which also have scores for titles that keep their own cover. */
-    private data class TitleKey(val key: ScoreKey, val coverLastModified: Long, val withPicture: Boolean)
+    private data class TitleKey(val key: ScoreKey, val coverLastModified: Long)
     private data class AddressKey(val title: TitleKey, val settings: ScoreDisplaySettings, val place: CoverPlace)
-    private class Known(val entry: ScoreEntry, val override: ScoreOverride?)
     private class Address(val entry: ScoreEntry, val url: String)
 
-    private val known = RecentMap<TitleKey, Known>()
+    /** Titles that were found to have no cover of their own, which is too slow to look up for a first frame. */
+    private val withoutOwnCover = RecentMap<TitleKey, Unit>()
     private val addresses = RecentMap<AddressKey, Address>()
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -130,15 +126,8 @@ class ScoreCovers internal constructor(
     internal val settings: StateFlow<ScoreDisplaySettings?> = settingsChanges()
         .map { currentSettings() }
         .distinctUntilChanged()
-        .onEach { forgetAll() }
+        .onEach { addresses.clear() }
         .stateIn(scope, SharingStarted.Eagerly, currentSettings())
-
-    init {
-        // A link or "no scores" the user has just chosen
-        scope.launch {
-            preferences.overrides.changes().distinctUntilChanged().drop(1).collect { forgetAll() }
-        }
-    }
 
     private fun settingsChanges(): Flow<Any?> = with(preferences) {
         merge(
@@ -165,39 +154,20 @@ class ScoreCovers internal constructor(
         )
     }
 
-    private fun forgetAll() {
-        known.clear()
-        addresses.clear()
-    }
-
     /**
-     * The entry of a title, null when it has none. While the title is asked for again, the entry that is known stays.
-     * One that no longer applies is forgotten everywhere.
+     * The entry of a title, null when it has none or none is known.
      *
      * @param withPicture true where the rated cover replaces the source's: null for titles that keep their own cover
      */
     internal fun observe(title: ScoredTitle, withPicture: Boolean): Flow<ScoreEntry?> = flow {
-        if (!title.manga.mayHaveScores(withPicture) || (withPicture && hasCustomCover(title.manga))) {
+        val keepsItsCover = withPicture && hasCustomCover(title.manga)
+        if (keepsItsCover) withoutOwnCover.remove(title.titleKey())
+        if (keepsItsCover || !title.manga.mayHaveScores(withPicture)) {
             emit(null)
             return@flow
         }
-        val titleKey = title.titleKey(withPicture)
-        observeScores(title.manga).collect { entry ->
-            val override = getOverride(title.key)
-            val last = known[titleKey]
-            when {
-                entry != null && entry.status != ScoreStatus.NONE -> {
-                    known[titleKey] = Known(entry, override)
-                    emit(entry)
-                }
-                // Nothing is known yet, for example when the title scrolls back
-                entry == null && last != null && last.override == override -> Unit
-                else -> {
-                    if (entry != null || last != null) known.removeAll { it.key == title.key }
-                    emit(null)
-                }
-            }
-        }
+        if (withPicture) withoutOwnCover[title.titleKey()] = Unit
+        emitAll(observeScores(title.manga).map { it.unlessNone() })
     }
         .catch { e ->
             // Scores are never a reason to close the screen
@@ -207,9 +177,13 @@ class ScoreCovers internal constructor(
         .distinctUntilChanged()
         .flowOn(dispatcher)
 
-    /** What [observe] said last about this title, without waiting. */
-    internal fun recall(title: ScoredTitle, withPicture: Boolean): ScoreEntry? =
-        known[title.titleKey(withPicture)]?.entry
+    /** What [observe] will probably say first, without waiting. */
+    internal fun recall(title: ScoredTitle, withPicture: Boolean): ScoreEntry? {
+        if (withPicture && withoutOwnCover[title.titleKey()] == null) return null
+        return recallScores(title.key).unlessNone()
+    }
+
+    private fun ScoreEntry?.unlessNone(): ScoreEntry? = this?.takeIf { it.status != ScoreStatus.NONE }
 
     internal suspend fun address(
         title: ScoredTitle,
@@ -256,18 +230,16 @@ class ScoreCovers internal constructor(
         place: CoverPlace,
     ): String? = addresses[AddressKey(title.titleKey(), settings, place)]?.takeIf { it.entry == entry }?.url
 
-    private fun ScoredTitle.titleKey(withPicture: Boolean = true) =
-        TitleKey(key, manga.coverLastModified, withPicture)
+    private fun ScoredTitle.titleKey() = TitleKey(key, manga.coverLastModified)
 
     companion object {
         internal fun create(): ScoreCovers {
             val repository by lazy { Injekt.get<ScoresRepository>() }
-            val overrides by lazy { Injekt.get<ScoreOverridesStore>() }
             val sourceManager by lazy { Injekt.get<SourceManager>() }
             return ScoreCovers(
                 preferences = Injekt.get(),
                 observeScores = { repository.observe(it) },
-                getOverride = { overrides.get(it) },
+                recallScores = { repository.rememberedEntry(it) },
                 getSource = { sourceManager.get(it) },
                 hasCustomCover = { it.hasCustomCover() },
                 serverRevision = { repository.configurationFlow },
@@ -299,8 +271,8 @@ private class RecentMap<K : Any, V : Any>(private val maxSize: Int = 500) {
         synchronized(map) { map[key] = value }
     }
 
-    fun removeAll(predicate: (K) -> Boolean) {
-        synchronized(map) { map.keys.removeAll(predicate) }
+    fun remove(key: K) {
+        synchronized(map) { map.remove(key) }
     }
 
     fun clear() = synchronized(map) { map.clear() }

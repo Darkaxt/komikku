@@ -469,13 +469,8 @@ class MangaScreenModel(
             val needRefreshInfo = !manga.initialized
             val needRefreshChapter = chapters.isEmpty()
             // KMK -->
-            val initialScoreEntry = try {
-                scoresController.cachedTitlePageScore(manga)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
-            }
+            // The page then has them in its first frame
+            scoresController.cachedTitlePageScore(manga)
             // KMK <--
 
             // Show what we have earlier
@@ -488,9 +483,6 @@ class MangaScreenModel(
                     source = source,
                     isFromSource = isFromSource,
                     chapters = chapters,
-                    // KMK -->
-                    initialScoreEntry = initialScoreEntry,
-                    // KMK <--
                     // SY -->
                     availableScanlators = if (manga.source == MERGED_SOURCE_ID) {
                         getAvailableScanlators.awaitMerge(mangaId)
@@ -2067,7 +2059,6 @@ class MangaScreenModel(
              */
             val relatedMangaCollection: List<RelatedManga>? = null,
             val seedColor: Color? = manga.asMangaCover().vibrantCoverColor?.let { Color(it) },
-            val initialScoreEntry: ScoreEntry? = null,
             // KMK <--
         ) : State {
             // KMK -->

@@ -244,9 +244,10 @@ class ScoresRepositoryLifecycleTest {
         val first = next.scope.async { next.repository.cachedEntry(title) }
         next.scheduler.runCurrent()
         first.getCompleted() shouldBe null
+        next.repository.rememberedEntry(key) shouldBe null
         val page = next.open(title)
         next.advance(FakeScoresServer.TIMEOUT_MILLIS + 1_000L)
-        page.shown shouldBe ScoreEntry(ScoreStatus.NONE)
+        page.shown shouldBe null
 
         next.server.answer = ::knowsEverything
         next.advance(ScoresRepository.DEFAULT_INITIAL_BACKOFF_MILLIS)

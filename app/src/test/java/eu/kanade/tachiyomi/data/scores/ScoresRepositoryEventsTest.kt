@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.data.scores
 
+import eu.kanade.presentation.scores.RepositoryTile
+import eu.kanade.presentation.scores.coversOf
+import eu.kanade.presentation.scores.scoredIn
 import eu.kanade.tachiyomi.data.scores.ScoresReply.Companion.detail
 import eu.kanade.tachiyomi.data.scores.ScoresReply.Companion.entry
 import eu.kanade.tachiyomi.data.scores.ScoresReply.Companion.match
@@ -46,7 +49,7 @@ class ScoresRepositoryEventsTest {
     private class EventSequence(seed: Int, folder: File, private val server: FakeScoresServer) {
         private enum class Mood { GOOD, NONSENSE, NO_RATINGS, TIMEOUT, ERROR, WRONG_KEY }
         private class Asked(var answered: Mood? = null)
-        private class Visible(val manga: Manga, val screen: ScoresTestBed.Screen)
+        private class Visible(val manga: Manga, val shown: () -> ScoreEntry?, val close: () -> Unit)
 
         val log = mutableListOf<String>()
         private val random = Random(seed)
@@ -62,6 +65,8 @@ class ScoresRepositoryEventsTest {
         private val lastAsked = HashMap<String, Asked>()
 
         private val visible = mutableListOf<Visible>()
+        private val covers = coversOf(bed)
+        private val tiles = mutableListOf<RepositoryTile>()
         private val dialogs = mutableListOf<Pair<Manga, Job>>()
 
         /** Titles for which a dialog may still be asking. */
@@ -144,11 +149,11 @@ class ScoresRepositoryEventsTest {
         private fun event() {
             val id = random.nextLong(1, 4)
             val manga = manga(id, author = "Author".takeIf { random.nextBoolean() })
-            when (random.nextInt(26)) {
-                0, 1, 2 -> note("open $id by ${manga.author}") { visible += Visible(manga, bed.open(manga)) }
+            when (random.nextInt(30)) {
+                0, 1, 2 -> note("open $id by ${manga.author}") { open(manga) }
                 3 -> visible.randomOrNull(random)?.let {
                     note("close ${it.manga.id}") {
-                        it.screen.close()
+                        it.close()
                         visible -= it
                     }
                 }
@@ -205,8 +210,17 @@ class ScoresRepositoryEventsTest {
                         }
                     }
                 }
+                26, 27 -> note("tiles of $id") {
+                    tiles += listOf(true, false).map { RepositoryTile(bed, covers, manga, withPicture = it) }
+                }
+                28, 29 -> note("no tiles of $id") {
+                    tiles.filter { it.manga.id == id }.forEach { it.detach() }
+                    tiles.removeAll { it.manga.id == id }
+                }
             }
-            when (random.nextInt(8)) {
+            checkRecalled()
+            val wait = random.nextInt(8)
+            when (wait) {
                 0, 1 -> Unit
                 2, 3 -> scheduler.runCurrent()
                 4 -> pass(random.nextLong(60))
@@ -214,7 +228,39 @@ class ScoresRepositoryEventsTest {
                 6 -> pass(10_000L)
                 7 -> pass(if (random.nextInt(4) == 0) ScoresDiskCache.DEFAULT_TTL_MILLIS else 130_000L)
             }
+            checkRecalled()
+            if (wait > 1) checkTiles()
             if (repository.openOrderRecords == 0 && dialogs.none { (_, job) -> job.isActive }) fromDialog.clear()
+        }
+
+        private fun rememberedOf(manga: Manga) = bed.cache.get(keyOf(manga).serialize())?.entry
+
+        /** A tile that comes back now shows what the repository remembers, or nothing. */
+        private fun checkRecalled() = bed.uncounted {
+            for (manga in (1L..3L).map { manga(it) }) {
+                val title = manga.scoredIn(ScorePlacement.LIBRARY)!!
+                for (withPicture in listOf(true, false)) {
+                    val recalled = covers.recall(title, withPicture) ?: continue
+                    check(recalled == rememberedOf(manga)) {
+                        "a tile of ${manga.id} would begin with ${recalled.title}, not ${rememberedOf(manga)?.title}"
+                    }
+                }
+            }
+        }
+
+        /** The same for tiles that are there, once everybody has heard of what happened. */
+        private fun checkTiles() {
+            for (tile in tiles) {
+                val shown = tile.shown ?: continue
+                check(shown == rememberedOf(tile.manga)) {
+                    "a tile of ${tile.manga.id} shows ${shown.title}, not ${rememberedOf(tile.manga)?.title}"
+                }
+            }
+        }
+
+        private fun open(manga: Manga) {
+            val screen = bed.open(manga)
+            visible += Visible(manga, screen::shown) { screen.close() }
         }
 
         private fun note(what: String, action: () -> Unit) {
@@ -266,6 +312,8 @@ class ScoresRepositoryEventsTest {
             bed.advance(4 * ScoresRepository.DEFAULT_MAX_BACKOFF_MILLIS)
             bed.ignoreReads()
             bed.advance(4 * ScoresRepository.DEFAULT_MAX_BACKOFF_MILLIS)
+            checkRecalled()
+            checkTiles()
             verify()
             bed.scope.cancel()
         }
@@ -287,9 +335,10 @@ class ScoresRepositoryEventsTest {
                 val remembered = bed.cache.get(keyOf(manga(id)).serialize())?.entry?.title ?: continue
                 check(host == null || remembered.startsWith("$host/")) { "$remembered is still remembered" }
             }
-            for (title in visible) {
+            val all = visible + tiles.map { Visible(it.manga, it::shown, it::detach) }
+            for (title in all) {
                 val identity = identityOf(title.manga)
-                val shown = title.screen.shown
+                val shown = title.shown()
                 val name = "title ${title.manga.id}, which is $identity at $host,"
                 if (host == null || !preferences.enabled.get()) {
                     check(shown == null) { "$name shows $shown while off" }

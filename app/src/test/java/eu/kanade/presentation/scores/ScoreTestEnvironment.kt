@@ -25,7 +25,6 @@ import eu.kanade.tachiyomi.data.scores.RatedCoverFreshness
 import eu.kanade.tachiyomi.data.scores.RatedCoverInterceptor
 import eu.kanade.tachiyomi.data.scores.RatedCoverModel
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
-import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import eu.kanade.tachiyomi.data.scores.ScoreRating
 import eu.kanade.tachiyomi.data.scores.ScoreSite
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
@@ -79,7 +78,6 @@ internal enum class RatedAnswer { LOADS, WAITS, FAILS }
 /** A server and an image loader that answer from memory and remember what they were asked. */
 internal class ScoreTestEnvironment(private val context: Context = RuntimeEnvironment.getApplication()) {
     val preferences: ScoresPreferences
-    val overrides = mutableMapOf<String, ScoreOverride>()
     val customCovers = mutableSetOf<Long>()
     val askedTitles = mutableListOf<String>()
     val askedCovers = mutableListOf<HttpUrl>()
@@ -110,7 +108,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
                 askedTitles += it.url
                 observeFailure?.let { failure -> flow<ScoreEntry?> { throw failure } } ?: answer(it.url)
             },
-            getOverride = { overrides[it.url] },
+            recallScores = { answers[it.url]?.value },
             getSource = { getSource(it) },
             hasCustomCover = { it.id in customCovers },
             serverRevision = { serverRevision },
@@ -119,7 +117,7 @@ internal class ScoreTestEnvironment(private val context: Context = RuntimeEnviro
         )
     }
 
-    /** What the server says about a title, by default that it has scores on three sites. */
+    /** What the repository has about a title once it was asked, by default that it has scores on three sites. */
     fun answer(url: String) = answers.getOrPut(url) { MutableStateFlow(rated(url.filter(Char::isDigit).toLong())) }
 
     fun letCoversThrough() {

@@ -69,7 +69,7 @@ class ScoreCoversRepositoryTest {
         val covers = ScoreCovers(
             preferences = preferences,
             observeScores = repository::observe,
-            getOverride = overrides::get,
+            recallScores = repository::rememberedEntry,
             getSource = { null },
             hasCustomCover = { false },
             serverRevision = { repository.configurationFlow },

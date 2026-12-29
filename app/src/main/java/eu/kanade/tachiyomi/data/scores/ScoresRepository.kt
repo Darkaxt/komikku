@@ -157,9 +157,9 @@ class ScoresRepository(
 
     private val isActiveFlow: Flow<Boolean> = combine(
         preferences.enabled.changes(),
-        preferences.serverChanges(),
-    ) { enabled, server ->
-        enabled && server != null
+        configurationFlow,
+    ) { enabled, _ ->
+        enabled && connection.server != null
     }.distinctUntilChanged()
 
     init {
@@ -225,9 +225,8 @@ class ScoresRepository(
     private fun observeResolved(query: ScoreQuery): Flow<ScoreEntry?> {
         val cacheKey = query.key.serialize()
         if (query.suppressed) {
-            val none = ScoreEntry(status = ScoreStatus.NONE)
-            activeSlots[cacheKey]?.state?.value = none
-            return flowOf(none)
+            synchronized(writeLock) { forgetLocked(cacheKey) }
+            return flowOf(ScoreEntry(status = ScoreStatus.NONE))
         }
         return flow {
             val slot = activeSlots.compute(cacheKey) { _, existing ->
@@ -262,17 +261,7 @@ class ScoresRepository(
             val query = synchronized(writeLock) {
                 val best = slot.bestQuery() ?: return
                 if (!openCacheLocked()) return
-                val cached = diskCache.get(cacheKey)
-                if (cached == null) {
-                    if (slot.state.value?.status != ScoreStatus.NONE) slot.state.value = null
-                } else if (diskCache.isCompatibleWith(cached, best)) {
-                    slot.state.value = cached.entry
-                    if (diskCache.isSatisfiedBy(cached, best) && diskCache.isFresh(cached)) return
-                } else {
-                    // Takes no place in the order: the answer for the right entry may already be on its way
-                    diskCache.remove(cacheKey)
-                    slot.state.value = ScoreEntry(status = ScoreStatus.NONE)
-                }
+                if (showRememberedLocked(cacheKey, slot, best)) return
                 best
             }
             flights.enqueue(cacheKey, query)
@@ -281,6 +270,32 @@ class ScoresRepository(
         }
     }
 
+    /** Whether what is remembered is good enough not to ask for [query]. Null in the slot: nothing is known. */
+    private fun showRememberedLocked(cacheKey: String, slot: ObserverSlot, query: ScoreQuery): Boolean {
+        val cached = diskCache.get(cacheKey)
+        when {
+            cached == null -> if (slot.state.value?.status != ScoreStatus.NONE) slot.state.value = null
+            diskCache.isCompatibleWith(cached, query) -> {
+                slot.state.value = cached.entry
+                return diskCache.isSatisfiedBy(cached, query) && diskCache.isFresh(cached)
+            }
+            // Takes no place in the order: the answer for the right entry may already be on its way
+            else -> forgetLocked(cacheKey)
+        }
+        return false
+    }
+
+    private fun forgetLocked(cacheKey: String) {
+        diskCache.remove(cacheKey)
+        activeSlots[cacheKey]?.state?.value = ScoreEntry(status = ScoreStatus.NONE)
+    }
+
+    /**
+     * What is remembered about a title, for a first frame on the main thread. It may still be of another entry when
+     * the title changed while nobody observed it: [observe] and [cachedEntry] then forget it.
+     */
+    fun rememberedEntry(key: ScoreKey): ScoreEntry? = if (isActive()) diskCache.peek(key.serialize()) else null
+
     /**
      * Returns the cached [ScoreEntry] for [manga] off the main thread without starting a network call.
      * Used to populate the title page's initial state so remembered scores appear on the first frame.
@@ -288,13 +303,15 @@ class ScoresRepository(
     suspend fun cachedEntry(manga: Manga): ScoreEntry? = withContext(dispatcher) {
         if (!isActive()) return@withContext null
         val query = queryResolver.resolve(manga)
-        if (query.suppressed) return@withContext null
+        val cacheKey = query.key.serialize()
         synchronized(writeLock) {
             if (!openCacheLocked()) return@withContext null
-            val cached = diskCache.get(query.key.serialize()) ?: return@withContext null
-            if (!diskCache.isCompatibleWith(cached, query)) return@withContext null
-            cached.entry
+            val cached = diskCache.get(cacheKey) ?: return@withContext null
+            if (!query.suppressed && diskCache.isCompatibleWith(cached, query)) return@withContext cached.entry
+            forgetLocked(cacheKey)
         }
+        tellObservers(query)
+        null
     }
 
     sealed interface DialogLookupResult {
@@ -424,8 +441,7 @@ class ScoresRepository(
                     applyOverrideWrite()
                     synchronized(writeLock) {
                         order.overtakeAll(cacheKey)
-                        diskCache.remove(cacheKey)
-                        activeSlots[cacheKey]?.state?.value = ScoreEntry(status = ScoreStatus.NONE)
+                        forgetLocked(cacheKey)
                     }
                     // Observers only notice another choice, and the answer to their question is no longer accepted
                     catchUp(cacheKey)
@@ -485,8 +501,10 @@ class ScoresRepository(
             }
             if (new.server?.address != old.server?.address) {
                 val clearedValue = if (hasServer) ScoreEntry(status = ScoreStatus.NONE) else null
-                for (slot in activeSlots.values) {
+                for ((cacheKey, slot) in activeSlots) {
                     slot.state.value = clearedValue
+                    // This server may be the one from before
+                    if (hasServer) slot.bestQuery()?.let { showRememberedLocked(cacheKey, slot, it) }
                 }
             }
         }
@@ -560,8 +578,7 @@ class ScoresRepository(
     private fun invalidate(request: ScoreRequest) {
         synchronized(writeLock) {
             if (!claimLocked(request)) return
-            diskCache.remove(request.cacheKey)
-            activeSlots[request.cacheKey]?.state?.value = ScoreEntry(status = ScoreStatus.NONE)
+            forgetLocked(request.cacheKey)
         }
     }
 

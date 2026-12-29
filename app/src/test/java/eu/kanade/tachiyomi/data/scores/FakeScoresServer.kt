@@ -242,6 +242,13 @@ internal class ScoresTestBed(
         settings.beforeRead = {}
     }
 
+    /** For a look from outside, which is not to count as one of the reads. */
+    fun <T> uncounted(look: () -> T): T {
+        val beforeRead = settings.beforeRead
+        settings.beforeRead = {}
+        return look().also { settings.beforeRead = beforeRead }
+    }
+
     /** Collects like a screen does, until its job ends. */
     inner class Screen(flow: Flow<ScoreEntry?>) {
         var shown: ScoreEntry? = null

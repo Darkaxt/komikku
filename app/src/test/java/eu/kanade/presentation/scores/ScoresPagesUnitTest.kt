@@ -14,17 +14,23 @@ import eu.kanade.tachiyomi.data.scores.ScoreTheme
 import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresDiskCache
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import eu.kanade.tachiyomi.data.scores.ScoresReply.Companion.entry
+import eu.kanade.tachiyomi.data.scores.ScoresReply.Companion.match
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
+import eu.kanade.tachiyomi.data.scores.ScoresTestBed
+import eu.kanade.tachiyomi.data.scores.nameOf
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -143,6 +149,25 @@ class ScoresPagesUnitTest {
         } finally {
             server.close()
         }
+    }
+
+    @Test
+    fun `the title page begins with what is remembered now, not with what there was when it opened`() {
+        val bed = ScoresTestBed(TestCoroutineScheduler(), Files.createTempDirectory("scores-page").toFile())
+        val controller = TitlePageScoresController(bed.repository, bed.preferences)
+        val manga = ScoresTestBed.manga(1L)
+        bed.server.answer = { question -> match(question) { entry(1L, nameOf(it)) } }
+        bed.track(manga, 111L, malId = 222L)
+        val page = bed.open(manga)
+        bed.advance(1_000L)
+        page.close()
+        controller.rememberedTitlePageScore(manga)?.title shouldBe "tracker:111+mal:222"
+
+        bed.track(manga, null, malId = 222L)
+        val cached = bed.scope.async { controller.cachedTitlePageScore(manga) }
+        bed.scheduler.runCurrent()
+        cached.getCompleted() shouldBe null
+        controller.rememberedTitlePageScore(manga) shouldBe null
     }
 
     @Test
