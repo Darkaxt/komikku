@@ -51,6 +51,7 @@ internal data class ReplyList(
     val next: String? = null,
     val loading: Boolean = false,
     val failed: Boolean = false,
+    val startedAgain: Boolean = false,
 )
 
 @Immutable

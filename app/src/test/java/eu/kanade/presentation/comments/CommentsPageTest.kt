@@ -216,6 +216,30 @@ class CommentsPageTest {
     }
 
     @Test
+    fun `the preview keeps its height while sites are still open`() {
+        val repository = FakeCommentsRepository(done(group("reviews:7", listOf(comment("1")))))
+        rule.setContent {
+            MaterialTheme {
+                Column {
+                    TitleCommentsPreview(manga(), onOpen = {}, repository = repository)
+                    Text("Below")
+                }
+            }
+        }
+        rule.waitUntil(5_000) { has("Text of 1") }
+        rule.waitForIdle()
+        val top = rule.onNodeWithText("Below").getUnclippedBoundsInRoot().top
+
+        repository.comments.value = CommentsState(phase = CommentsState.Phase.PARTIAL)
+        rule.waitUntil(5_000) { !has("Text of 1") }
+        rule.waitForIdle()
+        rule.onNodeWithText("Below").getUnclippedBoundsInRoot().top shouldBe top
+
+        repository.comments.value = done()
+        rule.waitUntil(5_000) { rule.onNodeWithText("Below").getUnclippedBoundsInRoot().top == 0.dp }
+    }
+
+    @Test
     fun `the button asks nothing before it is seen and keeps its height`() {
         val repository = FakeCommentsRepository(CommentsState())
         var inView by mutableStateOf(false)

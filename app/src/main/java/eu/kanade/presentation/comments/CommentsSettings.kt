@@ -35,14 +35,9 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import androidx.compose.runtime.collectAsState as collectFlowAsState
 
-/**
- * The groups of the comments for the page "Scores and comments".
- *
- * @param scoresEnabled not used: the comments need the server of the scores, not their main switch
- */
-@Suppress("UNUSED_PARAMETER")
+/** The groups of the comments for the page "Scores and comments". */
 @Composable
-fun commentsSettingsGroups(scoresEnabled: Boolean): List<Preference.PreferenceGroup> {
+fun commentsSettingsGroups(): List<Preference.PreferenceGroup> {
     val preferences = remember { Injekt.get<CommentsPreferences>() }
     val repository = remember { Injekt.get<CommentsRepository>() }
     val enabled by preferences.enabled.collectAsState()
@@ -185,7 +180,7 @@ private fun creditGroup(sites: List<CommentSite>): Preference.PreferenceGroup {
         Preference.PreferenceItem.TextPreference(title, subtitle = url, onClick = { context.openInBrowser(url) })
 
     val models = persistentListOf<Preference.PreferenceItem<out Any, out Any>>(
-        link(stringResource(KMR.strings.comments_credit_hymt), "https://huggingface.co/tencent"),
+        link(stringResource(KMR.strings.comments_credit_hymt), "https://github.com/Tencent-Hunyuan/Hy-MT3"),
         link(stringResource(KMR.strings.comments_credit_firefox), "https://github.com/mozilla/translations"),
         link(stringResource(KMR.strings.comments_credit_mtran), "https://github.com/xxnuo/MTranServer"),
     )

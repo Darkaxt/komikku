@@ -22,12 +22,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,6 +53,7 @@ internal class CommentsScreenModel(
     val languages: StateFlow<TranslationLanguages> = repository.languages
 
     private var watching: Job? = null
+    private var refreshing: Job? = null
     private var preferredSite: String? = null
 
     /** Open questions for more comments, by [CommentGroup.ref] and then by the comment whose replies they are. */
@@ -57,6 +61,9 @@ internal class CommentsScreenModel(
 
     /** So that a comment scrolled back into view starts with its translation. */
     private val translations = mutableMapOf<String, Translation>()
+
+    /** [commentKey] of a comment the user wants translated, for one whose translation had ended with an error. */
+    private val translateAgain = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
     init {
         screenModelScope.launch {
@@ -76,7 +83,7 @@ internal class CommentsScreenModel(
     }
 
     private fun watch(subject: CommentsSubject) {
-        watching?.cancel()
+        refreshing?.cancel()
         forget { true }
         mutableState.update {
             it.copy(
@@ -88,6 +95,11 @@ internal class CommentsScreenModel(
                 view = CommentsView.COMMENTS,
             )
         }
+        collect(subject)
+    }
+
+    private fun collect(subject: CommentsSubject) {
+        watching?.cancel()
         watching = screenModelScope.launch {
             repository.observe(subject)
                 .flowOn(ioDispatcher)
@@ -123,11 +135,14 @@ internal class CommentsScreenModel(
         val subject = state.value.subject ?: return
         if (state.value.refreshing) return
         mutableState.update { it.copy(refreshing = true) }
-        screenModelScope.launch {
-            attempt { repository.refresh(subject) }
-            if (state.value.subject != subject) return@launch
-            forget { true }
-            mutableState.update { it.copy(refreshing = false, lists = emptyMap()) }
+        // After an error nobody would hear the answer
+        if (watching?.isActive != true) collect(subject)
+        refreshing = screenModelScope.launch {
+            val answered = attempt { repository.refresh(subject) } == true
+            if (answered) forget { true }
+            mutableState.update {
+                it.copy(refreshing = false, lists = if (answered) emptyMap() else it.lists)
+            }
         }
     }
 
@@ -150,7 +165,7 @@ internal class CommentsScreenModel(
         val group = state.value.group ?: return
         val list = state.value.listOf(group)
         if (list.loading || (list.failed && !again)) return
-        if (list.items.isEmpty() && list.failed) return askFirst(group)
+        if (list.failed && list.next == null) return askFirst(group)
         val next = list.next ?: return
         setList(group, list.copy(loading = true, failed = false))
         ask(group, parent = null, list.order, next) { page ->
@@ -166,13 +181,16 @@ internal class CommentsScreenModel(
         }
     }
 
-    /** Once by itself: a site that forgets every place would otherwise be asked without end. */
+    /**
+     * The place is gone, so it is never asked for again. Once by itself: a site that forgets every place would
+     * otherwise be asked without end.
+     */
     private fun startAgain(group: CommentGroup) {
         val list = state.value.listOf(group)
         if (list.startedAgain) {
-            setList(group, list.copy(loading = false, failed = true))
+            setList(group, list.copy(next = null, loading = false, failed = true))
         } else {
-            setList(group, list.copy(startedAgain = true))
+            setList(group, list.copy(next = null, startedAgain = true))
             askFirst(group)
         }
     }
@@ -221,11 +239,21 @@ internal class CommentsScreenModel(
                 is CommentPage.Loaded -> setReplies(
                     group,
                     parent,
-                    now.copy(items = now.items.plusNew(page.items), next = page.next, loading = false),
+                    now.copy(
+                        items = (if (before.next == null) emptyList<Comment>() else now.items).plusNew(page.items),
+                        next = page.next,
+                        loading = false,
+                    ),
                 )
                 CommentPage.StartAgain -> {
-                    setReplies(group, parent, now.copy(loading = false, failed = true))
-                    if (!state.value.listOf(group).startedAgain) startAgain(group)
+                    val anew = now.copy(next = null, loading = false, failed = true, startedAgain = true)
+                    setReplies(group, parent, anew)
+                    if (before.next == null) {
+                        // The comment itself is gone from the site's list
+                        if (!state.value.listOf(group).startedAgain) startAgain(group)
+                    } else if (!now.startedAgain) {
+                        askReplies(group, parent, anew)
+                    }
                 }
                 is CommentPage.Failed -> setReplies(group, parent, now.copy(loading = false, failed = true))
             }
@@ -259,12 +287,20 @@ internal class CommentsScreenModel(
     // region One comment
 
     fun translation(ref: String, comment: Comment): Flow<Translation> = repository.translation(ref, comment)
+        .retryWhen { _, _ ->
+            emit(Translation.Failed)
+            translateAgain.first { it == commentKey(ref, comment) }
+            true
+        }
         .flowOn(ioDispatcher)
         .onEach { translations[commentKey(ref, comment)] = it }
 
     fun lastTranslation(ref: String, comment: Comment): Translation? = translations[commentKey(ref, comment)]
 
-    fun translate(ref: String, comment: Comment, from: String? = null) = repository.translate(ref, comment, from)
+    fun translate(ref: String, comment: Comment, from: String? = null) {
+        repository.translate(ref, comment, from)
+        translateAgain.tryEmit(commentKey(ref, comment))
+    }
 
     fun uncover(ref: String, comment: Comment, number: Int) {
         val key = commentKey(ref, comment)

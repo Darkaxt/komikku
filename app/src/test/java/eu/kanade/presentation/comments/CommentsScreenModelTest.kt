@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.data.comments.CommentsSubject
 import eu.kanade.tachiyomi.data.comments.Episode
 import eu.kanade.tachiyomi.data.comments.EpisodeWindow
 import eu.kanade.tachiyomi.data.comments.Release
+import eu.kanade.tachiyomi.data.comments.Translation
 import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
@@ -98,6 +100,138 @@ class CommentsScreenModelTest {
         runCurrent()
         repository.pages.size shouldBe 3
         model.state.value.listOf(reviews).failed shouldBe true
+    }
+
+    @Test
+    fun `a place the site forgot is never asked for again`() = runTest {
+        val repository = FakeCommentsRepository(done(reviews))
+        repository.onPage = { _, cursor, _ ->
+            if (cursor == null) CommentPage.Failed(false) else CommentPage.StartAgain
+        }
+        val model = model(repository)
+        model.loadMore()
+        runCurrent()
+        model.state.value.listOf(reviews).failed shouldBe true
+        model.shown shouldContainExactly listOf("1", "2")
+
+        repository.onPage = { _, _, _ -> CommentPage.Loaded(listOf(comment("9")), null) }
+        model.loadMore(again = true)
+        runCurrent()
+        model.shown shouldContainExactly listOf("9")
+        repository.pages shouldContainExactly
+            listOf("reviews:7 best p2 null", "reviews:7 best null null", "reviews:7 best null null")
+    }
+
+    @Test
+    fun `a second forgotten place leads to the first page too`() = runTest {
+        val repository = FakeCommentsRepository(done(reviews))
+        repository.onPage = { _, cursor, _ ->
+            if (cursor == null) CommentPage.Loaded(listOf(comment("9")), "dead") else CommentPage.StartAgain
+        }
+        val model = model(repository)
+        repeat(2) {
+            model.loadMore()
+            runCurrent()
+        }
+        model.loadMore(again = true)
+        runCurrent()
+        repository.pages.last() shouldBe "reviews:7 best null null"
+        model.shown shouldContainExactly listOf("9")
+    }
+
+    @Test
+    fun `replies whose place is forgotten start anew`() = runTest {
+        val repository = FakeCommentsRepository(done(reviews))
+        repository.onPage = { _, _, _ -> CommentPage.Loaded(listOf(comment("old")), "r2") }
+        val model = model(repository)
+        val parent = reviews.items.first()
+        model.toggleReplies(parent)
+        runCurrent()
+
+        repository.onPage = { _, cursor, _ ->
+            if (cursor == null) CommentPage.Failed(false) else CommentPage.StartAgain
+        }
+        model.loadMoreReplies(parent)
+        runCurrent()
+        model.state.value.listOf(reviews).replies["1"]?.failed shouldBe true
+
+        repository.onPage = { _, _, _ -> CommentPage.Loaded(listOf(comment("new")), null) }
+        model.loadMoreReplies(parent)
+        runCurrent()
+        model.state.value.listOf(reviews).replies["1"]?.items?.map { it.id } shouldBe listOf("new")
+        repository.pages shouldContainExactly listOf(
+            "reviews:7 best null 1",
+            "reviews:7 best r2 1",
+            "reviews:7 best null 1",
+            "reviews:7 best null 1",
+        )
+        model.shown shouldContainExactly listOf("1", "2")
+    }
+
+    @Test
+    fun `try again works after the comments ended with an error`() = runTest {
+        val repository = FakeCommentsRepository(done(reviews))
+        repository.observeFailure = IllegalStateException("broken")
+        val model = model(repository)
+        model.state.value.comments.phase shouldBe CommentsState.Phase.UNREACHABLE
+
+        repository.observeFailure = null
+        model.refresh()
+        runCurrent()
+        model.shown shouldContainExactly listOf("1", "2")
+        repository.observed.size shouldBe 2
+        model.refresh()
+        runCurrent()
+        repository.observed.size shouldBe 2
+        repository.refreshes shouldBe 2
+    }
+
+    @Test
+    fun `only an answer of the server drops what was loaded`() = runTest {
+        val repository = FakeCommentsRepository(done(reviews))
+        repository.onPage = { _, _, parent ->
+            CommentPage.Loaded(listOf(comment(if (parent == null) "3" else "1-1")), null)
+        }
+        val model = model(repository)
+        model.loadMore()
+        model.toggleReplies(reviews.items.first())
+        runCurrent()
+
+        val answer = CompletableDeferred<Boolean>()
+        repository.onRefresh = { answer.await() }
+        model.refresh()
+        runCurrent()
+        model.state.value.refreshing shouldBe true
+        answer.complete(false)
+        runCurrent()
+        model.state.value.refreshing shouldBe false
+        model.shown shouldContainExactly listOf("1", "2", "3")
+        model.state.value.listOf(reviews).replies["1"]?.items?.map { it.id } shouldBe listOf("1-1")
+
+        repository.onRefresh = { true }
+        model.refresh()
+        runCurrent()
+        model.state.value.refreshing shouldBe false
+        model.shown shouldContainExactly listOf("1", "2")
+        model.state.value.listOf(reviews).replies.isEmpty() shouldBe true
+    }
+
+    @Test
+    fun `a translation that breaks says so and can be tried again`() = runTest {
+        val repository = FakeCommentsRepository(done(reviews))
+        repository.translationFailure = IllegalStateException("broken")
+        val model = model(repository)
+        val comment = reviews.items.first()
+        val seen = mutableListOf<Translation>()
+        backgroundScope.launch { model.translation(reviews.ref, comment).collect { seen += it } }
+        runCurrent()
+        seen shouldContainExactly listOf(Translation.Failed)
+
+        repository.translationFailure = null
+        repository.translationOf("1").value = Translation.Running
+        model.translate(reviews.ref, comment)
+        runCurrent()
+        seen shouldContainExactly listOf(Translation.Failed, Translation.Running)
     }
 
     @Test

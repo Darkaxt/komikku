@@ -39,6 +39,9 @@ internal class FakeCommentsRepository(first: CommentsState = CommentsState()) : 
     val translated = mutableListOf<String?>()
     val picks = mutableListOf<String>()
     var refreshes = 0
+    var onRefresh: suspend () -> Boolean = { true }
+    var observeFailure: Throwable? = null
+    var translationFailure: Throwable? = null
     var onPage: suspend (order: CommentOrder, cursor: String?, parent: String?) -> CommentPage =
         { _, _, _ -> CommentPage.Failed(false) }
     var onEpisodes: suspend (near: Double?, start: Int?, release: String?) -> EpisodeWindow? = { _, _, _ -> null }
@@ -50,10 +53,14 @@ internal class FakeCommentsRepository(first: CommentsState = CommentsState()) : 
 
     override fun isShown(place: CommentsPlace): Flow<Boolean> = shown
 
-    override fun observe(subject: CommentsSubject): Flow<CommentsState> = comments.onStart { observed += subject }
+    override fun observe(subject: CommentsSubject): Flow<CommentsState> = comments.onStart {
+        observed += subject
+        observeFailure?.let { throw it }
+    }
 
-    override suspend fun refresh(subject: CommentsSubject) {
+    override suspend fun refresh(subject: CommentsSubject): Boolean {
         refreshes++
+        return onRefresh()
     }
 
     override suspend fun page(
@@ -80,7 +87,8 @@ internal class FakeCommentsRepository(first: CommentsState = CommentsState()) : 
         picks += "${from.site} ${subject.chapter.id} removed"
     }
 
-    override fun translation(ref: String, comment: Comment): Flow<Translation> = translationOf(comment.id)
+    override fun translation(ref: String, comment: Comment): Flow<Translation> =
+        translationOf(comment.id).onStart { translationFailure?.let { throw it } }
 
     override fun translate(ref: String, comment: Comment, from: String?) {
         translated += from

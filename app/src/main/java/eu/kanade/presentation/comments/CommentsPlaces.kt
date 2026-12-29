@@ -74,8 +74,13 @@ fun TitleCommentsPreview(
         ?.run { firstOrNull { it.ref == ref } ?: firstOrNull() }
     LaunchedEffect(group?.ref) { if (group != null) ref = group.ref }
 
-    val waiting = isShown == null ||
-        (isShown == true && (comments == null || comments.phase == CommentsState.Phase.LOADING))
+    val waiting = isShown == null || (
+        isShown == true && (
+            comments == null ||
+                comments.phase == CommentsState.Phase.LOADING ||
+                comments.phase == CommentsState.Phase.PARTIAL
+            )
+        )
     when {
         group != null -> Preview(
             group = group,

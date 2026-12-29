@@ -215,8 +215,8 @@ interface CommentsRepository {
      */
     fun observe(subject: CommentsSubject): Flow<CommentsState>
 
-    /** For "Try again" and pulling down. */
-    suspend fun refresh(subject: CommentsSubject)
+    /** For "Try again" and pulling down. Returns when the question has ended: true when the server answered. */
+    suspend fun refresh(subject: CommentsSubject): Boolean
 
     /** The next page ([cursor]), the first page of another order (no [cursor]) or the replies to [parent]. */
     suspend fun page(
