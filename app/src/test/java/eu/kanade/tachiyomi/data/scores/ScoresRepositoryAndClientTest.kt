@@ -765,4 +765,40 @@ class ScoresRepositoryAndClientTest {
         pageJob.cancel()
         tileJob.cancel()
     }
+
+    @Test
+    fun `observer opened during rest started with no observers fetches once rest ends`(
+        @TempDir tempDir: File,
+    ) = runBlocking {
+        val server = startServer {
+            jsonResponse(
+                200,
+                """{"items":[{"ref":"0","status":"matched","id":321,"title":"AfterRest","ratings":[{"source":"anilist","value":88,"score":88}],"cover":"c321"}]}""",
+            )
+        }
+
+        val prefs = ScoresPreferences(InMemoryPreferenceStore()).apply {
+            serverAddress.set(server.url("/").toString())
+            apiKey.set("k")
+        }
+        val overrides = ScoreOverridesStore(prefs)
+        val repo = ScoresRepository(
+            preferences = prefs,
+            client = ScoresClient({ prefs.serverAddress.get() }, { prefs.apiKey.get() }),
+            diskCache = ScoresDiskCache(File(tempDir, "restwake.json")),
+            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
+            overrides = overrides,
+            batchWindowMillis = 15L,
+            initialBackoffMillis = 80L,
+            dispatcher = Dispatchers.IO,
+        )
+
+        // Failure occurs while nobody is observing
+        repo.recordCoverFailure(ScoresException("HTTP 503", httpCode = 503), System.currentTimeMillis())
+        repo.isBackingOff() shouldBe true
+
+        // Observer opens during the rest and must automatically receive the score once the rest ends
+        val entry = repo.observe(ScoreQuery(ScoreKey(1L, "/after"), "AfterRest")).first { it != null }
+        entry?.id shouldBe 321L
+    }
 }

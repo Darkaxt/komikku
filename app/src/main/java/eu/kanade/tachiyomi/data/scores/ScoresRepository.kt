@@ -441,8 +441,25 @@ class ScoresRepository(
         }
     }
 
+    private fun ensureBackoffWakeTimer() {
+        synchronized(backoffLock) {
+            val remaining = backoffUntilMillis - clock()
+            if (remaining <= 0L || activeSlots.isEmpty() || backoffWakeJob?.isActive == true) return
+            val generation = configGeneration.get()
+            backoffWakeJob = scope.launch {
+                delay(remaining)
+                if (configGeneration.get() == generation && !isBackingOff() && activeSlots.isNotEmpty()) {
+                    requeueActiveObservers()
+                }
+            }
+        }
+    }
+
     private suspend fun enqueue(cacheKey: String, query: ScoreQuery) {
-        if (isBackingOff()) return
+        if (isBackingOff()) {
+            ensureBackoffWakeTimer()
+            return
+        }
         queueMutex.withLock {
             if (inFlight[cacheKey] == query) return
             pending[cacheKey] = query
