@@ -13,15 +13,17 @@
       "chapter": {
         "name": "Chapter 2",
         "number": 2,
-        "picked": {
-          "site": "toons",
-          "series": "95",
-          "edition": "en",
-          "episode": "e1",
-          "number": 1,
-          "exact": false,
-          "unbroken": true
-        }
+        "picked": [
+          {
+            "site": "toons",
+            "series": "95",
+            "edition": "en",
+            "episode": "e1",
+            "number": 1,
+            "exact": false,
+            "unbroken": true
+          }
+        ]
       }
     }
   },

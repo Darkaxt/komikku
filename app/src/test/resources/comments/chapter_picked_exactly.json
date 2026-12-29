@@ -12,14 +12,16 @@
       "target": "en",
       "chapter": {
         "name": "Extra",
-        "picked": {
-          "site": "toons",
-          "series": "95",
-          "edition": "en",
-          "episode": "e2",
-          "exact": true,
-          "unbroken": false
-        }
+        "picked": [
+          {
+            "site": "toons",
+            "series": "95",
+            "edition": "en",
+            "episode": "e2",
+            "exact": true,
+            "unbroken": false
+          }
+        ]
       }
     }
   },
