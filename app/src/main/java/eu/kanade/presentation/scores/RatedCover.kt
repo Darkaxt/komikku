@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import eu.kanade.presentation.manga.components.CoverPlaceholderColor
+import eu.kanade.presentation.manga.components.RatioSwitchToPanorama
 import eu.kanade.tachiyomi.data.scores.ChipPosition
 import eu.kanade.tachiyomi.data.scores.ScoreRating
 import eu.kanade.tachiyomi.data.scores.ScoreSite
@@ -35,7 +36,9 @@ import tachiyomi.presentation.core.i18n.stringResource
  *
  * @param ratio width divided by height of the box
  * @param scale as the source's cover has it; with [ContentScale.Fit] the picture has the shape of the source's
- * @param waitForSourceShape true where the shape of the box follows the source's cover
+ * @param wide where the shape follows the source's cover, whether the box is the one for a wide cover. A source's
+ * cover that is in memory loads while the tile is being composed, after the tile chose its shape: the rated cover
+ * then waits until both agree, or it would be asked for twice.
  */
 @Composable
 internal fun BoxScope.RatedCover(
@@ -46,12 +49,14 @@ internal fun BoxScope.RatedCover(
     bgColor: Color?,
     shape: Shape = MaterialTheme.shapes.extraSmall,
     scale: ContentScale = ContentScale.Crop,
-    waitForSourceShape: Boolean = false,
+    wide: Boolean? = null,
 ) {
     if (tile == null) return
+    val sourceRatio = tile.sourceRatio
     val aspect = when {
-        waitForSourceShape && tile.sourceAspect == null -> null
-        scale == ContentScale.Fit -> tile.sourceAspect
+        wide == null -> ratio
+        sourceRatio == null || wide != (sourceRatio <= RatioSwitchToPanorama) -> null
+        scale == ContentScale.Fit -> 1 / sourceRatio
         else -> ratio
     }
     val context = LocalContext.current

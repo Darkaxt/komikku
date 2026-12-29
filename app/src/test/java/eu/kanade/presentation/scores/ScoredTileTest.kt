@@ -1,6 +1,7 @@
 package eu.kanade.presentation.scores
 
 import android.app.Application
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -11,11 +12,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.lifecycle.Lifecycle
+import com.github.takahirom.roborazzi.captureRoboImage
 import eu.kanade.presentation.library.components.MangaComfortableGridItem
 import eu.kanade.presentation.library.components.MangaCompactGridItem
 import eu.kanade.presentation.library.components.MangaListItem
@@ -49,6 +49,7 @@ import org.robolectric.annotation.GraphicsMode
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.asMangaCover
 import tachiyomi.source.local.LocalSource
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -113,7 +114,10 @@ class ScoredTileTest {
 
     /** The test pictures of the source are dark, the rated ones light. */
     private fun showsRatedCover(): Boolean {
-        val picture = rule.onNodeWithTag(TAG).captureToImage().asAndroidBitmap()
+        val file = File.createTempFile("tile", ".png")
+        rule.onNodeWithTag(TAG).captureRoboImage(file)
+        val picture = BitmapFactory.decodeFile(file.path)
+        file.delete()
         return Color.red(picture.getPixel(picture.width / 2, picture.width / 5)) > 128
     }
 

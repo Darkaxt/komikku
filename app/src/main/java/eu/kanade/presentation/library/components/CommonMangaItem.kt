@@ -339,7 +339,7 @@ fun MangaComfortableGridItem(
                             } else {
                                 ContentScale.Crop
                             },
-                            waitForSourceShape = usePanoramaCover,
+                            wide = coverIsWide.takeIf { usePanoramaCover },
                         )
                         // KMK <--
                     }

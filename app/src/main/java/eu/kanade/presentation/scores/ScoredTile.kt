@@ -51,8 +51,8 @@ class ScoredTile internal constructor(
     internal var picture by mutableStateOf<RatedPicture?>(null)
         private set
 
-    /** Width divided by height of the source's cover, once it has loaded. */
-    internal var sourceAspect by mutableStateOf<Float?>(null)
+    /** Height divided by width of the source's cover, as the tiles calculate it, once it has loaded. */
+    internal var sourceRatio by mutableStateOf<Float?>(null)
         private set
 
     internal val ratings: List<ScoreRating>
@@ -60,7 +60,7 @@ class ScoredTile internal constructor(
 
     fun onSourceCoverLoaded(state: AsyncImagePainter.State.Success) {
         val image = state.result.image
-        if (image.width > 0 && image.height > 0) sourceAspect = image.width.toFloat() / image.height
+        if (image.width > 0 && image.height > 0) sourceRatio = image.height.toFloat() / image.width
     }
 
     /** Called during layout. A picture that is still in memory is there for the same frame. */
