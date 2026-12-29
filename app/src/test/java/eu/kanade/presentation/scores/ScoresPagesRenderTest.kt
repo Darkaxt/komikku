@@ -37,7 +37,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.Navigator
 import com.github.takahirom.roborazzi.captureRoboImage
+import eu.kanade.presentation.comments.FakeCommentsRepository
+import eu.kanade.tachiyomi.data.comments.CommentsPreferences
+import eu.kanade.tachiyomi.data.comments.CommentsRepository
 import eu.kanade.tachiyomi.data.scores.CoverPicture
+import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
 import eu.kanade.tachiyomi.data.scores.ScoreEntry
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
@@ -59,6 +63,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.Call
 import okhttp3.EventListener
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -68,6 +73,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addFactory
+import uy.kohesive.injekt.api.get
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -77,7 +83,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Draws title page rows, dialog states, and real SettingsScoresScreen states into build/score-pictures. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = Application::class, sdk = [35], qualifiers = "w1000dp-h2400dp-xhdpi")
+@Config(application = Application::class, sdk = [35], qualifiers = "w1000dp-h3600dp-xhdpi")
 class ScoresPagesRenderTest {
 
     private val composeRule = createAndroidComposeRule<ComponentActivity>()
@@ -86,6 +92,15 @@ class ScoresPagesRenderTest {
     val rules: RuleChain = RuleChain.outerRule(ScoreTestSetup()).around(composeRule)
 
     private val outputDir = File("build/score-pictures")
+
+    /** The settings page has the groups of the comments too. */
+    @Before
+    fun setUpComments() {
+        val commentsPreferences = CommentsPreferences(InMemoryPreferenceStore())
+        val commentsRepository = FakeCommentsRepository()
+        Injekt.addFactory<CommentsPreferences> { commentsPreferences }
+        Injekt.addFactory<CommentsRepository> { commentsRepository }
+    }
 
     private val allSixRatings = listOf(
         ScoreRating("myanimelist", 8.7, 87, "https://myanimelist.net/manga/1"),
@@ -323,7 +338,7 @@ class ScoresPagesRenderTest {
             Injekt.addFactory<ScoresRepository> { repo }
 
             composeRule.setContent {
-                RenderWrapper(widthDp = 380, heightDp = 1900) {
+                RenderWrapper(widthDp = 380, heightDp = 3000) {
                     Box {
                         Navigator(SettingsScoresScreen)
                     }
@@ -386,7 +401,7 @@ class ScoresPagesRenderTest {
         Injekt.addFactory<ScoresPreferences> { prefs }
         Injekt.addFactory<ScoresRepository> { repo }
         composeRule.setContent {
-            RenderWrapper(widthDp = 380, heightDp = 1900) {
+            RenderWrapper(widthDp = 380, heightDp = 3000) {
                 Box {
                     Navigator(SettingsScoresScreen)
                 }
@@ -667,7 +682,7 @@ class ScoresPagesRenderTest {
         var dark by mutableStateOf(false)
         var fontScale by mutableStateOf(1f)
         var widthDp by mutableStateOf(380)
-        var heightDp by mutableStateOf(1900)
+        var heightDp by mutableStateOf(3000)
         var active by mutableStateOf(true)
 
         composeRule.setContent {
@@ -690,7 +705,7 @@ class ScoresPagesRenderTest {
             dark = false
             fontScale = 1f
             widthDp = 380
-            heightDp = 1900
+            heightDp = 3000
             prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
@@ -700,7 +715,7 @@ class ScoresPagesRenderTest {
             dark = false
             fontScale = 1f
             widthDp = 380
-            heightDp = 1900
+            heightDp = 3000
             prefs.setServer("https://scores.example.org", "")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
@@ -710,7 +725,7 @@ class ScoresPagesRenderTest {
             dark = false
             fontScale = 1f
             widthDp = 380
-            heightDp = 1900
+            heightDp = 3000
             prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(false)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
@@ -720,7 +735,7 @@ class ScoresPagesRenderTest {
             dark = false
             fontScale = 1f
             widthDp = 380
-            heightDp = 1900
+            heightDp = 3000
             prefs.setServer("", "")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
@@ -730,7 +745,7 @@ class ScoresPagesRenderTest {
             dark = false
             fontScale = 1f
             widthDp = 380
-            heightDp = 1900
+            heightDp = 3000
             prefs.setServer("http://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
@@ -740,7 +755,7 @@ class ScoresPagesRenderTest {
             dark = false
             fontScale = 1f
             widthDp = 380
-            heightDp = 1950
+            heightDp = 3050
             prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.SOURCE.id)
@@ -750,7 +765,7 @@ class ScoresPagesRenderTest {
             dark = false
             fontScale = 1.5f
             widthDp = 360
-            heightDp = 2300
+            heightDp = 3500
             prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
@@ -760,11 +775,26 @@ class ScoresPagesRenderTest {
             dark = true
             fontScale = 1f
             widthDp = 380
-            heightDp = 1900
+            heightDp = 3000
             prefs.setServer("https://scores.example.org", "key")
             prefs.enabled.set(true)
             prefs.coverPicture.set(CoverPicture.MANGABAKA.id)
         }
+
+        shoot("pages-settings-comments-only") {
+            dark = false
+            prefs.enabled.set(false)
+        }
+        shows("Show comments") shouldBe true
+        shows("Toons") shouldBe true
+        shows("Translate comments") shouldBe true
+
+        shoot("pages-settings-comments-off") {
+            Injekt.get<CommentsPreferences>().enabled.set(false)
+        }
+        shows("Show comments") shouldBe true
+        shows("Toons") shouldBe false
+        shows("Translate comments") shouldBe false
     }
 
     private companion object {
