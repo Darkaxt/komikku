@@ -59,7 +59,8 @@ class AutoTracker(
 
     /** Returns at once, and goes on when the screen is closed. Does nothing for a title that is not in the library. */
     fun linkInBackground(manga: Manga) {
-        if (!preferences.autoLinkTitles.get() || !waiting.add(manga.id)) return
+        // A visit in incognito mode doesn't count later either
+        if (!preferences.autoLinkTitles.get() || isIncognito(manga.source) || !waiting.add(manga.id)) return
         scope.launch {
             oneAtATime.withLock {
                 // Whoever calls from here on may know something new, such as that the title is in the library by now
