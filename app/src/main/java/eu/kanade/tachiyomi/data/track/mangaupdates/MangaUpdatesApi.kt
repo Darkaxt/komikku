@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.track.mangaupdates
 
 import eu.kanade.tachiyomi.data.database.models.Track
-import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates.Companion.READING_LIST
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates.Companion.WISH_LIST
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUContext
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUListItem
@@ -60,14 +59,14 @@ class MangaUpdatesApi(
         return listItem to rating
     }
 
-    suspend fun addSeriesToList(track: Track, hasReadChapters: Boolean) {
-        val status = if (hasReadChapters) READING_LIST else WISH_LIST
+    /** To the list that is the status of [track]. */
+    suspend fun addSeriesToList(track: Track) {
         val body = buildJsonArray {
             addJsonObject {
                 putJsonObject("series") {
                     put("id", track.remote_id)
                 }
-                put("list_id", status)
+                put("list_id", track.status)
             }
         }
         authClient.newCall(
@@ -79,10 +78,9 @@ class MangaUpdatesApi(
             .awaitSuccess()
             .let {
                 if (it.code == 200) {
-                    track.status = status
                     // KMK -->
                     // As mihonapp/mihon 5d37d5bea: nothing is read in a title on the wish list
-                    track.last_chapter_read = if (hasReadChapters) 1.0 else 0.0
+                    track.last_chapter_read = if (track.status != WISH_LIST) 1.0 else 0.0
                     // KMK <--
                 }
             }

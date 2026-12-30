@@ -1,9 +1,12 @@
 package eu.kanade.tachiyomi.data.track.auto
 
 import android.app.Application
+import eu.kanade.domain.track.interactor.AddTracks
+import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
+import eu.kanade.tachiyomi.data.track.NotInListException
 import eu.kanade.tachiyomi.data.track.anilist.Anilist
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
@@ -16,6 +19,9 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -32,6 +38,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.track.interactor.InsertTrack
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
@@ -44,6 +53,8 @@ class QuietTakeOverTest {
     private lateinit var previousInjekt: InjektScope
     private lateinit var service: Service
     private var isListed = true
+    private var whileListIsRead: () -> Unit = {}
+    private val insertTrack = mockk<InsertTrack>(relaxed = true)
 
     /** The bodies of all that would change something. */
     private val written = mutableListOf<String>()
@@ -81,7 +92,7 @@ class QuietTakeOverTest {
             create = { MyAnimeList(1L) },
             listed = """{"num_chapters":0,"my_list_status":{"is_rereading":false,"status":"on_hold",""" +
                 """"num_chapters_read":10,"score":8,"start_date":"2024-01-02"}}""",
-            unlisted = """{"num_chapters":0}""",
+            unlisted = """{"num_chapters":12}""",
             written = """{"is_rereading":false,"status":"plan_to_read","num_chapters_read":0,"score":0}""",
             hasEntryId = false,
         ),
@@ -103,7 +114,7 @@ class QuietTakeOverTest {
             val sent = Buffer().also { request.body?.writeTo(it) }.readUtf8()
             // AniList is also asked with a POST
             val isWrite = request.method != "GET" && !sent.contains("mediaList(")
-            if (isWrite) written += sent
+            if (isWrite) written += sent else whileListIsRead()
             val answer = when {
                 isWrite -> service.written
                 request.url.encodedPath == "/api/mangas/5" -> shikimoriManga
@@ -117,6 +128,8 @@ class QuietTakeOverTest {
         Injekt = InjektScope(DefaultRegistrar()).apply {
             addSingleton(TrackPreferences(TrackPreferenceStore()))
             addSingleton(networkHelper)
+            addSingleton(insertTrack)
+            addSingleton(mockk<GetHistory> { coEvery { await(any()) } returns emptyList() })
             addSingleton(
                 Json {
                     ignoreUnknownKeys = true
@@ -140,11 +153,24 @@ class QuietTakeOverTest {
         }
     }
 
-    /** With fewer chapters read here than there. */
-    private suspend fun BaseTracker.bindQuietly(hasReadChapters: Boolean = true): Track =
-        withContext(QuietTracking) { bind(entry(), hasReadChapters) }
+    /** With all twelve chapters read here since 2 January 2023, or none. */
+    private suspend fun BaseTracker.bindQuietly(hasReadChapters: Boolean = true): Track {
+        val entry = entry().apply {
+            total_chapters = 12L
+            if (hasReadChapters) {
+                last_chapter_read = 12.0
+                started_reading_date = 1_672_660_800_000L
+            }
+        }
+        return withContext(QuietTracking()) { bind(entry, hasReadChapters) }
+    }
 
-    private fun BaseTracker.entry() = TrackSearch.create(id).apply { remote_id = 5L }
+    private fun BaseTracker.entry() = TrackSearch.create(id).apply {
+        manga_id = 1L
+        remote_id = 5L
+        title = "Title"
+        tracking_url = ""
+    }
 
     @Test
     fun `without the user an entry of the account is taken over as it is and nothing is written`() = forEach { tracker ->
@@ -160,6 +186,114 @@ class QuietTakeOverTest {
         bound.private shouldBe tracker.supportsPrivateTracking
         written.shouldBeEmpty()
     }
+
+    @Test
+    fun `an entry without progress and dates is not given those from here`() = forEach(
+        services.map {
+            Service(
+                create = it.create,
+                listed = it.listed.replace("10", "0").replace("""{"year":2024,"month":1,"day":2}""", "{}")
+                    .replace(Regex(""","(startedAt|start_date)":"[^"]*""""), ""),
+                unlisted = it.unlisted,
+                written = it.written,
+            )
+        },
+    ) { tracker ->
+        val bound = tracker.bindQuietly()
+
+        bound.last_chapter_read shouldBe 0.0
+        bound.started_reading_date shouldBe 0L
+        written.shouldBeEmpty()
+    }
+
+    @Test
+    fun `a title that is not in the list is added once with all that is known here`() {
+        isListed = false
+        val expected = mapOf(
+            2L to listOf(
+                """"progress":12""",
+                """"status":"COMPLETED"""",
+                """"startedAt":{"year":2023,"month":1,"day":2}""",
+            ),
+            3L to listOf(""""progress":12""", """"status":"completed"""", """"startedAt":"2023-01-02T"""),
+            1L to listOf("num_chapters_read=12", "status=completed", "start_date=2023-01-02"),
+            4L to listOf(""""chapters":12""", """"status":"completed""""),
+        )
+        forEach { tracker ->
+            tracker.bindQuietly()
+
+            written shouldHaveSize 1
+            expected.getValue(tracker.id).forEach { written.single() shouldContain it }
+        }
+    }
+
+    @Test
+    fun `nothing is added or stored when the title is not wanted any more once the list is read`() {
+        val chapters = listOf(Chapter.create().copy(chapterNumber = 12.0, read = true))
+        val addTracks = AddTracks(
+            insertTrack = insertTrack,
+            syncChapterProgressWithTrack = mockk(),
+            getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns chapters },
+            trackerManager = mockk(),
+        )
+        var isWanted = true
+        whileListIsRead = { isWanted = false }
+        for (isInAccount in listOf(true, false)) {
+            isListed = isInAccount
+            forEach { tracker ->
+                isWanted = true
+                shouldThrow<IllegalStateException> {
+                    withContext(QuietTracking { isWanted }) { addTracks.bind(tracker, tracker.entry(), 1L) }
+                }
+                written.shouldBeEmpty()
+            }
+        }
+        coVerify(exactly = 0) { insertTrack.await(any()) }
+    }
+
+    @Test
+    fun `a date that is not known here is left as it is on AniList, unless the user clears it`() =
+        forEach(services.take(1)) { tracker ->
+            val bound = tracker.bindQuietly()
+            bound.started_reading_date = 0L
+
+            tracker.update(bound, true)
+            written.single() shouldNotContain """"startedAt":"""
+            written.single() shouldNotContain """"completedAt":"""
+
+            written.clear()
+            tracker.setRemoteStartDate(bound, 0L)
+            written.single() shouldContain """"startedAt":{"year":null"""
+            written.single() shouldNotContain """"completedAt":"""
+
+            written.clear()
+            tracker.setRemoteFinishDate(bound, 0L)
+            written.single() shouldContain """"completedAt":{"year":null"""
+            written.single() shouldNotContain """"startedAt":"""
+
+            written.clear()
+            tracker.setRemoteStartDate(bound, 1_672_660_800_000L)
+            written.single() shouldContain """"startedAt":{"year":2023"""
+        }
+
+    @Test
+    fun `a refresh never adds what the user deleted on the site`() {
+        isListed = false
+        forEach { tracker ->
+            shouldThrow<NotInListException> { tracker.refresh(tracker.entry()) }
+            written.shouldBeEmpty()
+        }
+    }
+
+    @Test
+    fun `AniList deletes the entry that it finds, when its id is not known here`() =
+        forEach(services.take(1)) { tracker ->
+            val link = tracker.entry().toDomainTrack(idRequired = false)!!.copy(id = 9L, libraryId = null)
+
+            (tracker as Anilist).delete(link)
+
+            written.single() shouldContain """"listId":77"""
+        }
 
     @Test
     fun `a private entry stays private when the progress is written later`() = forEach(services.take(2)) { tracker ->

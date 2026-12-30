@@ -7,16 +7,14 @@ import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
-import eu.kanade.tachiyomi.data.track.auto.QuietTracking
-import eu.kanade.tachiyomi.data.track.auto.isUnattended
 import eu.kanade.tachiyomi.data.track.auto.withTrackLock
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.lang.withIOContext
@@ -108,13 +106,7 @@ abstract class BaseTracker(
     }
 
     override suspend fun setRemoteLastChapterRead(track: Track, chapterNumber: Int): /* KMK --> */ Track /* KMK <-- */ {
-        // KMK -->
-        // An entry that was in the list already keeps its status, such as paused
-        val isQuiet = QuietTracking.isOn()
-        if (isQuiet) {
-            if (hasNotStartedReading(track.status)) track.status = getReadingStatus()
-        } else if (
-            // KMK <--
+        if (
             track.last_chapter_read == 0.0 &&
             track.last_chapter_read < chapterNumber &&
             track.status != getRereadingStatus()
@@ -122,15 +114,11 @@ abstract class BaseTracker(
             track.status = getReadingStatus()
         }
         track.last_chapter_read = chapterNumber.toDouble()
-        if (track.total_chapters != 0L && track.last_chapter_read.toLong() == track.total_chapters &&
-            // KMK -->
-            (!isQuiet || track.status == getReadingStatus())
-            // KMK <--
-        ) {
+        if (track.total_chapters != 0L && track.last_chapter_read.toLong() == track.total_chapters) {
             track.status = getCompletionStatus()
             track.finished_reading_date = System.currentTimeMillis()
         }
-        /* KMK --> */ withContext(EditedByUser.SCORE) { updateRemote(track) } /* KMK <-- */
+        updateRemote(track)
         // KMK -->
         return track
         // KMK <--
@@ -138,17 +126,17 @@ abstract class BaseTracker(
 
     override suspend fun setRemoteScore(track: Track, scoreString: String) {
         track.score = indexToScore(getScoreList().indexOf(scoreString))
-        /* KMK --> */ withContext(EditedByUser.START_DATE) { updateRemote(track) } /* KMK <-- */
+        /* KMK --> */ withContext(EditedByUser.SCORE) { updateRemote(track) } /* KMK <-- */
     }
 
     override suspend fun setRemoteStartDate(track: Track, epochMillis: Long) {
         track.started_reading_date = epochMillis
-        /* KMK --> */ withContext(EditedByUser.FINISH_DATE) { updateRemote(track) } /* KMK <-- */
+        /* KMK --> */ withContext(EditedByUser.START_DATE) { updateRemote(track) } /* KMK <-- */
     }
 
     override suspend fun setRemoteFinishDate(track: Track, epochMillis: Long) {
         track.finished_reading_date = epochMillis
-        updateRemote(track)
+        /* KMK --> */ withContext(EditedByUser.FINISH_DATE) { updateRemote(track) } /* KMK <-- */
     }
 
     override suspend fun setRemotePrivate(track: Track, private: Boolean) {
@@ -166,6 +154,15 @@ abstract class BaseTracker(
     }
     // SY <--
 
+    // KMK -->
+    /** The status for a title that is not in the user's list yet, by the progress it is added with. */
+    protected fun newStatus(track: Track, hasReadChapters: Boolean, notStarted: Long): Long = when {
+        !hasReadChapters -> notStarted
+        track.total_chapters > 0L && track.last_chapter_read.toLong() == track.total_chapters -> getCompletionStatus()
+        else -> getReadingStatus()
+    }
+    // KMK <--
+
     private suspend fun updateRemote(track: Track): Unit = withIOContext {
         try {
             update(track)
@@ -174,9 +171,6 @@ abstract class BaseTracker(
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to update remote track data id=$id" }
-            // KMK -->
-            if (isUnattended()) return@withIOContext
-            // KMK <--
             withUIContext { Injekt.get<Application>().toast(e.message) }
         }
     }

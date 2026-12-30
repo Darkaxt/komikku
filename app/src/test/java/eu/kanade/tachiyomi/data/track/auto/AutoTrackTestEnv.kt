@@ -87,9 +87,9 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
     val failingBinds = mutableSetOf<Long>()
     var beforeLookup: suspend (Long) -> Unit = {}
 
-    /** While the service is asked for the user's list, and while it is told the progress of the new link. */
+    /** While the service is asked for the user's list, and while the entry is added to it. */
     var readingList: suspend () -> Unit = {}
-    var sendingProgress: suspend () -> Unit = {}
+    var adding: suspend () -> Unit = {}
 
     val removals = AutoTrackRemovals(preferences) { id -> manga.takeIf { it.id == id } }
     var loggedIn = listOf(ANILIST, MAL, MANGAUPDATES, KITSU, SHIKIMORI, BANGUMI)
@@ -100,11 +100,10 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
         coEvery { bind(any(), any(), any()) } coAnswers {
             if (!QuietTracking.isOn()) wasQuiet = false
             if (firstArg<Tracker>().id in failingBinds) error("HTTP error 500")
-            val link = { link(firstArg<Tracker>().id, secondArg<TrackSearch>().remote_id, thirdArg()) }
             readingList()
-            link()
-            sendingProgress()
-            link()
+            QuietTracking.checkStillWanted()
+            adding()
+            link(firstArg<Tracker>().id, secondArg<TrackSearch>().remote_id, thirdArg())
         }
     }
 

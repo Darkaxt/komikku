@@ -27,10 +27,21 @@ class TrackChapter(
      * Fetches updated tracking data from all logged in trackers.
      * Then update chapter progress to all trackers.
      * This does not update local chapters' read status.
+     *
+     * @param onlyTrackId KMK: when the progress is only missing in this link
      */
-    suspend fun await(context: Context, mangaId: Long, chapterNumber: Double, setupJobOnFailure: Boolean = true) {
+    suspend fun await(
+        context: Context,
+        mangaId: Long,
+        chapterNumber: Double,
+        setupJobOnFailure: Boolean = true,
+        // KMK -->
+        onlyTrackId: Long? = null,
+        // KMK <--
+    ) {
         withNonCancellableContext {
             val tracks = getTracks.await(mangaId)
+                /* KMK --> */.filter { onlyTrackId == null || it.id == onlyTrackId } /* KMK <-- */
             if (tracks.isEmpty()) return@withNonCancellableContext
 
             tracks.mapNotNull { track ->

@@ -102,6 +102,9 @@ class MyAnimeList(id: Long) : BaseTracker(id, "MyAnimeList"), DeletableTracker {
 
     override suspend fun bind(track: Track, hasReadChapters: Boolean): Track {
         val remoteTrack = api.findListItem(track)
+        // KMK -->
+        QuietTracking.checkStillWanted()
+        // KMK <--
         return if (remoteTrack != null) {
             track.copyPersonalFrom(remoteTrack)
             track.remote_id = remoteTrack.remote_id
@@ -118,7 +121,7 @@ class MyAnimeList(id: Long) : BaseTracker(id, "MyAnimeList"), DeletableTracker {
             update(track)
         } else {
             // Set default fields if it's not found in the list
-            track.status = if (hasReadChapters) READING else PLAN_TO_READ
+            track.status = /* KMK --> */ newStatus(track, hasReadChapters, PLAN_TO_READ) /* KMK <-- */
             track.score = 0.0
             add(track)
         }

@@ -93,17 +93,41 @@ class MangaUpdates(id: Long) : BaseTracker(id, "MangaUpdates"), DeletableTracker
     override suspend fun bind(track: Track, hasReadChapters: Boolean): Track {
         return try {
             val (series, rating) = api.getSeriesListItem(track)
+            // KMK -->
+            QuietTracking.checkStillWanted()
+            // KMK <--
             track.copyFrom(series, rating)
         } catch (e: /* KMK --> */ HttpException /* KMK <-- */) {
             // KMK -->
             // Only this says that the title is not in the list
             if (e.code != 404) throw e
+            QuietTracking.checkStillWanted()
+            track.status = newStatus(track, hasReadChapters, WISH_LIST)
+            val progress = track.last_chapter_read
+            track.last_chapter_read = 0.0
             // KMK <--
             track.score = 0.0
-            api.addSeriesToList(track, hasReadChapters)
+            api.addSeriesToList(track)
+            // KMK -->
+            if (progress > track.last_chapter_read) sendFirstProgress(track, progress)
+            // KMK <--
             track
         }
     }
+
+    // KMK -->
+    /** The list takes no progress with a new title. When it fails, the title is in the list all the same. */
+    private suspend fun sendFirstProgress(track: Track, progress: Double) {
+        val added = track.last_chapter_read
+        track.last_chapter_read = progress
+        try {
+            api.updateSeriesListItem(track)
+        } catch (e: Exception) {
+            track.last_chapter_read = added
+            QuietTracking.current()?.unsentProgress = progress
+        }
+    }
+    // KMK <--
 
     override suspend fun search(query: String): List<TrackSearch> {
         return api.search(query)

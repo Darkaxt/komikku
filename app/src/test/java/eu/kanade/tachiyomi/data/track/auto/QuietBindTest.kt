@@ -1,9 +1,14 @@
 package eu.kanade.tachiyomi.data.track.auto
 
+import android.app.Application
 import android.net.Uri
+import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.model.toDomainTrack
+import eu.kanade.domain.track.service.DelayedTrackingUpdateJob
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.domain.track.store.DelayedTrackingStore
+import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
@@ -14,10 +19,14 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.mockkStatic
+import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -28,6 +37,11 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.track.interactor.GetTracks
+import tachiyomi.domain.track.interactor.InsertTrack
+import tachiyomi.domain.track.model.Track
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
@@ -38,6 +52,8 @@ import kotlin.coroutines.EmptyCoroutineContext
 class QuietBindTest {
     private lateinit var previousInjekt: InjektScope
     private var list = 200 to """{"list_id":2,"status":{"chapter":7}}"""
+    private var updateCode = 200
+    private val insertTrack = mockk<InsertTrack>(relaxed = true)
     private var rating = 200 to """{"rating":8.5}"""
 
     /** Method and path of all that would change something. */
@@ -51,7 +67,7 @@ class QuietBindTest {
             val request = chain.request()
             val path = request.url.encodedPath
             val (code, body) = when {
-                request.method != "GET" -> (200 to "{}").also {
+                request.method != "GET" -> ((if (path.endsWith("/update")) updateCode else 200) to "{}").also {
                     written += "${request.method} $path"
                     writtenTypes += request.body!!.contentType()!!.run { "$type/$subtype" }
                 }
@@ -65,6 +81,7 @@ class QuietBindTest {
         Injekt = InjektScope(DefaultRegistrar()).apply {
             addSingleton(TrackPreferences(TrackPreferenceStore()))
             addSingleton(networkHelper)
+            addSingleton(insertTrack)
             addSingleton(
                 Json {
                     ignoreUnknownKeys = true
@@ -79,9 +96,14 @@ class QuietBindTest {
         Injekt = previousInjekt
     }
 
-    private fun entry() = TrackSearch.create(7L).apply { remote_id = 5L }
+    private fun entry() = TrackSearch.create(7L).apply {
+        manga_id = 1L
+        remote_id = 5L
+        title = "Title"
+        tracking_url = ""
+    }
 
-    private suspend fun bindQuietly() = withContext(QuietTracking) { MangaUpdates(7L).bind(entry(), false) }
+    private suspend fun bindQuietly() = withContext(QuietTracking()) { MangaUpdates(7L).bind(entry(), false) }
 
     private suspend fun bindByHand() = withContext(EmptyCoroutineContext) { MangaUpdates(7L).bind(entry(), false) }
 
@@ -111,14 +133,8 @@ class QuietBindTest {
     fun `the first chapter read of a title that was added unread goes out`(): Unit = runBlocking {
         list = 404 to "{}"
         val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
-        val added = withContext(QuietTracking) {
-            tracker.bind(
-                entry().apply {
-                    title = "Title"
-                    tracking_url = ""
-                },
-                false,
-            )
+        val added = withContext(QuietTracking()) {
+            tracker.bind(entry(), false)
         }
         added.last_chapter_read shouldBe 0.0
         written.clear()
@@ -166,7 +182,7 @@ class QuietBindTest {
     }
 
     @Test
-    fun `a rating that can't be read is still there after the next progress`(): Unit = runBlocking {
+    fun `the rating is only written when the user changes it`(): Unit = runBlocking {
         val tracker = MangaUpdates(7L)
         val bound = bindQuietly()
 
@@ -176,7 +192,100 @@ class QuietBindTest {
 
         bound.last_chapter_read = 8.0
         tracker.update(bound, true)
-        written shouldContainExactly listOf("POST /v1/lists/series/update", "PUT /v1/series/5/rating")
+        // As it is after a restore, when the rating couldn't be read
+        bound.score = 0.0
+        tracker.update(bound, true)
+        tracker.setRemoteStatus(bound, MangaUpdates.ON_HOLD_LIST)
+        written shouldContainExactly List(3) { "POST /v1/lists/series/update" }
+
+        written.clear()
+        tracker.setRemoteScore(bound, "9.0")
+        tracker.setRemoteScore(bound, "-")
+        written shouldContainExactly listOf(
+            "POST /v1/lists/series/update",
+            "PUT /v1/series/5/rating",
+            "POST /v1/lists/series/update",
+            "DELETE /v1/series/5/rating",
+        )
+    }
+
+    @Test
+    fun `MangaUpdates gets the progress of a new title right after it, or later when that fails`(): Unit = runBlocking {
+        val store = mockk<DelayedTrackingStore>(relaxed = true)
+        val stored = mutableListOf<Track>()
+        coEvery { insertTrack.await(any()) } answers { stored += firstArg<Track>() }
+        Injekt.addSingleton(mockk<GetHistory> { coEvery { await(any()) } returns emptyList() })
+        Injekt.addSingleton(mockk<GetTracks> { coEvery { await(1L) } answers { stored.map { it.copy(id = 9L) } } })
+        Injekt.addSingleton(store)
+        Injekt.addSingleton(mockk<Application>())
+        val chapters = listOf(Chapter.create().copy(chapterNumber = 12.0, read = true))
+        val addTracks = AddTracks(
+            insertTrack = insertTrack,
+            syncChapterProgressWithTrack = mockk(),
+            getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns chapters },
+            trackerManager = mockk(),
+        )
+        val bothRequests = listOf("POST /v1/lists/series", "POST /v1/lists/series/update")
+        mockkObject(DelayedTrackingUpdateJob.Companion)
+        try {
+            every { DelayedTrackingUpdateJob.setupTask(any()) } returns Unit
+            list = 404 to "{}"
+
+            withContext(QuietTracking()) { addTracks.bind(MangaUpdates(7L), entry(), 1L) }
+            written shouldContainExactly bothRequests
+            stored.map { it.status to it.lastChapterRead } shouldBe listOf(MangaUpdates.READING_LIST to 12.0)
+            verify(exactly = 0) { store.add(any(), any()) }
+
+            written.clear()
+            stored.clear()
+            updateCode = 500
+            withContext(QuietTracking()) { addTracks.bind(MangaUpdates(7L), entry(), 1L) }
+            written shouldContainExactly bothRequests
+            stored.map { it.status to it.lastChapterRead } shouldBe listOf(MangaUpdates.READING_LIST to 1.0)
+            verify(exactly = 1) { store.add(9L, 12.0) }
+            verify(exactly = 1) { DelayedTrackingUpdateJob.setupTask(any()) }
+
+            // One that was there gets nothing, now or later
+            list = 200 to """{"list_id":0,"status":{"chapter":1}}"""
+            written.clear()
+            withContext(QuietTracking()) { addTracks.bind(MangaUpdates(7L), entry(), 1L) }
+            written.shouldBeEmpty()
+            verify(exactly = 1) { store.add(any(), any()) }
+        } finally {
+            unmockkObject(DelayedTrackingUpdateJob.Companion)
+        }
+    }
+
+    @Test
+    fun `MangaUpdates adds and takes over nothing when the title is not wanted after the list is read`(): Unit =
+        runBlocking {
+            for (answer in listOf(list, 404 to "{}")) {
+                list = answer
+                shouldThrow<IllegalStateException> {
+                    withContext(QuietTracking { false }) { MangaUpdates(7L).bind(entry(), true) }
+                }
+            }
+            written.shouldBeEmpty()
+        }
+
+    @Test
+    fun `progress that waits for one service doesn't go to the others of the title`(): Unit = runBlocking {
+        val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
+        val link = entry().toDomainTrack(idRequired = false)!!.copy(id = 1L, mangaId = 1L)
+        val other = mockk<Tracker> { every { isLoggedIn } returns true }
+
+        TrackChapter(
+            getTracks = mockk { coEvery { await(1L) } returns listOf(link, link.copy(id = 2L, trackerId = 2L)) },
+            trackerManager = mockk {
+                every { get(7L) } returns tracker
+                every { get(2L) } returns other
+            },
+            insertTrack = insertTrack,
+            delayedTrackingStore = mockk(relaxed = true),
+        ).await(mockk(), mangaId = 1L, chapterNumber = 12.0, setupJobOnFailure = false, onlyTrackId = 1L)
+
+        written shouldContainExactly listOf("POST /v1/lists/series/update")
+        coVerify(exactly = 0) { other.refresh(any()) }
     }
 
     @Test
@@ -193,7 +302,7 @@ class QuietBindTest {
             list = 200 to """{"data":[{"id":"1","attributes":{"status":"current","progress":3,"private":false}}]}"""
 
             shouldThrow<IllegalStateException> {
-                withContext(QuietTracking) { Kitsu(3L).bind(entry(), false) }
+                withContext(QuietTracking()) { Kitsu(3L).bind(entry(), false) }
             }.message shouldBe "Unreadable list entry"
 
             written.shouldBeEmpty()

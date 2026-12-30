@@ -14,7 +14,6 @@ import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.spyk
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -29,7 +28,6 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
-import java.io.IOException
 
 /** The real services in front of a fake network, and the real [AddTracks] between fake ones. */
 class TrackerByIdTest {
@@ -120,20 +118,10 @@ class TrackerByIdTest {
             trackerManager = mockk(),
         )
 
-        withContext(QuietTracking) { addTracks.bind(tracker, entry(), 1L) }
+        withContext(QuietTracking()) { addTracks.bind(tracker, entry(), 1L) }
 
         // By hand it reaches for the Application, to show a message
         shouldThrow<Exception> { addTracks.bind(tracker, entry(), 1L) }
-    }
-
-    @Test
-    fun `a service that doesn't take the progress says so by hand and nothing when quiet`(): Unit = runBlocking {
-        val tracker = spyk(MangaUpdates(7L))
-        coEvery { tracker.update(any(), any()) } throws IOException("offline")
-
-        withContext(QuietTracking) { tracker.setRemoteLastChapterRead(entry(), 3) }
-
-        shouldThrow<Throwable> { tracker.setRemoteLastChapterRead(entry(), 3) }
     }
 
     private fun entry() = TrackSearch.create(7L).apply {

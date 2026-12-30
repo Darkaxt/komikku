@@ -175,7 +175,14 @@ class MyAnimeListApi(
                     .parseAs<MALListItem>()
                     .let { item ->
                         track.total_chapters = item.numChapters
-                        item.myListStatus?.let { parseMangaItem(it, track) }
+                        // KMK -->
+                        // An entry without dates says nothing of them
+                        item.myListStatus?.let {
+                            track.started_reading_date = 0L
+                            track.finished_reading_date = 0L
+                            parseMangaItem(it, track)
+                        }
+                        // KMK <--
                     }
             }
         }

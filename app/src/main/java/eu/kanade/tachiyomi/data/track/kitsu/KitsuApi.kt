@@ -52,6 +52,9 @@ class KitsuApi(private val client: OkHttpClient, interceptor: KitsuInterceptor) 
                         put("status", track.toApiStatus())
                         put("progress", track.last_chapter_read.toInt())
                         put("private", track.private)
+                        // KMK -->
+                        KitsuDateHelper.convert(track.started_reading_date)?.let { put("startedAt", it) }
+                        // KMK <--
                     }
                     putJsonObject("relationships") {
                         putJsonObject("user") {

@@ -101,6 +101,9 @@ class Kitsu(id: Long) : BaseTracker(id, "Kitsu"), DeletableTracker {
 
     override suspend fun bind(track: Track, hasReadChapters: Boolean): Track {
         val remoteTrack = api.findLibManga(track, getUserId())
+        // KMK -->
+        QuietTracking.checkStillWanted()
+        // KMK <--
         return if (remoteTrack != null) {
             track.copyPersonalFrom(remoteTrack, /* KMK --> */ copyRemotePrivate = QuietTracking.isOn() /* KMK <-- */)
             track.remote_id = remoteTrack.remote_id
@@ -116,7 +119,7 @@ class Kitsu(id: Long) : BaseTracker(id, "Kitsu"), DeletableTracker {
 
             update(track)
         } else {
-            track.status = if (hasReadChapters) READING else PLAN_TO_READ
+            track.status = /* KMK --> */ newStatus(track, hasReadChapters, PLAN_TO_READ) /* KMK <-- */
             track.score = 0.0
             add(track)
         }

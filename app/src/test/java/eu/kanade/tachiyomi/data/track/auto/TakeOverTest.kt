@@ -10,6 +10,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -29,23 +30,22 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
-import java.io.IOException
 import java.util.Date
 import eu.kanade.tachiyomi.data.database.models.Track as DbTrack
 
-/** What the real [AddTracks] and tracker write to an entry, when three chapters are read here. */
+/** What the real [AddTracks] gives to a service, stores and writes, when three chapters are read here. */
 class TakeOverTest {
     private lateinit var previousInjekt: InjektScope
     private lateinit var addTracks: AddTracks
     private lateinit var removals: AutoTrackRemovals
     private val manga = ScoresTestBed.manga(1)
 
-    private var lastRead = 3.0
+    private var chapters = listOf(read(3.0))
 
     /** Makes the entry as it is in the account. */
     private var account: DbTrack.() -> Unit = {}
-    private var isOffline = false
     private var wasQuiet: Boolean? = null
+    private var given: Pair<Double, Long>? = null
     private val sent = mutableListOf<Track>()
     private val stored = mutableListOf<Track>()
 
@@ -53,10 +53,9 @@ class TakeOverTest {
         spyk(MangaUpdates(7L)).also { tracker ->
             coEvery { tracker.bind(any(), any()) } coAnswers {
                 wasQuiet = QuietTracking.isOn()
-                firstArg<DbTrack>().apply(account)
+                firstArg<DbTrack>().also { given = it.last_chapter_read to it.started_reading_date }.apply(account)
             }
             coEvery { tracker.update(any(), any()) } answers {
-                if (isOffline) throw IOException("offline")
                 firstArg<DbTrack>().also { sent += it.toDomainTrack(idRequired = false)!! }
             }
         }
@@ -71,9 +70,7 @@ class TakeOverTest {
             }
         }
         val getChapters = mockk<GetChaptersByMangaId> {
-            coEvery { await(any(), any()) } answers {
-                listOf(Chapter.create().copy(chapterNumber = lastRead, read = true))
-            }
+            coEvery { await(any(), any()) } answers { chapters }
         }
         val readOnce = mockk<History> { every { readAt } returns Date(1_000L) }
         val getHistory = mockk<GetHistory> { coEvery { await(any()) } returns listOf(readOnce) }
@@ -107,69 +104,59 @@ class TakeOverTest {
         tracking_url = ""
     }
 
-    private fun bindQuietly(status: Long, progress: Double, total: Long = 0L) = runBlocking {
-        sent.clear()
-        stored.clear()
-        account = {
-            this.status = status
-            last_chapter_read = progress
-            total_chapters = total
-            score = 0.0
-        }
-        withContext(QuietTracking) { addTracks.bind(tracker, entry(), 1L) }
-    }
+    private fun read(number: Double, isRead: Boolean = true) =
+        Chapter.create().copy(chapterNumber = number, read = isRead)
+
+    private fun bindQuietly() = runBlocking { withContext(QuietTracking()) { addTracks.bind(tracker, entry(), 1L) } }
 
     @Test
-    fun `an entry with as much read in the account is left as it is`() {
-        bindQuietly(MangaUpdates.ON_HOLD_LIST, progress = 10.0)
-        sent.shouldBeEmpty()
-        stored.map { it.status to it.lastChapterRead } shouldBe listOf(MangaUpdates.ON_HOLD_LIST to 10.0)
-
-        // The half chapter can't be sent
-        lastRead = 3.5
-        bindQuietly(MangaUpdates.READING_LIST, progress = 3.0)
-        sent.shouldBeEmpty()
-    }
-
-    @Test
-    fun `more that is read here raises the progress and only starts what was not started`() {
-        val statuses = mapOf(
-            MangaUpdates.ON_HOLD_LIST to MangaUpdates.ON_HOLD_LIST,
-            MangaUpdates.UNFINISHED_LIST to MangaUpdates.UNFINISHED_LIST,
-            MangaUpdates.COMPLETE_LIST to MangaUpdates.COMPLETE_LIST,
-            MangaUpdates.READING_LIST to MangaUpdates.READING_LIST,
-            MangaUpdates.WISH_LIST to MangaUpdates.READING_LIST,
+    fun `an entry that the account has is stored as it is, whatever is read here`() {
+        val statuses = listOf(
+            MangaUpdates.READING_LIST,
+            MangaUpdates.WISH_LIST,
+            MangaUpdates.COMPLETE_LIST,
+            MangaUpdates.UNFINISHED_LIST,
+            MangaUpdates.ON_HOLD_LIST,
         )
-        for ((before, after) in statuses) {
-            // Also nothing read there, which by hand means that it is being read from now on
-            for (progress in listOf(0.0, 1.0)) {
-                if (before == MangaUpdates.READING_LIST && progress == 0.0) continue
-                bindQuietly(before, progress, total = 10L)
-                withClue("$before at $progress") {
-                    sent.map { it.status to it.lastChapterRead } shouldBe listOf(after to 3.0)
-                    sent.single().startDate shouldBe 0L
-                    stored.last().status shouldBe after
+        for (inAccount in statuses) {
+            for (progress in listOf(0.0, 1.0, 10.0)) {
+                stored.clear()
+                account = {
+                    status = inAccount
+                    last_chapter_read = progress
+                    started_reading_date = 0L
+                    total_chapters = 3L
+                }
+
+                bindQuietly()
+
+                withClue("$inAccount at $progress") {
+                    sent.shouldBeEmpty()
+                    stored.map { Triple(it.status, it.lastChapterRead, it.startDate) } shouldBe
+                        listOf(Triple(inAccount, progress, 0L))
                 }
             }
         }
     }
 
     @Test
-    fun `the last chapter completes what is being read, not what is paused`() {
-        bindQuietly(MangaUpdates.READING_LIST, progress = 1.0, total = 3L)
-        sent.single().status shouldBe MangaUpdates.COMPLETE_LIST
+    fun `the service gets what is read here, for an entry that it has to add`() {
+        bindQuietly()
+        given shouldBe (3.0 to 1_000L)
 
-        bindQuietly(MangaUpdates.ON_HOLD_LIST, progress = 1.0, total = 3L)
-        sent.single().status shouldBe MangaUpdates.ON_HOLD_LIST
-        sent.single().finishDate shouldBe 0L
-    }
+        // The half chapter can't be sent, and the last one comes after a gap
+        chapters = listOf(read(1.0), read(2.5), read(3.0, isRead = false), read(4.0))
+        bindQuietly()
+        given shouldBe (2.0 to 1_000L)
 
-    @Test
-    fun `an entry that was just added gets the progress and the start date`() {
-        bindQuietly(MangaUpdates.READING_LIST, progress = 0.0)
+        chapters = listOf(read(1.0, isRead = false), read(2.0))
+        bindQuietly()
+        given shouldBe (0.0 to 1_000L)
 
-        sent.last().lastChapterRead shouldBe 3.0
-        sent.last().startDate shouldBe 1_000L
+        chapters = listOf(read(1.0, isRead = false))
+        bindQuietly()
+        given shouldBe (0.0 to 0L)
+        sent.shouldBeEmpty()
     }
 
     @Test
@@ -200,7 +187,7 @@ class TakeOverTest {
 
     @Test
     fun `an entry from the search goes out with the visibility the user chose`(): Unit = runBlocking {
-        lastRead = 12.0
+        chapters = listOf(read(12.0))
         account = { last_chapter_read = 10.0 }
 
         tracker.register(entry().apply { private = true }, 1L)
@@ -211,12 +198,10 @@ class TakeOverTest {
 
     @Test
     fun `the user is told when a link he asked for fails`(): Unit = runBlocking {
-        account = { last_chapter_read = 1.0 }
-        isOffline = true
+        account = { error("offline") }
 
         // It reaches for the Application, to show a message
         shouldThrow<Throwable> { tracker.registerAsItIs(entry(), 1L) }
-
-        withContext(QuietTracking) { tracker.register(entry(), 1L) }
+            .message shouldNotBe "offline"
     }
 }

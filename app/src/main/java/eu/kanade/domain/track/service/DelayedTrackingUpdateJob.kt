@@ -45,7 +45,16 @@ class DelayedTrackingUpdateJob(private val context: Context, workerParams: Worke
                     logcat(LogPriority.DEBUG) {
                         "Updating delayed track item: ${track.mangaId}, last chapter read: ${track.lastChapterRead}"
                     }
-                    trackChapter.await(context, track.mangaId, track.lastChapterRead, setupJobOnFailure = false)
+                    trackChapter.await(
+                        context,
+                        track.mangaId,
+                        track.lastChapterRead,
+                        setupJobOnFailure = false,
+                        // KMK -->
+                        // Another service may have the title with less read, by the user's choice
+                        onlyTrackId = track.id,
+                        // KMK <--
+                    )
                 }
         }
 

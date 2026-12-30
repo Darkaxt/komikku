@@ -183,6 +183,9 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
 
     override suspend fun bind(track: Track, hasReadChapters: Boolean): Track {
         val remoteTrack = api.findLibManga(track, getUsername().toInt())
+        // KMK -->
+        QuietTracking.checkStillWanted()
+        // KMK <--
         return if (remoteTrack != null) {
             track.copyPersonalFrom(remoteTrack, /* KMK --> */ copyRemotePrivate = QuietTracking.isOn() /* KMK <-- */)
             track.library_id = remoteTrack.library_id
@@ -199,7 +202,7 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
             update(track)
         } else {
             // Set default fields if it's not found in the list
-            track.status = if (hasReadChapters) READING else PLAN_TO_READ
+            track.status = /* KMK --> */ newStatus(track, hasReadChapters, PLAN_TO_READ) /* KMK <-- */
             track.score = 0.0
             add(track)
         }

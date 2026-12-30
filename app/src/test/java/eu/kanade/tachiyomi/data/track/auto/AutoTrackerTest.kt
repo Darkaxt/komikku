@@ -81,6 +81,7 @@ class AutoTrackerTest {
     @Test
     fun `an existing link stays, and only the others are looked up`() {
         bed.link(ANILIST, 999)
+        bed.idsOf = { ALL_IDS.replace("20", "999") }
 
         bed.open()
 
@@ -211,18 +212,25 @@ class AutoTrackerTest {
             "another entry by hand" to { it.link(MAL, 999) },
         )
         for ((name, change) in changes) {
-            val bed = AutoTrackTestBed(TestCoroutineScheduler(), File(folder, name).apply { mkdirs() })
-            bed.beforeLookup = {
-                change(bed)
-                delay(1)
-            }
+            for (isListRead in listOf(false, true)) {
+                val place = File(folder, "$name $isListRead").apply { mkdirs() }
+                val bed = AutoTrackTestBed(TestCoroutineScheduler(), place)
+                if (isListRead) {
+                    bed.readingList = { change(bed) }
+                } else {
+                    bed.beforeLookup = {
+                        change(bed)
+                        delay(1)
+                    }
+                }
 
-            bed.open()
+                bed.open()
 
-            withClue(name) {
-                // Nor are the other services asked
-                bed.lookups shouldContainExactly listOf("$ANILIST:20")
-                bed.links.filter { it.remoteId != 999L }.shouldBeEmpty()
+                withClue("$name, while the list is read: $isListRead") {
+                    // Nor are the other services asked
+                    bed.lookups shouldContainExactly listOf("$ANILIST:20")
+                    bed.links.filter { it.remoteId != 999L }.shouldBeEmpty()
+                }
             }
         }
     }
@@ -269,19 +277,28 @@ class AutoTrackerTest {
     }
 
     @Test
-    fun `a link that the user removes while its progress is sent stays removed`() {
-        val progressIsSent = CompletableDeferred<Unit>()
+    fun `an addition that has begun is completed, and then a removal counts`() {
+        val isAdded = CompletableDeferred<Unit>()
         bed.loggedIn = listOf(MANGAUPDATES)
-        bed.sendingProgress = { progressIsSent.await() }
+        bed.adding = {
+            bed.preferences.autoLinkTitles.set(false)
+            isAdded.await()
+        }
         bed.open()
-        bed.linked() shouldBe mapOf(MANGAUPDATES to 70L)
 
-        bed.scores.scope.launch { bed.removals.remove(bed.manga.id, MANGAUPDATES) { bed.links.clear() } }
+        var removed = emptyMap<Long, Long>()
+        bed.scores.scope.launch {
+            bed.removals.remove(bed.manga.id, MANGAUPDATES) {
+                removed = bed.linked()
+                bed.links.clear()
+            }
+        }
         bed.scores.advance(1)
-        progressIsSent.complete(Unit)
+        isAdded.complete(Unit)
         bed.scores.advance(1)
-        bed.linked().shouldBeEmpty()
+        removed shouldBe mapOf(MANGAUPDATES to 70L)
 
+        bed.preferences.autoLinkTitles.set(true)
         bed.open()
         bed.linked().shouldBeEmpty()
     }
@@ -312,6 +329,24 @@ class AutoTrackerTest {
         extensions.set(emptySet())
         bed.open()
         bed.linked() shouldBe ALL_LINKS
+    }
+
+    @Test
+    fun `a title opened in incognito mode is not linked after it, when it had to wait`() {
+        val other = ScoresTestBed.manga(2).copy(favorite = true)
+        val isFound = CompletableDeferred<Unit>()
+        bed.otherTitles = listOf(other)
+        bed.loggedIn = listOf(ANILIST)
+        bed.beforeLookup = { isFound.await() }
+        bed.open()
+
+        bed.isIncognito = { true }
+        bed.tracker.linkInBackground(other)
+        bed.isIncognito = { false }
+        isFound.complete(Unit)
+        bed.scores.advance(1_000)
+
+        bed.links.map { it.mangaId } shouldContainExactly listOf(bed.manga.id)
     }
 
     @Test
@@ -412,12 +447,46 @@ class AutoTrackerTest {
     }
 
     @Test
-    fun `an answer that contradicts the link to Shikimori gives none to MyAnimeList`() {
-        bed.link(SHIKIMORI, 999)
+    fun `an answer that contradicts any link there is links nothing, and is not asked for again`() {
+        for (service in ALL_LINKS.keys) {
+            val bed = AutoTrackTestBed(TestCoroutineScheduler(), File(folder, "$service").apply { mkdirs() })
+            bed.link(service, 999)
+
+            bed.open()
+            bed.open()
+
+            withClue(service) {
+                bed.linked() shouldBe mapOf(service to 999L)
+                bed.server.questions.size shouldBe 1
+            }
+        }
+    }
+
+    @Test
+    fun `an answer without the id of a link contradicts nothing`() {
+        bed.link(KITSU, 999)
+        bed.idsOf = { ""","ids":{"mangabaka":77,"anilist":20,"mal":10,"mangaupdates":70}""" }
 
         bed.open()
 
-        bed.linked() shouldBe ALL_LINKS - MAL + (SHIKIMORI to 999L)
+        bed.linked() shouldBe ALL_LINKS + (KITSU to 999L)
+    }
+
+    @Test
+    fun `against the user's own match only the contradicted service is left out`() {
+        val expected = mapOf(
+            ANILIST to ALL_LINKS + (ANILIST to 999L),
+            SHIKIMORI to ALL_LINKS - MAL + (SHIKIMORI to 999L),
+        )
+        for ((service, links) in expected) {
+            val bed = AutoTrackTestBed(TestCoroutineScheduler(), File(folder, "$service").apply { mkdirs() })
+            bed.scores.overrides.link(bed.manga.source, bed.manga.url, 5)
+            bed.link(service, 999)
+
+            bed.open()
+
+            withClue(service) { bed.linked() shouldBe links }
+        }
     }
 
     @Test

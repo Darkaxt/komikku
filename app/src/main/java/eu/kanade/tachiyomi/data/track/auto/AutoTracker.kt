@@ -178,13 +178,11 @@ class AutoTracker(
             else -> tracker.searchById(remoteId.toString())
         }
         entry != null && entry.remote_id == remoteId && withTrackLock(start.manga.id, tracker.id) {
-            val now = lookAgain(start, ids)
-            // The user may have been faster
-            if (now != null && mayLink(now, tracker)) {
-                entry.manga_id = now.manga.id
-                withContext(QuietTracking) { addTracks.bind(tracker, entry, now.manga.id) }
-            }
-            now != null
+            entry.manga_id = start.manga.id
+            // The user may be faster while the account is read
+            val quietly = QuietTracking { lookAgain(start, ids)?.let { mayLink(it, tracker) } == true }
+            withContext(quietly) { addTracks.bind(tracker, entry, start.manga.id) }
+            true
         }
     } catch (e: CancellationException) {
         throw e
@@ -228,10 +226,10 @@ class AutoTracker(
         )
 
     companion object {
+        private const val ANSWER_MILLIS = 24L * 60L * 60L * 1000L
+
         // Shikimori has MyAnimeList's ids
         private val MAL_IDS = setOf(ScoreQueryResolver.TRACKER_MAL, ScoreQueryResolver.TRACKER_SHIKIMORI)
-
-        private const val ANSWER_MILLIS = 24L * 60L * 60L * 1000L
 
         internal val LINKABLE = setOf(
             TrackerManager.ANILIST,
