@@ -139,6 +139,71 @@ class CommentsPicksTest {
     }
 
     @Test
+    fun `offered lists stay while their sites are asked again`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val comics = TOONS.replace("toons", "comics").replace("Toons", "Comics")
+        val offering = """{"site":"comics","state":"no_chapter","pick":{"series":"7","edition":"en"}}"""
+        var gate = CompletableDeferred(Unit)
+        var answer = """{"groups":[],"sites":[{"site":"toons","state":"empty"},$offering]}"""
+        val env = buildEnv(dispatcher, sourceBaseUrl = { null }) { _, path, _ ->
+            when (path) {
+                "/comments/sites" -> 200 to "[$TOONS,$comics]"
+                "/comments/languages" -> 200 to """{"from":["en"],"to":["en","fr"]}"""
+                else -> {
+                    gate.await()
+                    200 to answer
+                }
+            }
+        }
+        val picked = env.offer(subject)
+        val pick = picked.copy(site = "comics", series = "7")
+        env.repo.pick(subject, picked, episode)
+        val states = mutableListOf<CommentsState>()
+        val job = launch(dispatcher) { env.repo.observe(subject).collect { states += it } }
+        advanceUntilIdle()
+
+        fun CommentsState.offered() = sites.mapNotNull { it.pick } to sites.mapNotNull { it.picked }
+        states.last().offered() shouldBe (listOf(pick) to listOf(picked))
+
+        // The same question, then others that nothing is remembered for
+        val changes: List<() -> Unit> = listOf(
+            { launch(dispatcher) { env.repo.refresh(subject) } },
+            { env.commentsPrefs.sitesConfig.set("comics:1,toons:1") },
+            { env.commentsPrefs.targetLanguage.set("fr") },
+        )
+        for (change in changes) {
+            gate = CompletableDeferred()
+            states.clear()
+            change()
+            advanceUntilIdle()
+            states.none { it.phase == CommentsState.Phase.DONE } shouldBe true
+            states.map { it.offered() }.toSet() shouldBe setOf(listOf(pick) to listOf(picked))
+            gate.complete(Unit)
+            advanceUntilIdle()
+            states.last().phase shouldBe CommentsState.Phase.DONE
+            states.last().offered() shouldBe (listOf(pick) to listOf(picked))
+        }
+
+        // A site that is late has not answered
+        val whole = answer
+        answer = """{"groups":[],"sites":[{"site":"toons","state":"empty"},{"site":"comics","state":"pending"}]}"""
+        states.clear()
+        env.repo.refresh(subject) shouldBe true
+        states.map { it.offered() }.toSet() shouldBe setOf(listOf(pick) to listOf(picked))
+
+        // One that found the chapter has, and one that is switched off is gone at once
+        answer = whole.replace(offering, """{"site":"comics","state":"empty"}""")
+        env.repo.refresh(subject) shouldBe true
+        states.last().offered() shouldBe (emptyList<PickFrom>() to listOf(picked))
+        gate = CompletableDeferred()
+        states.clear()
+        env.commentsPrefs.sitesConfig.set("comics:1,toons:0")
+        advanceUntilIdle()
+        states.last().offered() shouldBe (emptyList<PickFrom>() to emptyList<PickFrom>())
+        job.cancel()
+    }
+
+    @Test
     fun `no more pages of a site that was switched off`() = runTest {
         val env = commentsEnv(StandardTestDispatcher(testScheduler)) { 200 to "{}" }
         val group = CommentGroup(

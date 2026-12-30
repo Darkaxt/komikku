@@ -221,6 +221,7 @@ class CommentsRepositoryImpl(
     override fun observe(subject: CommentsSubject): Flow<CommentsState> = flow {
         val key = subjectKeyOf(subject)
         val record = subjects.enter(key)
+        val offers = CommentsLastOffers()
         try {
             val settings = combine(
                 scoresPreferences.serverChanges(),
@@ -236,7 +237,7 @@ class CommentsRepositoryImpl(
                 record.refreshes,
                 wakeTick,
             ) { _, _, _, _, _ -> }
-            emitAll(combine(settings, ofSubject) { _, _ -> }.flatMapLatest { ask(subject, key, record) })
+            emitAll(combine(settings, ofSubject) { _, _ -> }.flatMapLatest { ask(subject, key, record, offers) })
         } finally {
             subjects.leave(key)
         }
@@ -408,6 +409,7 @@ class CommentsRepositoryImpl(
         subject: CommentsSubject,
         key: String,
         record: CommentsSubjects.Record,
+        offers: CommentsLastOffers,
     ): Flow<CommentsState> = flow {
         val refresh = record.refreshes.value
         while (true) {
@@ -421,7 +423,7 @@ class CommentsRepositoryImpl(
             askedTarget.value = request.target
 
             suspend fun show(state: CommentsState) {
-                emit(state.withPicks(request.chapter?.picked.orEmpty(), inquiry.match))
+                emit(offers.addTo(state, request.chapter?.picked.orEmpty(), inquiry.match, catalog::isOff))
                 if (isTerminalPhase(state.phase)) {
                     subjects.end(record, refresh, answered = state.phase == CommentsState.Phase.DONE)
                 }
