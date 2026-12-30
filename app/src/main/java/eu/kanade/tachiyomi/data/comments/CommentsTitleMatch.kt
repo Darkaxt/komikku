@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.comments
 
 import eu.kanade.tachiyomi.data.scores.MatchRequestItem
+import eu.kanade.tachiyomi.data.scores.ScoreIds
 import eu.kanade.tachiyomi.data.scores.ScoreServer
 import eu.kanade.tachiyomi.data.scores.ScoreStatus
 import eu.kanade.tachiyomi.data.scores.ScoresBackoff
@@ -12,8 +13,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 
-/** A title without ids that the user renamed: the server may know it by either name. */
-internal data class TitleNames(val original: String, val renamed: String, val author: String?)
+/**
+ * A title that the user renamed: the server may know it by either name. The [ids] belong to it, as they may lead to
+ * different entries, between which only the name decides.
+ */
+internal data class TitleNames(val original: String, val renamed: String, val author: String?, val ids: ScoreIds?)
 
 /**
  * Finds out which of two names the server knows, as the scores do: the original one, and only if that has no match
@@ -57,8 +61,8 @@ internal class CommentsTitleMatch(
         val answers = try {
             client.match(
                 listOf(
-                    MatchRequestItem(ORIGINAL, names.original, names.author),
-                    MatchRequestItem(RENAMED, names.renamed, names.author),
+                    MatchRequestItem(ORIGINAL, names.original, names.author, names.ids),
+                    MatchRequestItem(RENAMED, names.renamed, names.author, names.ids),
                 ),
                 server,
             )
@@ -77,7 +81,11 @@ internal class CommentsTitleMatch(
         return true
     }
 
-    private fun keyOf(names: TitleNames): String = "${names.original}\n${names.renamed}\n${names.author.orEmpty()}"
+    private fun keyOf(names: TitleNames): String {
+        val ids = names.ids?.let { listOf(it.anilist, it.mal, it.mangaupdates, it.kitsu) }.orEmpty()
+        return listOf(names.original, names.renamed, names.author.orEmpty(), ids.joinToString { it?.toString().orEmpty() })
+            .joinToString("\n")
+    }
 
     private companion object {
         const val ORIGINAL = "original"

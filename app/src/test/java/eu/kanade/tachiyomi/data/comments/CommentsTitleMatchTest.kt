@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.comments
 
+import eu.kanade.tachiyomi.data.track.TrackerManager
+import exh.metadata.metadata.MangaDexSearchMetadata
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
@@ -24,17 +26,20 @@ class CommentsTitleMatchTest {
     private var known = setOf("Silver Garden")
     private var isMatchDown = false
 
-    private fun renamedTo(name: String): Manga =
-        spyk(testManga(url = "/local/1", title = "scans_0815")) { every { title } returns name }
+    private fun renamedTo(name: String, url: String = "/local/1"): Manga =
+        spyk(testManga(url = url, title = "scans_0815")) { every { title } returns name }
 
     private fun TestScope.env(
         tracks: MutableStateFlow<List<Track>> = MutableStateFlow(emptyList()),
         online: MutableStateFlow<Boolean> = MutableStateFlow(true),
+        mangaDex: MangaDexSearchMetadata? = null,
+        sourceBaseUrl: String? = null,
     ) = buildEnv(
         StandardTestDispatcher(testScheduler),
         networkOnline = online,
         tracksFlow = tracks,
-        sourceBaseUrl = { null },
+        sourceBaseUrl = { sourceBaseUrl },
+        mangaDex = mangaDex,
     ) { _, path, body ->
         when (path) {
             "/comments/sites" -> 200 to "[$TOONS]"
@@ -106,19 +111,64 @@ class CommentsTitleMatchTest {
     }
 
     @Test
-    fun `no further question for a title with one name, with ids or with a correction`() = runTest {
+    fun `ids that lead to different entries leave the choice to the name, as for the scores`() = runTest {
+        val ids = """"ids":{"anilist":11,"mal":22}"""
+        val tracks = listOf(testTrack(TrackerManager.ANILIST, 11L), malTrack(22L))
+        val tracked = env(tracks = MutableStateFlow(tracks))
+        val fromSource = env(
+            mangaDex = MangaDexSearchMetadata().apply {
+                anilistId = "11"
+                myAnimeListId = "22"
+            },
+        )
+        for ((env, mode) in listOf(tracked to "linked", fromSource to "auto")) {
+            open(env, renamed).last().phase shouldBe CommentsState.Phase.DONE
+            env.matches().single().body.split(ids) shouldHaveSize 3
+            env.titlesAsked() shouldBe listOf("Silver Garden")
+            env.questions.single().body.contains(ids) shouldBe true
+            env.questions.single().body.contains(""""mode":"$mode"""") shouldBe true
+        }
+    }
+
+    @Test
+    fun `an id that is enough keeps the original name, and another id is another question`() = runTest {
+        known = setOf("scans_0815", "Silver Garden")
+        val tracks = MutableStateFlow(listOf(malTrack(5L)))
+        val env = env(tracks = tracks)
+        open(env, renamed)
+        open(env, renamed)
+        env.titlesAsked() shouldBe listOf("scans_0815")
+        env.matches() shouldHaveSize 1
+
+        known = setOf("Silver Garden")
+        tracks.value = listOf(malTrack(6L))
+        open(env, renamed)
+        env.titlesAsked() shouldBe listOf("scans_0815", "Silver Garden")
+        env.matches().last().body.contains(""""ids":{"mal":6}""") shouldBe true
+
+        // The first one's name is still remembered
+        tracks.value = listOf(malTrack(5L))
+        open(env, renamed).last().phase shouldBe CommentsState.Phase.DONE
+        env.matches() shouldHaveSize 2
+    }
+
+    @Test
+    fun `no further question for a title with one name or a correction by hand`() = runTest {
         val plain = env()
         open(plain, testManga(url = "/local/2")).last().phase shouldBe CommentsState.Phase.DONE
         plain.matches().shouldBeEmpty()
 
-        val tracked = env(tracks = MutableStateFlow(listOf(malTrack(5L))))
-        open(tracked, renamed).last().phase shouldBe CommentsState.Phase.DONE
-        tracked.matches().shouldBeEmpty()
-
-        val linked = env()
+        val linked = env(tracks = MutableStateFlow(listOf(malTrack(5L))))
         linked.overrides.link(renamed.source, renamed.url, 42L)
         open(linked, renamed).last().phase shouldBe CommentsState.Phase.DONE
         linked.matches().shouldBeEmpty()
+
+        val suppressed = env(MutableStateFlow(listOf(malTrack(5L))), sourceBaseUrl = "https://www.webtoons.com")
+        val onSite = renamedTo("Silver Garden", url = "/en/fantasy/tower/list?title_no=95")
+        suppressed.overrides.suppress(onSite.source, onSite.url)
+        open(suppressed, onSite).last().phase shouldBe CommentsState.Phase.DONE
+        suppressed.questions.single().body.contains(""""mode":"source_only"""") shouldBe true
+        suppressed.matches().shouldBeEmpty()
     }
 
     @Test

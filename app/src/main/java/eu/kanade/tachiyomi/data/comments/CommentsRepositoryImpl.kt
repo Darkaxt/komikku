@@ -370,7 +370,7 @@ class CommentsRepositoryImpl(
         val server: ScoreServer,
         val built: CommentsRequestBuilder.BuiltRequest,
         val match: String,
-        /** Null for a title with one name, or whose entry is known by ids. */
+        /** Null for a title with one name, or whose entry was set by hand. */
         val name: CommentsTitleMatch.Known?,
     ) {
         val isNameKnown = built.names == null || name != null

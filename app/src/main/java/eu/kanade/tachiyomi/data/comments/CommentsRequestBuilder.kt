@@ -41,9 +41,10 @@ internal class CommentsRequestBuilder(
             override is ScoreOverride.Link || !trackIds.isEmpty() -> CommentQueryMode.LINKED
             else -> CommentQueryMode.AUTO
         }
+        // As for the scores: by hand the entry is certain, but ids can lead to several, and then the name decides
         val names = query.fallbackTitle
-            ?.takeIf { mode == CommentQueryMode.AUTO && query.ids?.isEmpty() != false }
-            ?.let { TitleNames(original = query.title, renamed = it, author = query.author) }
+            ?.takeIf { mode != CommentQueryMode.SOURCE_ONLY && query.ids?.mangabaka == null }
+            ?.let { TitleNames(original = query.title, renamed = it, author = query.author, ids = query.ids) }
 
         val request = CommentsRequest(
             mode = mode,

@@ -6,6 +6,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
 import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
+import exh.metadata.metadata.MangaDexSearchMetadata
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestDispatcher
@@ -24,10 +25,12 @@ internal fun testManga(
     title: String = "Secret Tower",
 ): Manga = Manga.create().copy(id = id, source = 10L, url = url, ogTitle = title, ogAuthor = "Lee Writer")
 
-internal fun malTrack(remoteId: Long) = Track(
-    id = 1L,
+internal fun malTrack(remoteId: Long) = testTrack(ScoreQueryResolver.TRACKER_MAL, remoteId)
+
+internal fun testTrack(trackerId: Long, remoteId: Long) = Track(
+    id = trackerId,
     mangaId = 1L,
-    trackerId = ScoreQueryResolver.TRACKER_MAL,
+    trackerId = trackerId,
     remoteId = remoteId,
     libraryId = null,
     title = "",
@@ -103,6 +106,7 @@ internal fun buildEnv(
     tracksFlow: MutableStateFlow<List<Track>> = MutableStateFlow(emptyList()),
     sourceBaseUrl: (Long) -> String? = { "https://www.webtoons.com" },
     appLocale: () -> Locale = { Locale.ENGLISH },
+    mangaDex: MangaDexSearchMetadata? = null,
     handler: suspend (String, String, String) -> Pair<Int, String>,
 ): CommentsTestEnv {
     val clock = dispatcher.scheduler::currentTime
@@ -124,7 +128,7 @@ internal fun buildEnv(
     val resolver = ScoreQueryResolver(
         overrides = overrides,
         getTracks = { tracksFlow.value },
-        getMangaDexMetadata = { null },
+        getMangaDexMetadata = { mangaDex },
         trackChanges = { tracksFlow },
     )
     val repo = CommentsRepositoryImpl(
