@@ -4,10 +4,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -33,8 +37,10 @@ fun ChapterEndCommentsButton(chapter: ReaderChapter, inView: Boolean, end: Chapt
     val isShown by end.comments.isShown.collectAsState()
     if (!isShown) return
     key(chapter.chapter.id) {
-        val subject by produceState(initialValue = end.comments.remembered(chapter)) {
-            value = end.comments.subjectOf(chapter)
+        // Titles are equal whatever the user calls them
+        var subject by remember { mutableStateOf(end.comments.remembered(chapter), referentialEqualityPolicy()) }
+        LaunchedEffect(Unit) {
+            end.comments.subjectsOf(chapter).collect { subject = it }
         }
         subject?.let {
             ChapterCommentsButton(

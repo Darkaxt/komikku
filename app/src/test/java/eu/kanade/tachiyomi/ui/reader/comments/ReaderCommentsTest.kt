@@ -21,6 +21,7 @@ import eu.kanade.domain.connections.service.ConnectionsPreferences
 import eu.kanade.presentation.comments.comment
 import eu.kanade.presentation.comments.done
 import eu.kanade.presentation.comments.group
+import eu.kanade.presentation.comments.loadChapterPage
 import eu.kanade.presentation.scores.ScoreTestSetup
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.comments.CommentsPlace
@@ -45,13 +46,18 @@ import exh.source.EH_SOURCE_ID
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -67,7 +73,9 @@ import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addFactory
@@ -103,6 +111,11 @@ class ReaderCommentsTest(private val mode: Mode) {
     private lateinit var viewer: Viewer
 
     private val titles = listOf(11L, 12L).associateWith { Manga.create().copy(id = it, source = it, url = "/$it") }
+
+    /** Not a state flow, which would drop a title that differs only in the user's name for it. */
+    private val titlesNow = titles.mapValues { (_, title) ->
+        MutableSharedFlow<Manga>(1, onBufferOverflow = BufferOverflow.DROP_OLDEST).apply { tryEmit(title) }
+    }
     private var galleries = emptySet<Long>()
     private val titlesAsked = mutableListOf<Long>()
     private val stored = listOf(
@@ -137,8 +150,17 @@ class ReaderCommentsTest(private val mode: Mode) {
         val chapters = mockk<ChapterRepository> {
             coEvery { getChapterByMangaId(any(), any()) } answers { stored.filter { it.mangaId == firstArg<Long>() } }
         }
+        val getChapters = GetChaptersByMangaId(chapters)
+        val getManga = GetManga(
+            mockk<MangaRepository> {
+                coEvery { getMangaById(any()) } answers { titlesNow.getValue(firstArg()).replayCache.last() }
+                coEvery { getMangaByIdAsFlow(any()) } answers { titlesNow.getValue(firstArg()) }
+            },
+        )
+        Injekt.addFactory<GetChaptersByMangaId> { getChapters }
+        Injekt.addFactory<GetManga> { getManga }
         composeRule.runOnUiThread {
-            comments = ReaderComments(scope, ::titleOf, GetChaptersByMangaId(chapters), repository)
+            comments = ReaderComments(scope, ::titleOf, getChapters, getManga, repository)
             every { readerViewModel.comments } returns comments
             every { readerViewModel.manga } returns titles.getValue(11)
             every { readerViewModel.state } returns MutableStateFlow(ReaderViewModel.State())
@@ -171,6 +193,35 @@ class ReaderCommentsTest(private val mode: Mode) {
         subject().chapter.id shouldBe 1
         awaitOpen(1)
         viewer.chapterInView() shouldBe first
+    }
+
+    @Test
+    fun `after a sync renames the title the count asks by the name the sheet opens with`() {
+        val (first, second) = readerChapters()
+        open(ViewerChapters(first, null, second), at = first.pages!!.last())
+        awaitSubjectOf(first)
+        val siblings = comments.remembered(first)!!.siblings
+        rename("Golden Garden")
+        composeRule.waitUntil(10_000) { comments.remembered(first)!!.manga.title == "Golden Garden" }
+        settle()
+        // The page is only prepared
+        repository.questions shouldBe emptyList()
+
+        forward()
+        awaitOpen(1)
+        repository.questions.map { it.manga.title } shouldBe listOf("Golden Garden")
+
+        // In view, and nothing but the name differs
+        rename("Silver Garden")
+        composeRule.waitUntil(10_000) {
+            settle()
+            repository.questions.size == 2
+        }
+        awaitOpen(1)
+        subject().siblings shouldBeSameInstanceAs siblings
+        val sheet = runBlocking { loadChapterPage(mangaId = 11, chapterId = 1) }!!
+        subject().manga.title shouldBe "Silver Garden"
+        sheet.subject.manga.title shouldBe "Silver Garden"
     }
 
     @Test
@@ -357,6 +408,12 @@ class ReaderCommentsTest(private val mode: Mode) {
     private fun titleOf(id: Long): Manga? {
         titlesAsked += id
         return titles[id]?.let { if (id in galleries) it.copy(source = EH_SOURCE_ID) else it }
+    }
+
+    /** Custom names are not a part of what makes titles equal. */
+    private fun rename(name: String) {
+        val title = titles.getValue(11)
+        titlesNow.getValue(11).tryEmit(spyk(title) { every { this@spyk.title } returns name })
     }
 
     private fun readerChapters() = stored.map { chapter ->

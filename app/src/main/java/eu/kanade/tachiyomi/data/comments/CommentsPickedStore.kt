@@ -91,7 +91,8 @@ class CommentsPickedStore(
 
     /**
      * Resolves at most one [PickedChapterPayload] per site for [chapter] among [siblings], using only picks made
-     * under [match]: the one for this very address, otherwise the one for the chapter with the nearest number.
+     * under [match]: the one for this very address, otherwise the one for the chapter with the nearest number, of two
+     * equally near ones that from which the list goes on unbroken.
      */
     fun resolvePicks(
         sourceId: Long,
@@ -109,26 +110,34 @@ class CommentsPickedStore(
             if (exact != null) {
                 exact.toPayload(chapter, exact = true, unbroken = true)
             } else {
-                nearest(picks, chapter, siblingByUrl)?.let { (pick, pickedChapter) ->
-                    val unbroken = CommentsPickDistance.isUnbroken(pickedChapter, chapter, siblings)
-                    pick.toPayload(pickedChapter, exact = false, unbroken = unbroken)
+                val nearest = nearest(picks, chapter, siblingByUrl)
+                val unbroken = nearest.firstOrNull { (_, picked) ->
+                    CommentsPickDistance.isUnbroken(picked, chapter, siblings)
+                }
+                (unbroken ?: nearest.firstOrNull())?.let { (pick, pickedChapter) ->
+                    pick.toPayload(pickedChapter, exact = false, unbroken = unbroken != null)
                 }
             }
         }
     }
 
-    /** By the numbers the chapters have now. A pick whose chapter has left the list can't be measured from. */
+    /**
+     * All that are equally near, by the numbers the chapters have now. A pick whose chapter has left the list can't be
+     * measured from.
+     */
     private fun nearest(
         picks: List<StoredPick>,
         chapter: DomainChapter,
         siblingByUrl: Map<String, DomainChapter>,
-    ): Pair<StoredPick, DomainChapter>? {
-        if (!chapter.isRecognizedNumber) return null
+    ): List<Pair<StoredPick, DomainChapter>> {
+        if (!chapter.isRecognizedNumber) return emptyList()
         return picks
             .mapNotNull { pick ->
                 siblingByUrl[pick.chapterUrl]?.takeIf { it.isRecognizedNumber }?.let { pick to it }
             }
-            .minByOrNull { (_, picked) -> abs(chapter.chapterNumber - picked.chapterNumber) }
+            .groupBy { (_, picked) -> abs(chapter.chapterNumber - picked.chapterNumber) }
+            .minByOrNull { (distance, _) -> distance }
+            ?.value.orEmpty()
     }
 
     private fun StoredPick.toPayload(pickedChapter: DomainChapter, exact: Boolean, unbroken: Boolean) =

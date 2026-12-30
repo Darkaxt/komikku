@@ -156,6 +156,36 @@ class CommentsTranslationModesTest {
     }
 
     @Test
+    fun `a tapped translation is not sent once its site is switched off`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val (prefs, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.ON_TAP) { 200 to translated }
+        val toons = "toons:en:95:e1"
+        val seen = launch(dispatcher) { repo.translation(toons, comment).collect {} }
+        advanceUntilIdle()
+        // Its group leaves the page with the switch, before the job of the tap runs
+        seen.cancel()
+        runCurrent()
+        repo.translate(toons, comment)
+        repo.reveal(toons, comment, 1)
+        repo.translate("reviews:en:7", comment)
+        prefs.sitesConfig.set("toons:0,reviews:1")
+        advanceUntilIdle()
+        bodies.single().contains("reviews:en:7") shouldBe true
+
+        prefs.sitesConfig.set("toons:1,reviews:1")
+        val states = mutableListOf<Translation>()
+        val job = launch(dispatcher) { repo.translation(toons, comment).collect { states += it } }
+        advanceUntilIdle()
+        states.last() shouldBe offered
+        bodies shouldHaveSize 1
+
+        repo.translate(toons, comment)
+        advanceUntilIdle()
+        (states.last() is Translation.Done) shouldBe true
+        job.cancel()
+    }
+
+    @Test
     fun `a passage that came counts though another one failed, and only that one is asked again`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var revealed = passages("failed", 1)

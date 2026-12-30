@@ -65,6 +65,35 @@ class CommentsPickedStoreTest {
     }
 
     @Test
+    fun `of two equally near picks the one reached without a break counts, whichever was made first`() {
+        val from = PickFrom("toons", "95", "en")
+        val c10 = ch("/c/10", 10.0, "Chapter 10")
+        val c11 = ch("/c/11", 11.0, "Season 2 Chapter 11")
+        val c12 = ch("/c/12", 12.0, "Chapter 12")
+
+        fun resolve(picked: List<Chapter>, siblings: List<Chapter>): PickedChapterPayload {
+            val pickedStore = CommentsPickedStore(CommentsPreferences(InMemoryPreferenceStore()))
+            picked.forEach {
+                val episode = Episode("e${it.chapterNumber.toInt()}", null, "", null)
+                pickedStore.pick(10L, "/m/1", autoMatch, from, it, episode)
+            }
+            return pickedStore.resolvePicks(10L, "/m/1", autoMatch, c11, siblings).single()
+        }
+
+        for (picked in listOf(listOf(c10, c12), listOf(c12, c10))) {
+            resolve(picked, listOf(c10, c11, c12)).let {
+                it.episode shouldBe "e12"
+                it.unbroken shouldBe true
+            }
+            // With 12 twice in the list neither way is unbroken
+            resolve(picked, listOf(c10, c11, c12, ch("/c/12b", 12.0))).let {
+                it.number shouldBe picked.first().chapterNumber
+                it.unbroken shouldBe false
+            }
+        }
+    }
+
+    @Test
     fun `picks are bound to match and survive backup restore regardless of order`() {
         val store = InMemoryPreferenceStore()
         val prefs = CommentsPreferences(store)

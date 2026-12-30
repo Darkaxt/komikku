@@ -16,14 +16,21 @@ import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
 import exh.source.isEhBasedManga
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -38,6 +45,7 @@ class ReaderComments(
     scope: CoroutineScope,
     private val titleOf: (mangaId: Long) -> Manga?,
     private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
+    private val getManga: GetManga = Injekt.get(),
     repository: CommentsRepository = Injekt.get(),
 ) {
     val isShown: StateFlow<Boolean> = repository.isShown(CommentsPlace.READER)
@@ -73,6 +81,22 @@ class ReaderComments(
                 remembered(chapter) ?: CommentsSubject.Chapter(title, readerChapter, chapters)
             }
         }
+    }
+
+    /** Now, and again under each name that a sync gives the title while it is read. */
+    fun subjectsOf(chapter: ReaderChapter): Flow<CommentsSubject.Chapter?> = flow {
+        val subject = subjectOf(chapter)
+        emit(subject)
+        if (subject == null) return@flow
+        val renamed = getManga.subscribe(subject.manga.id)
+            .distinctUntilChangedBy { listOf(it.ogTitle, it.ogAuthor, it.title, it.author) }
+            .map { title ->
+                titles.computeIfPresent(title.id) { _, known -> TitleChapters(title, known.chapters) }
+                subject.copy(manga = title)
+            }
+            // The title was deleted meanwhile
+            .catch { }
+        emitAll(renamed)
     }
 }
 
