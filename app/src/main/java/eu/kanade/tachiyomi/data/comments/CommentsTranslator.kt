@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,9 +29,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * - Runs all disk/cache work on [dispatcher], never on the caller's thread.
  * - Active flows follow server, target language, and translation mode changes automatically.
- * - Batches up to [MAX_BATCH_SIZE] items per call, bound to [SlotKey.serverAddress].
+ * - Batches up to [MAX_BATCH_SIZE] items per call, bound to [TranslationSlotKey.serverAddress].
  * - Distinguishes retryable transport/offline/backoff errors from server `failed` results.
  * - Respects ON_TAP reveal semantics: `reveal` records uncovered numbers until `translate` is asked.
+ * - The mode decides what is asked and shown, a slot only holds what is known: work of one mode is resumed in another.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CommentsTranslator(
@@ -51,37 +53,9 @@ internal class CommentsTranslator(
     private val batchWindowMillis: Long = DEFAULT_BATCH_WINDOW_MILLIS,
     private val maxSlots: Int = DEFAULT_MAX_SLOTS,
 ) {
-    private data class SlotKey(
-        val serverAddress: String,
-        val ref: String,
-        val id: String,
-        val rev: String,
-        val target: String,
-    )
-
-    private class Slot(
-        val key: SlotKey,
-        val comment: Comment,
-        val state: MutableStateFlow<Translation>,
-    ) {
-        var collectors: Int = 0
-        var lastTouchedAt: Long = 0L
-        var visible: PartState = PartState.NotAsked
-        val passages: MutableMap<Int, PartState> = LinkedHashMap()
-        val revealedNumbers: MutableSet<Int> = LinkedHashSet()
-        val queuedPassages: MutableSet<Int> = LinkedHashSet()
-        var userRequested: Boolean = false
-        var wantVisible: Boolean = false
-        var explicitFrom: String? = null
-        var inFlightVisible: Boolean = false
-        var inFlightPassages: Set<Int> = emptySet()
-        var retryJob: Job? = null
-        var cacheLoaded: Boolean = false
-    }
-
     private val lock = Any()
-    private val slots = ConcurrentHashMap<SlotKey, Slot>()
-    private val pendingQueue = LinkedHashSet<SlotKey>()
+    private val slots = ConcurrentHashMap<TranslationSlotKey, TranslationSlot>()
+    private val pendingQueue = LinkedHashSet<TranslationSlotKey>()
     private val totalCollectors = AtomicInteger(0)
     private var batchJob: Job? = null
 
@@ -129,22 +103,22 @@ internal class CommentsTranslator(
             if (mode == CommentsTranslateMode.NEVER) return@launch
             if (comment.language != null && comment.language.equals(target, ignoreCase = true)) return@launch
 
-            val key = SlotKey(server.address, ref, comment.id, comment.rev, target)
+            val key = TranslationSlotKey(server.address, ref, comment.id, comment.rev, target)
             val slot = getOrCreateSlotOnDispatcher(key, comment, mode)
             val cachedPassages = loadCachedPassages(key, slot)
             synchronized(lock) {
                 slot.lastTouchedAt = clock()
-                slot.userRequested = true
+                if (mode == CommentsTranslateMode.ON_TAP) slot.isTapped = true
+                // Whatever waits to be asked again is asked now
+                slot.retryJob?.cancel()
+                slot.retryJob = null
                 // Keep earlier language choice when `from` is null (e.g. "Try again") (Item 3)
                 val chosen = from?.takeIf { it.isNotBlank() }
                 if (chosen != null) slot.explicitFrom = chosen
-                for ((n, done) in cachedPassages) {
-                    if (slot.passages[n] !is PartState.Done) {
-                        slot.passages[n] = PartState.Done(done.from, done.text)
-                    }
-                }
+                slot.addRemembered(cachedPassages)
                 // Never ask for visible text of a whole-comment spoiler (Item 4)
-                if (!comment.spoiler && slot.visible !is PartState.Done) {
+                val isOnItsWay = slot.inFlightVisible && chosen == null
+                if (!comment.spoiler && slot.visible !is PartState.Done && !isOnItsWay) {
                     slot.visible = PartState.Running
                     slot.wantVisible = true
                 }
@@ -174,7 +148,7 @@ internal class CommentsTranslator(
             // Item 10: comment already in target language asks nothing
             if (comment.language != null && comment.language.equals(target, ignoreCase = true)) return@launch
 
-            val key = SlotKey(server.address, ref, comment.id, comment.rev, target)
+            val key = TranslationSlotKey(server.address, ref, comment.id, comment.rev, target)
             val slot = getOrCreateSlotOnDispatcher(key, comment, mode)
             val cached = diskCache.getTranslation(passageCacheKey(key, number))
             val shouldQueue = synchronized(lock) {
@@ -183,7 +157,7 @@ internal class CommentsTranslator(
                 // Item 10: visible text was already `same` -> ask nothing
                 if (slot.visible == PartState.Same) return@synchronized false
                 // Item 9: in ON_TAP, uncovering before user asks to translate only notes the number
-                if (mode == CommentsTranslateMode.ON_TAP && !slot.userRequested) {
+                if (!slot.isWanted(mode)) {
                     updateStateLocked(slot, mode)
                     return@synchronized false
                 }
@@ -210,11 +184,13 @@ internal class CommentsTranslator(
         target: String,
         mode: CommentsTranslateMode,
     ): Flow<Translation> = flow {
-        val key = SlotKey(server.address, ref, comment.id, comment.rev, target)
+        val key = TranslationSlotKey(server.address, ref, comment.id, comment.rev, target)
         val slot = getOrCreateSlotOnDispatcher(key, comment, mode)
+        val cachedPassages = loadCachedPassages(key, slot)
         totalCollectors.incrementAndGet()
         val shouldQueue = synchronized(lock) {
             slot.collectors++
+            slot.addRemembered(cachedPassages)
             slot.lastTouchedAt = clock()
             requeueNeededLocked(key, slot, mode, includeRetryable = true)
         }
@@ -241,16 +217,16 @@ internal class CommentsTranslator(
      * (fixes Item 6: scroll-away while Running/pending and return; Item 7: Retryable on wake/return).
      */
     private fun requeueNeededLocked(
-        key: SlotKey,
-        slot: Slot,
+        key: TranslationSlotKey,
+        slot: TranslationSlot,
         mode: CommentsTranslateMode,
         includeRetryable: Boolean,
     ): Boolean {
         var queue = false
         val waitingRetry = slot.retryJob?.isActive == true
-        val wantAutoVisible = mode == CommentsTranslateMode.AUTO || slot.userRequested
+        val isWanted = slot.isWanted(mode)
 
-        if (!slot.comment.spoiler && wantAutoVisible && !slot.inFlightVisible && !waitingRetry) {
+        if (!slot.comment.spoiler && isWanted && !slot.inFlightVisible && !waitingRetry) {
             val needVis = slot.visible == PartState.NotAsked ||
                 slot.visible == PartState.Running ||
                 (includeRetryable && slot.visible == PartState.Retryable)
@@ -260,7 +236,7 @@ internal class CommentsTranslator(
                 queue = true
             }
         }
-        if (wantAutoVisible && !waitingRetry) {
+        if (isWanted && !waitingRetry) {
             for (n in slot.revealedNumbers) {
                 if (n in slot.inFlightPassages) continue
                 val st = slot.passages[n]
@@ -279,12 +255,12 @@ internal class CommentsTranslator(
     }
 
     private fun getOrCreateSlotOnDispatcher(
-        key: SlotKey,
+        key: TranslationSlotKey,
         comment: Comment,
         mode: CommentsTranslateMode,
-    ): Slot {
+    ): TranslationSlot {
         val slot = slots.computeIfAbsent(key) {
-            Slot(key = key, comment = comment, state = MutableStateFlow(Translation.None))
+            TranslationSlot(key = key, comment = comment, state = MutableStateFlow(Translation.None))
         }
         val needLoad = synchronized(lock) { !slot.cacheLoaded }
         if (needLoad) {
@@ -302,7 +278,7 @@ internal class CommentsTranslator(
         return slot
     }
 
-    private fun loadCachedPassages(key: SlotKey, slot: Slot): Map<Int, Translation.Done> {
+    private fun loadCachedPassages(key: TranslationSlotKey, slot: TranslationSlot): Map<Int, Translation.Done> {
         val nums = synchronized(lock) { slot.revealedNumbers.toList() }
         val out = HashMap<Int, Translation.Done>()
         for (n in nums) {
@@ -340,10 +316,10 @@ internal class CommentsTranslator(
         val target: String,
         val source: String?,
         val isRevealBatch: Boolean,
-        val entries: List<Pair<Slot, List<Int>>>,
+        val entries: List<Pair<TranslationSlot, List<Int>>>,
     )
 
-    private fun effectiveSource(slot: Slot, isRevealBatch: Boolean): String? {
+    private fun effectiveSource(slot: TranslationSlot, isRevealBatch: Boolean): String? {
         slot.explicitFrom?.let { return it }
         // Item 8: for a passage of a comment whose visible text is translated, send its `from`
         if (isRevealBatch) {
@@ -354,9 +330,15 @@ internal class CommentsTranslator(
     }
 
     private fun pickNextBatchLocked(): BatchWork? {
+        val mode = currentMode()
         val firstKey = pendingQueue.first()
         val firstSlot = slots[firstKey]
-        if (firstSlot == null || (firstSlot.collectors <= 0 && !firstSlot.wantVisible && firstSlot.queuedPassages.isEmpty())) {
+        // What was queued before the mode changed waits for a tap, or for the mode to change back
+        if (firstSlot == null || !firstSlot.isWanted(mode)) {
+            pendingQueue.remove(firstKey)
+            return null
+        }
+        if (firstSlot.collectors <= 0 && !firstSlot.wantVisible && firstSlot.queuedPassages.isEmpty()) {
             pendingQueue.remove(firstKey)
             return null
         }
@@ -372,12 +354,12 @@ internal class CommentsTranslator(
         val ref = firstKey.ref
         val target = firstKey.target
         val source = effectiveSource(firstSlot, isRevealBatch)
-        val picked = ArrayList<Pair<Slot, List<Int>>>()
+        val picked = ArrayList<Pair<TranslationSlot, List<Int>>>()
 
         for (k in pendingQueue.toList()) {
             if (picked.size >= MAX_BATCH_SIZE) break
             if (k.serverAddress != serverAddress || k.ref != ref || k.target != target) continue
-            val s = slots[k] ?: continue
+            val s = slots[k]?.takeIf { it.isWanted(mode) } ?: continue
             if (effectiveSource(s, isRevealBatch) != source) continue
             if (!isRevealBatch) {
                 if (s.wantVisible && !s.inFlightVisible) {
@@ -451,7 +433,7 @@ internal class CommentsTranslator(
                 if (res == null) {
                     setPartState(slot, work.isRevealBatch, reveal, PartState.Retryable)
                 } else {
-                    applyResultLocked(slot, res, work.isRevealBatch, reveal, work.serverAddress)
+                    applyResultLocked(slot, res, work.isRevealBatch, reveal)
                 }
                 if (slot.queuedPassages.isNotEmpty() || slot.wantVisible) {
                     pendingQueue.add(slot.key)
@@ -463,52 +445,56 @@ internal class CommentsTranslator(
         if (needsMore) scheduleBatch()
     }
 
+    /** Takes what came, whatever became of the rest: the state is that of what is missing. */
     private fun applyResultLocked(
-        slot: Slot,
+        slot: TranslationSlot,
         res: TranslateResultItem,
         isReveal: Boolean,
         requestedReveal: List<Int>,
-        serverAddress: String,
     ) {
         val from = res.from ?: slot.explicitFrom ?: ""
-        when (res.state) {
-            TranslateResultState.OK -> {
-                if (!isReveal && res.text != null) {
-                    slot.visible = PartState.Done(from, res.text)
-                    diskCache.putTranslation(visibleCacheKey(slot.key), Translation.Done(from, res.text))
-                }
-                for (p in res.passages) {
-                    slot.passages[p.number] = PartState.Done(from, p.text)
-                    diskCache.putTranslation(passageCacheKey(slot.key, p.number), Translation.Done(from, p.text))
-                }
+        val passages = res.passages.filter { it.text.isNotEmpty() }
+        for (p in passages) {
+            slot.passages[p.number] = PartState.Done(from, p.text)
+            diskCache.putTranslation(passageCacheKey(slot.key, p.number), Translation.Done(from, p.text))
+        }
+        val missing = requestedReveal - passages.mapTo(HashSet()) { it.number }
+        if (isReveal && missing.isEmpty()) return
+
+        val state = when (res.state) {
+            TranslateResultState.OK -> if (!isReveal && res.text != null) {
+                diskCache.putTranslation(visibleCacheKey(slot.key), Translation.Done(from, res.text))
+                PartState.Done(from, res.text)
+            } else {
+                // Nothing to translate in it
+                PartState.Same
             }
-            TranslateResultState.SAME -> setPartState(slot, isReveal, requestedReveal, PartState.Same)
-            TranslateResultState.UNSURE -> setPartState(slot, isReveal, requestedReveal, PartState.Unsure)
-            TranslateResultState.UNSUPPORTED -> setPartState(slot, isReveal, requestedReveal, PartState.Unsupported)
-            TranslateResultState.GONE -> setPartState(slot, isReveal, requestedReveal, PartState.Outdated)
-            TranslateResultState.FAILED -> setPartState(slot, isReveal, requestedReveal, PartState.Failed)
-            TranslateResultState.PENDING -> {
-                val waitSec = (res.retryAfter ?: DEFAULT_PENDING_RETRY_SECONDS).coerceIn(1, 30)
-                if (slot.collectors > 0) {
-                    slot.retryJob?.cancel()
-                    slot.retryJob = scope.launch {
-                        delay(waitSec * 1000L)
-                        val requeue = synchronized(lock) {
-                            if (currentServer()?.address != serverAddress || slot.collectors <= 0) {
-                                return@synchronized false
-                            }
-                            if (isReveal) slot.queuedPassages.addAll(requestedReveal) else slot.wantVisible = true
-                            pendingQueue.add(slot.key)
-                            true
-                        }
-                        if (requeue) scheduleBatch()
-                    }
-                }
+            TranslateResultState.SAME -> PartState.Same
+            TranslateResultState.UNSURE -> PartState.Unsure
+            TranslateResultState.UNSUPPORTED -> PartState.Unsupported
+            TranslateResultState.GONE -> PartState.Outdated
+            TranslateResultState.FAILED -> PartState.Failed
+            TranslateResultState.PENDING -> return askLaterLocked(slot, res.retryAfter)
+        }
+        setPartState(slot, isReveal, missing, state)
+    }
+
+    /** Everything of [slot] that is still open then. Without collectors that is done when one returns. */
+    private fun askLaterLocked(slot: TranslationSlot, retryAfter: Int?) {
+        if (slot.collectors <= 0) return
+        slot.retryJob?.cancel()
+        slot.retryJob = scope.launch {
+            delay((retryAfter ?: DEFAULT_PENDING_RETRY_SECONDS).coerceIn(1, 30) * 1000L)
+            val shouldQueue = synchronized(lock) {
+                if (!isActive || slot.collectors <= 0) return@synchronized false
+                slot.retryJob = null
+                requeueNeededLocked(slot.key, slot, currentMode(), includeRetryable = false)
             }
+            if (shouldQueue) scheduleBatch()
         }
     }
 
-    private fun setPartState(slot: Slot, isReveal: Boolean, numbers: List<Int>, state: PartState) {
+    private fun setPartState(slot: TranslationSlot, isReveal: Boolean, numbers: List<Int>, state: PartState) {
         if (isReveal) {
             for (n in numbers) slot.passages[n] = state
         } else {
@@ -545,14 +531,14 @@ internal class CommentsTranslator(
         }
     }
 
-    private fun updateStateLocked(slot: Slot, mode: CommentsTranslateMode) {
+    private fun updateStateLocked(slot: TranslationSlot, mode: CommentsTranslateMode) {
         slot.state.value = CommentsTranslationMerge.compute(
             comment = slot.comment,
             visible = slot.visible,
             passages = slot.passages,
             revealedNumbers = slot.revealedNumbers,
             mode = mode,
-            userRequested = slot.userRequested,
+            userRequested = slot.isTapped,
         )
     }
 
@@ -569,8 +555,8 @@ internal class CommentsTranslator(
         }
     }
 
-    private fun visibleCacheKey(key: SlotKey): String = "${key.ref}|${key.id}|${key.rev}|${key.target}|v"
-    private fun passageCacheKey(key: SlotKey, number: Int): String =
+    private fun visibleCacheKey(key: TranslationSlotKey): String = "${key.ref}|${key.id}|${key.rev}|${key.target}|v"
+    private fun passageCacheKey(key: TranslationSlotKey, number: Int): String =
         "${key.ref}|${key.id}|${key.rev}|${key.target}|p$number"
 
     companion object {

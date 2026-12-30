@@ -22,6 +22,7 @@ internal object CommentsTranslationMerge {
     /**
      * Computes the visible [Translation] from the comment's original blocks, visible part state,
      * and revealed passage states:
+     * - "On tap" and not tapped ([userRequested]): only an offer, whatever was translated before in another mode.
      * - A whole-comment spoiler (`comment.spoiler`) uses passage 0 alone: `None` before 0 is
      *   revealed; afterwards its state comes purely from `passages[0]`.
      * - For non-spoiler comments, passage n > 0 fills only `Hidden(n)` spans (distributing
@@ -38,15 +39,19 @@ internal object CommentsTranslationMerge {
         mode: CommentsTranslateMode,
         userRequested: Boolean,
     ): Translation {
+        if (mode == CommentsTranslateMode.NEVER) return Translation.None
+        val isTapAwaited = mode == CommentsTranslateMode.ON_TAP && !userRequested
         // Whole-comment spoiler: state comes from passage 0 alone (Item 4)
         if (comment.spoiler) {
             if (0 !in revealedNumbers) return Translation.None
-            return computePassageZero(comment, passages[0] ?: PartState.NotAsked, mode, userRequested)
+            val whole = passages[0] ?: PartState.NotAsked
+            return if (isTapAwaited) offer(whole) else computePassageZero(comment, whole)
         }
 
         if (visible == PartState.Outdated || passages.values.any { it == PartState.Outdated }) {
             return Translation.Outdated
         }
+        if (isTapAwaited) return offer(visible)
 
         val doneVisible = visible as? PartState.Done
         val donePassages = passages.mapNotNull { (n, st) ->
@@ -82,11 +87,7 @@ internal object CommentsTranslationMerge {
             PartState.Unsupported -> Translation.Unsupported
             PartState.Failed, PartState.Retryable -> Translation.Failed
             PartState.Outdated -> Translation.Outdated
-            PartState.NotAsked -> when {
-                mode == CommentsTranslateMode.NEVER -> Translation.None
-                mode == CommentsTranslateMode.ON_TAP && !userRequested -> Translation.Offered(chooseLanguage = false)
-                else -> Translation.Running
-            }
+            PartState.NotAsked -> Translation.Running
             is PartState.Done -> if (visible.blocks.isEmpty() && comment.text.isNotEmpty()) {
                 Translation.Failed
             } else {
@@ -95,12 +96,17 @@ internal object CommentsTranslationMerge {
         }
     }
 
-    private fun computePassageZero(
-        comment: Comment,
-        state: PartState,
-        mode: CommentsTranslateMode,
-        userRequested: Boolean,
-    ): Translation = when (state) {
+    /** Before the tap: no button only where it is known to be of no use. */
+    private fun offer(state: PartState): Translation = when (state) {
+        PartState.Same -> Translation.None
+        PartState.Unsure -> Translation.Offered(chooseLanguage = true)
+        PartState.Unsupported -> Translation.Unsupported
+        PartState.Outdated -> Translation.Outdated
+        PartState.NotAsked, PartState.Running, PartState.Failed, PartState.Retryable, is PartState.Done ->
+            Translation.Offered(chooseLanguage = false)
+    }
+
+    private fun computePassageZero(comment: Comment, state: PartState): Translation = when (state) {
         is PartState.Done -> if (state.blocks.isEmpty() && comment.text.isNotEmpty()) {
             Translation.Failed
         } else {
@@ -112,11 +118,7 @@ internal object CommentsTranslationMerge {
         PartState.Unsupported -> Translation.Unsupported
         PartState.Failed, PartState.Retryable -> Translation.Failed
         PartState.Outdated -> Translation.Outdated
-        PartState.NotAsked -> when {
-            mode == CommentsTranslateMode.NEVER -> Translation.None
-            mode == CommentsTranslateMode.ON_TAP && !userRequested -> Translation.Offered(chooseLanguage = false)
-            else -> Translation.Running
-        }
+        PartState.NotAsked -> Translation.Running
     }
 
     private fun stripHiddenSpans(blocks: List<CommentBlock>): List<CommentBlock> =
