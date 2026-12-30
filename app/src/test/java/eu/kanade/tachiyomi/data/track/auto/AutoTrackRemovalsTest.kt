@@ -16,6 +16,8 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
 
@@ -92,12 +94,20 @@ class AutoTrackRemovalsTest {
     }
 
     @Test
-    fun `the oldest choices are dropped when there are too many`() {
-        val many = (1..AutoTrackRemovals.MAX_SIZE).mapTo(HashSet()) { "$it removed 2|1|/$it" }
+    fun `a removal stays, however many later choices there are for other titles`(): Unit = runBlocking {
+        val removals = AutoTrackRemovals(preferences, clock = { 5L }) { id -> titles.find { it.id == id } }
+        removals.remove(1, 2) {}
+        val others = (1..3_000).mapTo(HashSet()) { "${it + 100} removed 2|1|/$it" }
 
-        val merged = AutoTrackRemovals.merge(many, setOf("99999 removed 2|1|/new", "not a choice"))
+        val merged = AutoTrackRemovals.merge(preferences.autoLinkRemoved.get(), others + "not a choice")
 
-        merged shouldBe many - "1 removed 2|1|/1" + "99999 removed 2|1|/new"
+        merged shouldBe others + "5 removed 2|1|/title/1"
+        preferences.autoLinkRemoved.set(merged)
+        removals.contains(titles[0], 2) shouldBe true
+        // The link by hand is the later one, although the others are later still
+        removals.forget(1, 2)
+        removals.contains(titles[0], 2) shouldBe false
+        preferences.autoLinkRemoved.get().size shouldBe others.size + 1
     }
 
     @Test
@@ -106,7 +116,38 @@ class AutoTrackRemovalsTest {
         val other = "5 removed 3|1|/title/11"
         val backup = BackupPreference(preferences.autoLinkRemoved.key(), StringSetPreferenceValue(setOf(other)))
 
-        PreferenceRestorer(mockk(), mockk(), store).restorePreferences(listOf(backup), store)
+        PreferenceRestorer(mockk(), mockk(), store, removals).restorePreferences(listOf(backup), store)
+
+        removals.contains(titles[0], 2) shouldBe true
+        removals.contains(titles[1], 3) shouldBe true
+    }
+
+    @Test
+    fun `a link removed while settings are restored stays removed`(): Unit = runBlocking {
+        var onRead = {}
+        val watchedStore = object : PreferenceStore by store {
+            override fun getStringSet(key: String, defaultValue: Set<String>): Preference<Set<String>> {
+                val preference = store.getStringSet(key, defaultValue)
+                return object : Preference<Set<String>> by preference {
+                    override fun get() = preference.get().also { onRead() }
+                }
+            }
+        }
+        val removals = AutoTrackRemovals(TrackPreferences(watchedStore)) { id -> titles.find { it.id == id } }
+        val removal = Thread { runBlocking { removals.remove(1, 2) {} } }
+        onRead = {
+            onRead = {}
+            removal.start()
+            // It either gets through between this read and the write, or has to wait for the write
+            removal.join(500)
+        }
+        val backup = BackupPreference(
+            preferences.autoLinkRemoved.key(),
+            StringSetPreferenceValue(setOf("5 removed 3|1|/title/11")),
+        )
+
+        PreferenceRestorer(mockk(), mockk(), watchedStore, removals).restorePreferences(listOf(backup), watchedStore)
+        removal.join()
 
         removals.contains(titles[0], 2) shouldBe true
         removals.contains(titles[1], 3) shouldBe true

@@ -56,8 +56,14 @@ class AutoTrackRemovals(
 
     private fun update(newChoices: (List<Choice>) -> List<Choice>) = synchronized(lock) {
         val before = choices.get()
-        val added = newChoices(before.mapNotNull(Choice::parse)).mapTo(HashSet()) { it.toString() }
-        if (added.isNotEmpty()) choices.set(merge(before, added))
+        mergeIn(newChoices(before.mapNotNull(Choice::parse)).mapTo(HashSet()) { it.toString() })
+    }
+
+    /** For choices from a backup or another device. */
+    fun mergeIn(others: Set<String>) = synchronized(lock) {
+        val before = choices.get()
+        val merged = merge(before, others)
+        if (merged != before) choices.set(merged)
     }
 
     private fun keyOf(manga: Manga, trackerId: Long) = "$trackerId|${manga.source}|${manga.url}"
@@ -79,23 +85,21 @@ class AutoTrackRemovals(
     }
 
     companion object {
-        internal const val MAX_SIZE = 1000
-
-        /** The last choice for each title and service, the newest [MAX_SIZE]. */
+        /** The last choice for each title and service. None is dropped, as the link would be made again. */
         fun merge(some: Set<String>, others: Set<String>): Set<String> = (some + others)
             .mapNotNull(Choice::parse)
             .groupBy { it.key }.values
             .map { same -> same.maxWith(compareBy({ it.time }, { it.isRemoved })) }
-            .sortedWith(compareByDescending<Choice> { it.time }.thenBy { it.key })
-            .take(MAX_SIZE)
             .mapTo(HashSet()) { it.toString() }
+
+        fun choicesIn(backup: List<BackupPreference>): Set<String>? {
+            val value = backup.find { it.key == TrackPreferences.AUTO_LINK_REMOVED_KEY }?.value
+            return (value as? StringSetPreferenceValue)?.value
+        }
 
         /** The setting of two devices as one, when either has it. */
         fun mergeBackups(local: List<BackupPreference>, remote: List<BackupPreference>): List<BackupPreference> {
-            val sets = listOf(local, remote).mapNotNull { preferences ->
-                val value = preferences.find { it.key == TrackPreferences.AUTO_LINK_REMOVED_KEY }?.value
-                (value as? StringSetPreferenceValue)?.value
-            }
+            val sets = listOf(local, remote).mapNotNull(::choicesIn)
             if (sets.isEmpty()) return emptyList()
             val merged = sets.fold(emptySet<String>()) { some, others -> merge(some, others) }
             return listOf(BackupPreference(TrackPreferences.AUTO_LINK_REMOVED_KEY, StringSetPreferenceValue(merged)))
