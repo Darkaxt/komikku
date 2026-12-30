@@ -82,9 +82,13 @@ class AutoTracker(
         if (wanted.isEmpty() || !isOnline() || isAnswered(start.connection, start.query, wanted)) return
 
         val answer = askForIds(start.connection, start.query) ?: return
-        // Not to an entry that contradicts the link there is
-        val isOtherMal = start.trackIds.mal != null && answer.mal != start.trackIds.mal
-        val ids = if (isOtherMal) answer.copy(mal = null) else answer
+        val contradicted = start.links.filter { (service, id) -> id > 0L && (answer.of(service) ?: id) != id }.keys
+        val isChosenByUser = start.query.ids?.mangabaka != null
+        if (contradicted.isNotEmpty() && !isChosenByUser) {
+            return rememberAnswer(start.connection, start.query, wanted)
+        }
+        // Then only the one service stays as it is, or the two that have the same ids
+        val ids = if (contradicted.any { it in MAL_IDS }) answer.copy(mal = null) else answer
         val (known, unknown) = wanted.partition { ids.of(it.id) != null }
         // Not only until the first one that fails
         val isComplete = known.map { linkTo(start, ids, it) }.all { it }
@@ -193,8 +197,7 @@ class AutoTracker(
         TrackerManager.ANILIST -> anilist
         TrackerManager.KITSU -> kitsu
         ScoreQueryResolver.TRACKER_MANGAUPDATES -> mangaupdates
-        // Shikimori has MyAnimeList's ids
-        ScoreQueryResolver.TRACKER_MAL, ScoreQueryResolver.TRACKER_SHIKIMORI -> mal
+        in MAL_IDS -> mal
         else -> null
     }?.takeIf { it > 0L }
 
@@ -225,6 +228,9 @@ class AutoTracker(
         )
 
     companion object {
+        // Shikimori has MyAnimeList's ids
+        private val MAL_IDS = setOf(ScoreQueryResolver.TRACKER_MAL, ScoreQueryResolver.TRACKER_SHIKIMORI)
+
         private const val ANSWER_MILLIS = 24L * 60L * 60L * 1000L
 
         internal val LINKABLE = setOf(
