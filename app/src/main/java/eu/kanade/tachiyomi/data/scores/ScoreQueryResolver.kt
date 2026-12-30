@@ -16,7 +16,7 @@ import tachiyomi.domain.track.model.Track
 /**
  * Resolves a [Manga] into a [ScoreQuery] following S4 priority:
  * 1. User's link / "no scores" choice (by sourceId + url)
- * 2. Tracking service IDs (AniList, MyAnimeList, MangaUpdates, Kitsu)
+ * 2. Tracking service IDs (AniList, MyAnimeList or else Shikimori, which has its ids, MangaUpdates, Kitsu)
  * 3. Source metadata IDs (MangaDexSearchMetadata) or recommendation URL IDs (AniList, MAL, MangaUpdates)
  * 4. Source's original title (with fallback to user-renamed title) and author
  */
@@ -108,9 +108,10 @@ class ScoreQueryResolver(
         )
     }
 
-    private fun extractTrackIds(tracks: List<Track>): ScoreIds {
+    internal fun extractTrackIds(tracks: List<Track>): ScoreIds {
         var anilist: Long? = null
         var mal: Long? = null
+        var shikimori: Long? = null
         var mangaupdates: Long? = null
         var kitsu: Long? = null
         for (track in tracks) {
@@ -120,12 +121,13 @@ class ScoreQueryResolver(
                 TRACKER_MAL -> if (mal == null) mal = remoteId
                 TrackerManager.ANILIST -> if (anilist == null) anilist = remoteId
                 TrackerManager.KITSU -> if (kitsu == null) kitsu = remoteId
+                TRACKER_SHIKIMORI -> if (shikimori == null) shikimori = remoteId
                 TRACKER_MANGAUPDATES -> if (mangaupdates == null) mangaupdates = remoteId
             }
         }
         return ScoreIds(
             anilist = anilist,
-            mal = mal,
+            mal = mal ?: shikimori,
             mangaupdates = mangaupdates,
             kitsu = kitsu,
         )
@@ -145,8 +147,9 @@ class ScoreQueryResolver(
     }
 
     companion object {
-        // Matches TrackerManager.myAnimeList (1L) and TrackerManager.mangaUpdates (7L)
+        // Match myAnimeList, shikimori and mangaUpdates in TrackerManager
         const val TRACKER_MAL = 1L
+        const val TRACKER_SHIKIMORI = 4L
         const val TRACKER_MANGAUPDATES = 7L
 
         private val ANILIST_URL_REGEX = Regex("""https?://(?:www\.)?anilist\.co/manga/(\d+)""", RegexOption.IGNORE_CASE)

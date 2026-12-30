@@ -103,6 +103,19 @@ class ScoreQueryResolverTest {
     }
 
     @Test
+    fun `a Shikimori link has MyAnimeList's id, unless there is a link to MyAnimeList`() = runTest {
+        val shikimori = testTrack(ScoreQueryResolver.TRACKER_SHIKIMORI, 333L)
+        suspend fun idsWith(vararg tracks: Track) = ScoreQueryResolver(
+            overrides = ScoreOverridesStore(ScoresPreferences(InMemoryPreferenceStore())),
+            getTracks = { tracks.toList() },
+            getMangaDexMetadata = { MangaDexSearchMetadata().apply { myAnimeListId = "999" } },
+        ).resolve(testManga()).ids
+
+        idsWith(shikimori) shouldBe ScoreIds(mal = 333L)
+        idsWith(shikimori, testTrack(ScoreQueryResolver.TRACKER_MAL, 111L)) shouldBe ScoreIds(mal = 111L)
+    }
+
+    @Test
     fun `less popular AniList recommendation with famous namesake carries AniList id`() = runTest {
         val prefs = ScoresPreferences(InMemoryPreferenceStore())
         val overrides = ScoreOverridesStore(prefs)
