@@ -14,6 +14,7 @@ import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import logcat.LogPriority
@@ -129,7 +130,7 @@ abstract class BaseTracker(
             track.status = getCompletionStatus()
             track.finished_reading_date = System.currentTimeMillis()
         }
-        updateRemote(track)
+        /* KMK --> */ withContext(EditedByUser.SCORE) { updateRemote(track) } /* KMK <-- */
         // KMK -->
         return track
         // KMK <--
@@ -137,12 +138,12 @@ abstract class BaseTracker(
 
     override suspend fun setRemoteScore(track: Track, scoreString: String) {
         track.score = indexToScore(getScoreList().indexOf(scoreString))
-        updateRemote(track)
+        /* KMK --> */ withContext(EditedByUser.START_DATE) { updateRemote(track) } /* KMK <-- */
     }
 
     override suspend fun setRemoteStartDate(track: Track, epochMillis: Long) {
         track.started_reading_date = epochMillis
-        updateRemote(track)
+        /* KMK --> */ withContext(EditedByUser.FINISH_DATE) { updateRemote(track) } /* KMK <-- */
     }
 
     override suspend fun setRemoteFinishDate(track: Track, epochMillis: Long) {

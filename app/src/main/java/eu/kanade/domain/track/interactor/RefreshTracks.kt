@@ -4,6 +4,7 @@ import android.app.Application
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
+import eu.kanade.tachiyomi.data.track.NotInListException
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.util.system.toast
@@ -17,6 +18,7 @@ import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.util.concurrent.ConcurrentHashMap
 
 class RefreshTracks(
     private val getTracks: GetTracks,
@@ -60,9 +62,14 @@ class RefreshTracks(
                                         context.toast(context.stringResource(KMR.strings.sync_progress_from_trackers_up_to_chapter, it))
                                     }
                                 }
+                            missing.remove(track.id)
                             // KMK <--
                             null
                         } catch (e: Throwable) {
+                            // KMK -->
+                            // Told once, not at every opening of the title
+                            if (e is NotInListException && !missing.add(track.id)) return@async null
+                            // KMK <--
                             service to e
                         }
                     }
@@ -71,4 +78,11 @@ class RefreshTracks(
                 .filterNotNull()
         }
     }
+
+    // KMK -->
+    private companion object {
+        /** The links whose entry was not in the list at the last refresh. */
+        val missing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+    }
+    // KMK <--
 }

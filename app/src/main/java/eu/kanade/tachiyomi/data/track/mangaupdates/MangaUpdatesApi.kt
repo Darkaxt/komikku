@@ -107,8 +107,6 @@ class MangaUpdatesApi(
             ),
         )
             .awaitSuccess()
-
-        updateSeriesRating(track)
     }
 
     suspend fun deleteSeriesFromList(track: DomainTrack) {
@@ -140,7 +138,7 @@ class MangaUpdatesApi(
         }
     }
 
-    private suspend fun updateSeriesRating(track: Track) {
+    suspend fun updateSeriesRating(track: Track) {
         if (track.score < 0.0) return
         if (track.score != 0.0) {
             val body = buildJsonObject {

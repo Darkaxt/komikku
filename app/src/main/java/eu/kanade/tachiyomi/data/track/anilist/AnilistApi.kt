@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.data.track.anilist
 import android.net.Uri
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.data.database.models.Track
+import eu.kanade.tachiyomi.data.track.EditedByUser
+import eu.kanade.tachiyomi.data.track.NotInListException
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALAddMangaResult
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALCurrentUserResult
 import eu.kanade.tachiyomi.data.track.anilist.dto.ALError
@@ -156,8 +158,15 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
                     put("progress", track.last_chapter_read.toInt())
                     put("status", track.toApiStatus())
                     put("score", track.score.toInt())
-                    put("startedAt", createDate(track.started_reading_date))
-                    put("completedAt", createDate(track.finished_reading_date))
+            // KMK -->
+            // One that is not sent stays as it is. The account may have a date that is unknown here, such as only a year.
+            val sendsStart = track.started_reading_date != 0L || EditedByUser.START_DATE.isOn()
+            val sendsFinish = track.finished_reading_date != 0L || EditedByUser.FINISH_DATE.isOn()
+            // KMK <--
+                    // KMK -->
+                    if (sendsStart) put("startedAt", createDate(track.started_reading_date))
+                    if (sendsFinish) put("completedAt", createDate(track.finished_reading_date))
+                    // KMK <--
                     put("private", track.private)
                 }
             }
@@ -342,7 +351,7 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
     }
 
     suspend fun getLibManga(track: Track, userId: Int): Track {
-        return findLibManga(track, userId) ?: throw Exception("Could not find manga")
+        return findLibManga(track, userId) ?: throw /* KMK --> */ NotInListException() /* KMK <-- */
     }
 
     fun createOAuth(token: String): ALOAuth {

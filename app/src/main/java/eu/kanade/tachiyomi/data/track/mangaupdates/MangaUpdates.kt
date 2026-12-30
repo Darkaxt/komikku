@@ -5,6 +5,9 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.DeletableTracker
+import eu.kanade.tachiyomi.data.track.EditedByUser
+import eu.kanade.tachiyomi.data.track.NotInListException
+import eu.kanade.tachiyomi.data.track.auto.QuietTracking
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUListItem
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MURating
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.copyTo
@@ -77,6 +80,9 @@ class MangaUpdates(id: Long) : BaseTracker(id, "MangaUpdates"), DeletableTracker
             track.status = READING_LIST
         }
         api.updateSeriesListItem(track)
+        // KMK -->
+        if (EditedByUser.SCORE.isOn()) api.updateSeriesRating(track)
+        // KMK <--
         return track
     }
 
@@ -107,7 +113,13 @@ class MangaUpdates(id: Long) : BaseTracker(id, "MangaUpdates"), DeletableTracker
     }
 
     override suspend fun refresh(track: Track): Track {
-        val (series, rating) = api.getSeriesListItem(track)
+        // KMK -->
+        val (series, rating) = try {
+            api.getSeriesListItem(track)
+        } catch (e: HttpException) {
+            throw if (e.code == 404) NotInListException() else e
+        }
+        // KMK <--
         return track.copyFrom(series, rating)
     }
 

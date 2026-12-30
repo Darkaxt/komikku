@@ -1,0 +1,21 @@
+package eu.kanade.tachiyomi.data.track
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.CoroutineContext
+
+/**
+ * In the context of a write by which the user changes just this. No other write may clear it in the account, where it
+ * can be something that isn't known here, such as a date without a day.
+ */
+internal enum class EditedByUser : CoroutineContext.Element {
+    SCORE,
+    START_DATE,
+    FINISH_DATE,
+    ;
+
+    override val key: CoroutineContext.Key<*> get() = Key
+
+    suspend fun isOn(): Boolean = currentCoroutineContext()[Key] == this
+
+    companion object Key : CoroutineContext.Key<EditedByUser>
+}
