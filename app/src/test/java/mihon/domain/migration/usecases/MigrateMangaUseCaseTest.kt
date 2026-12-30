@@ -61,7 +61,7 @@ class MigrateMangaUseCaseTest {
             updateChapter = mockk(),
             getCategories = mockk(),
             setMangaCategories = mockk(),
-            getTracks = mockk { coEvery { await(any()) } returns emptyList() },
+            getTracks = mockk { coEvery { await(any<Long>()) } returns emptyList() },
             insertTrack = mockk(),
             coverCache = mockk(),
             updateMangaFromRemote = updateFromRemote,

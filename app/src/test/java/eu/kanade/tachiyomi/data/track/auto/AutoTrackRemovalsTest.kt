@@ -129,7 +129,7 @@ class AutoTrackRemovalsTest {
             getMangaByUrlAndSourceId = mockk(),
             getChaptersByMangaId = mockk(),
             updateManga = mockk(),
-            getTracks = mockk { coEvery { await(any()) } returns emptyList() },
+            getTracks = mockk { coEvery { await(any<Long>()) } returns emptyList() },
             insertTrack = insertTrack,
             fetchInterval = mockk { every { getWindow(any()) } returns (0L to 0L) },
             setCustomMangaInfo = mockk(),
