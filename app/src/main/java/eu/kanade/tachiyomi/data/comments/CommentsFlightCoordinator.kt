@@ -4,295 +4,205 @@ import eu.kanade.tachiyomi.data.scores.ScoreServer
 import eu.kanade.tachiyomi.data.scores.ScoresBackoff
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Coordinates in-flight `/comments` requests:
- * - Deduplicates concurrent collectors per `(serverAddress, cacheKey)`.
- * - Each flight carries the [refreshTick] it was started for: a forced collector joins an active
- *   flight whose tick is at least its own, and replaces only an older one.
- * - Collectors on a replaced flight automatically follow the replacement flight's states.
- * - Decides termination and removes from [activeFlights] atomically under [lock].
+ * The open `/comments` questions, one at a time for the same thing: whoever asks the same joins, a refresh too.
+ *
+ * A question goes on when everybody has left, and its answer is remembered. But it counts only while a title or
+ * chapter it was asked for would still ask the same: not after a correction, another pick, site, language or server.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 internal class CommentsFlightCoordinator(
     private val scope: CoroutineScope,
     private val client: CommentsClient,
     private val diskCache: CommentsDiskCache,
+    private val catalog: CommentsCatalog,
     private val backoff: ScoresBackoff,
-    private val currentServer: () -> ScoreServer?,
     private val currentServerGen: () -> Long,
     private val isOnline: () -> Boolean,
     private val onUnsupportedServer: (String) -> Unit,
-    private val siteNameLookup: () -> Map<String, String>,
     private val pendingRetryMillis: Long,
     private val clock: () -> Long,
 ) {
-    private data class FlightKey(val serverAddress: String, val cacheKey: String)
+    private data class FlightKey(val server: ScoreServer, val cacheKey: String)
 
-    private class Flight(
-        val key: FlightKey,
-        val server: ScoreServer,
-        val serverGen: Long,
-        val refreshTick: Long,
-        val state: MutableStateFlow<CommentsState>,
-        val replacedBy: MutableStateFlow<Flight?> = MutableStateFlow(null),
-        val collectors: AtomicInteger = AtomicInteger(0),
-    ) {
-        /** One for each who asked. Several titles can share a question, and a correction of one is none of the others. */
-        val matchChecks = CopyOnWriteArrayList<() -> Boolean>()
+    /** @param state null when nobody asks this any more */
+    private class Progress(val state: CommentsState?, val isOver: Boolean)
 
-        @Volatile
-        var retrySleepJob: Job? = null
+    private class Flight(val key: FlightKey, val request: CommentsRequest, val serverGen: Long, first: CommentsState) {
+        val progress = MutableStateFlow(Progress(first, isOver = false))
 
-        @Volatile
-        var job: Job? = null
+        // Only under the lock
+        var collectors = 0
+        var retrySleep: Job? = null
+
+        /** For each title or chapter this was asked for, whether it still asks the same. */
+        val askers = HashMap<String, suspend () -> Boolean>()
     }
 
     private val lock = Any()
     private val activeFlights = HashMap<FlightKey, Flight>()
 
-    fun collectFlight(
+    /**
+     * Ends with the question. Its last state is null when the question was given up, as [isAsked] was no longer true:
+     * the collector then has to look again at what to ask.
+     *
+     * @param asker the title or chapter, [isAsked] whether this is what it asks now
+     */
+    fun collect(
         server: ScoreServer,
-        serverGen: Long,
         cacheKey: String,
-        req: CommentsRequest,
-        cached: CommentsDiskCache.CachedComments?,
-        refreshTick: Long = 0L,
-        forceNew: Boolean = false,
-        isMatchCurrent: () -> Boolean = { true },
-    ): Flow<CommentsState> {
-        val key = FlightKey(server.address, cacheKey)
+        request: CommentsRequest,
+        remembered: CommentsState,
+        asker: String,
+        isAsked: suspend () -> Boolean,
+    ): Flow<CommentsState?> = flow {
+        val key = FlightKey(server, cacheKey)
         val flight = synchronized(lock) {
-            val existing = activeFlights[key]
-            val canJoin = existing != null && (!forceNew || existing.refreshTick >= refreshTick)
-            if (canJoin) {
-                existing!!.collectors.incrementAndGet()
-                existing.matchChecks += isMatchCurrent
-                existing
-            } else {
-                val initial = if (cached != null) {
-                    CommentsState(cached.groups, cached.sites, CommentsState.Phase.PARTIAL)
-                } else {
-                    CommentsState(phase = CommentsState.Phase.LOADING)
-                }
-                val created = Flight(
-                    key = key,
-                    server = server,
-                    serverGen = serverGen,
-                    refreshTick = refreshTick,
-                    state = MutableStateFlow(initial),
-                    collectors = AtomicInteger(1),
-                )
-                activeFlights[key] = created
-                created.matchChecks += isMatchCurrent
-                if (existing != null) {
-                    created.matchChecks += existing.matchChecks
-                    existing.replacedBy.value = created
-                }
-                created.job = scope.launch {
-                    runFlight(created, req, cached)
-                }
-                created
+            val joined = activeFlights[key] ?: Flight(key, request, currentServerGen(), remembered).also {
+                activeFlights[key] = it
+                scope.launch { run(it, remembered) }
             }
+            joined.collectors++
+            joined.askers[asker] = isAsked
+            joined
         }
-
-        return followFlight(flight, alreadyIncremented = true)
-    }
-
-    private fun followFlight(flight: Flight, alreadyIncremented: Boolean): Flow<CommentsState> {
-        if (!alreadyIncremented) {
-            flight.collectors.incrementAndGet()
-        }
-        return flight.replacedBy
-            .flatMapLatest { next ->
-                if (next != null) {
-                    followFlight(next, alreadyIncremented = false)
-                } else {
-                    flight.state
-                }
+        try {
+            emitAll(
+                flight.progress.transformWhile {
+                    emit(it.state)
+                    !it.isOver
+                },
+            )
+        } finally {
+            synchronized(lock) {
+                if (--flight.collectors == 0) flight.retrySleep?.cancel()
             }
-            .onCompletion {
-                val remaining = flight.collectors.decrementAndGet()
-                if (remaining <= 0) {
-                    flight.retrySleepJob?.cancel()
-                }
-            }
-    }
-
-    private fun isCurrentFlight(flight: Flight): Boolean = synchronized(lock) { isCurrentLocked(flight) }
-
-    /** False after another flight took over, for another server, and once the title's match was corrected. */
-    private fun isCurrentLocked(flight: Flight): Boolean = activeFlights[flight.key] === flight &&
-        currentServer()?.address == flight.server.address &&
-        flight.matchChecks.any { it() }
-
-    private fun finishFlight(
-        flight: Flight,
-        finalState: CommentsState? = null,
-        storeGroups: List<CommentGroup>? = null,
-        storeSites: List<CommentSiteState>? = null,
-        storeFreshUntil: Long = 0L,
-    ) {
-        val shouldStore = synchronized(lock) {
-            val isCurrent = isCurrentLocked(flight)
-            if (activeFlights[flight.key] === flight) {
-                activeFlights.remove(flight.key)
-            }
-            if (isCurrent && finalState != null) {
-                flight.state.value = finalState
-            }
-            isCurrent
-        }
-        if (shouldStore && storeGroups != null && storeSites != null) {
-            diskCache.put(flight.key.cacheKey, storeGroups, storeSites, storeFreshUntil)
         }
     }
 
-    private fun stopIfNoCollectors(
-        flight: Flight,
-        groups: List<CommentGroup>,
-        sites: List<CommentSiteState>,
-    ): Boolean {
-        val stoppedAndCurrent = synchronized(lock) {
-            if (flight.collectors.get() > 0) return false
-            val isCurrent = isCurrentLocked(flight)
-            if (activeFlights[flight.key] === flight) {
-                activeFlights.remove(flight.key)
-            }
-            isCurrent
+    private suspend fun isStillAsked(flight: Flight): Boolean {
+        val asked = synchronized(lock) { flight.askers.toMap() }
+        val given = asked.filterValues { !it() }.keys
+        // Somebody may have joined meanwhile
+        return synchronized(lock) {
+            flight.askers -= given
+            flight.askers.isNotEmpty()
         }
-        if (stoppedAndCurrent) {
-            diskCache.put(flight.key.cacheKey, groups, sites, freshUntilMillis = 0L)
-        }
-        return true
     }
 
-    private suspend fun runFlight(
-        flight: Flight,
-        req: CommentsRequest,
-        cached: CommentsDiskCache.CachedComments?,
-    ) {
-        var latestGroups = cached?.groups.orEmpty()
-        var latestSites = cached?.sites.orEmpty()
-        var hasFreshResponse = false
+    /** @param freshUntil null when there is nothing new to remember */
+    private fun end(flight: Flight, state: CommentsState?, freshUntil: Long? = null) {
+        if (state != null && freshUntil != null) {
+            diskCache.put(flight.key.cacheKey, state.groups, state.sites, freshUntil)
+        }
+        synchronized(lock) {
+            if (activeFlights[flight.key] === flight) activeFlights.remove(flight.key)
+            if (!flight.progress.value.isOver) flight.progress.value = Progress(state, isOver = true)
+        }
+    }
 
+    private suspend fun run(flight: Flight, remembered: CommentsState) {
+        val server = flight.key.server
+        var latest = remembered
+        var isAnswered = false
         try {
             var attempt = 0
-            while (attempt <= MAX_PENDING_RETRIES) {
-                if (!isCurrentFlight(flight)) return
-
+            while (true) {
                 val startedAt = clock()
-                val res = try {
-                    client.fetchComments(req, flight.server)
+                val answer = try {
+                    client.fetchComments(flight.request, server)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: CommentsNotSupportedException) {
-                    if (isCurrentFlight(flight)) {
-                        onUnsupportedServer(flight.server.address)
-                    }
-                    finishFlight(flight, CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
+                    val isAsked = isStillAsked(flight)
+                    if (isAsked) onUnsupportedServer(server.address)
+                    end(flight, CommentsState(phase = CommentsState.Phase.UNAVAILABLE).takeIf { isAsked })
                     return
                 } catch (e: Exception) {
-                    if (!isCurrentFlight(flight)) {
-                        finishFlight(flight)
-                        return
-                    }
-                    val phase = if (!isOnline()) {
-                        CommentsState.Phase.OFFLINE
-                    } else {
-                        if (isCommentsBackoffFailure(e)) {
-                            backoff.recordFailure(flight.serverGen, startedAt)
-                        }
-                        CommentsState.Phase.UNREACHABLE
-                    }
-                    finishFlight(
-                        flight = flight,
-                        finalState = CommentsState(latestGroups, latestSites, phase),
-                        storeGroups = if (hasFreshResponse) latestGroups else null,
-                        storeSites = if (hasFreshResponse) latestSites else null,
-                        storeFreshUntil = 0L,
-                    )
-                    return
-                }
-
-                if (!isCurrentFlight(flight)) {
-                    finishFlight(flight)
+                    if (isOnline() && isCommentsBackoffFailure(e)) backoff.recordFailure(flight.serverGen, startedAt)
+                    val state = latest.copy(phase = phaseWithoutAnswer()).takeIf { isStillAsked(flight) }
+                    end(flight, state, freshUntil = 0L.takeIf { isAnswered })
                     return
                 }
                 backoff.recordSuccess(flight.serverGen, startedAt)
 
-                val siteNames = siteNameLookup()
-                val siteStates = res.sites.map { st ->
-                    CommentSiteState(
-                        site = st.site,
-                        name = siteNames[st.site] ?: st.site,
-                        result = st.result,
-                        pick = st.pick,
-                    )
-                }
-                val groups = CommentsRequestBuilder.annotatePickedGroups(res.groups, req)
-                latestGroups = groups
-                latestSites = siteStates
-                hasFreshResponse = true
-
-                val hasPending = siteStates.any { it.result == CommentSiteState.Result.PENDING }
-                val canRetry = hasPending && attempt < MAX_PENDING_RETRIES
-
-                if (!canRetry) {
-                    val storeFreshUntil = if (hasPending) 0L else res.freshUntilMillis
-                    finishFlight(
-                        flight = flight,
-                        finalState = CommentsState(groups, siteStates, CommentsState.Phase.DONE),
-                        storeGroups = groups,
-                        storeSites = siteStates,
-                        storeFreshUntil = storeFreshUntil,
-                    )
+                val isEverySiteKnown = catalog.learn(answer.sites.map { it.site } + answer.groups.map { it.site }, server)
+                if (!isStillAsked(flight)) {
+                    end(flight, null)
                     return
                 }
-
-                if (stopIfNoCollectors(flight, groups, siteStates)) return
-
-                synchronized(lock) {
-                    if (activeFlights[flight.key] === flight) {
-                        flight.state.value = CommentsState(groups, siteStates, CommentsState.Phase.PARTIAL)
-                    } else {
-                        return
-                    }
+                latest = stateOf(answer)
+                if (!isEverySiteKnown) {
+                    // Whether the user wants to see the new one can't be told
+                    end(flight, latest.copy(phase = phaseWithoutAnswer()))
+                    return
                 }
+                isAnswered = true
 
+                val hasPending = latest.sites.any { it.result == CommentSiteState.Result.PENDING }
+                if (!hasPending || attempt == MAX_PENDING_RETRIES) {
+                    val freshUntil = if (hasPending) 0L else answer.freshUntilMillis
+                    end(flight, latest.copy(phase = CommentsState.Phase.DONE), freshUntil)
+                    return
+                }
+                synchronized(lock) { flight.progress.value = Progress(latest, isOver = false) }
+                if (!sleepWhileCollected(flight)) {
+                    end(flight, latest.takeIf { isStillAsked(flight) }, freshUntil = 0L)
+                    return
+                }
+                if (!isStillAsked(flight)) {
+                    end(flight, null)
+                    return
+                }
                 attempt++
-                val sleepJob = scope.launch { delay(pendingRetryMillis) }
-                flight.retrySleepJob = sleepJob
-                try {
-                    sleepJob.join()
-                } catch (_: CancellationException) {
-                    // Collector left during sleep
-                } finally {
-                    flight.retrySleepJob = null
-                }
-
-                if (stopIfNoCollectors(flight, groups, siteStates)) return
             }
         } finally {
-            synchronized(lock) {
-                if (activeFlights[flight.key] === flight) {
-                    activeFlights.remove(flight.key)
-                }
-            }
+            // Whatever went wrong, nobody waits for it without end
+            end(flight, latest.copy(phase = CommentsState.Phase.UNREACHABLE))
         }
     }
 
-    companion object {
+    /** False when everybody has left. Then nobody can join any more. */
+    private suspend fun sleepWhileCollected(flight: Flight): Boolean {
+        while (true) {
+            val sleep = synchronized(lock) {
+                if (flight.collectors == 0) {
+                    activeFlights.remove(flight.key)
+                    return false
+                }
+                scope.launch { delay(pendingRetryMillis) }.also { flight.retrySleep = it }
+            }
+            sleep.join()
+            if (!sleep.isCancelled) return true
+        }
+    }
+
+    private fun phaseWithoutAnswer(): CommentsState.Phase {
+        if (!isOnline()) return CommentsState.Phase.OFFLINE
+        backoff.ensureWakeTimer()
+        return CommentsState.Phase.UNREACHABLE
+    }
+
+    private fun stateOf(answer: CommentsFetchResult): CommentsState {
+        val names = catalog.sites.value.associate { it.id to it.name }
+        return CommentsState(
+            groups = answer.groups.filter { catalog.isShown(it.site) },
+            sites = answer.sites.filter { catalog.isShown(it.site) }.map {
+                CommentSiteState(site = it.site, name = names[it.site] ?: it.site, result = it.result, pick = it.pick)
+            },
+            phase = CommentsState.Phase.PARTIAL,
+        )
+    }
+
+    private companion object {
         const val MAX_PENDING_RETRIES = 2
     }
 }

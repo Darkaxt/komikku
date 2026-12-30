@@ -1,44 +1,41 @@
 package eu.kanade.tachiyomi.data.comments
 
-import eu.kanade.tachiyomi.data.scores.ScoreIds
-import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
 import eu.kanade.tachiyomi.data.scores.ScoreServer
 import eu.kanade.tachiyomi.data.scores.ScoresBackoff
+import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tachiyomi.domain.manga.model.Manga
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coordinates comment fetching, caching, pending retries, picked episodes, and translation.
  * Needs the scores' server address/key, not the scores' main switch.
+ *
+ * What a title or chapter asks is found out in one place, [inquiryOf], from what is stored at that moment. The flows
+ * only tell when to look again, and an answer counts only if its subject would still ask the same.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommentsRepositoryImpl(
@@ -49,6 +46,7 @@ class CommentsRepositoryImpl(
     private val queryResolver: ScoreQueryResolver,
     private val overrides: ScoreOverridesStore,
     private val pickedStore: CommentsPickedStore,
+    scoresClient: ScoresClient,
     private val sourceBaseUrl: (Long) -> String? = { null },
     private val networkOnline: Flow<Boolean> = emptyFlow(),
     private val initialBackoffMillis: Long = DEFAULT_INITIAL_BACKOFF_MILLIS,
@@ -61,7 +59,6 @@ class CommentsRepositoryImpl(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val serverGeneration = AtomicLong(0L)
-    private val observeCollectors = AtomicInteger(0)
 
     @Volatile
     private var isOnline: Boolean = true
@@ -69,23 +66,11 @@ class CommentsRepositoryImpl(
     /** Normalized server address that returned 404 for comments; cleared on server change. */
     private val unsupportedServer = MutableStateFlow<String?>(null)
 
-    private val _sites = MutableStateFlow(preferences.mergeSites(preferences.getRememberedSites()))
-    override val sites: StateFlow<List<CommentSite>> = _sites.asStateFlow()
-
-    private val _languages = MutableStateFlow(preferences.getRememberedLanguages())
-    override val languages: StateFlow<TranslationLanguages> = _languages.asStateFlow()
-
-    @Volatile
-    private var sitesLoadedForServer: String? = null
-
-    private val sitesRefreshLock = Any()
-    private var sitesRefreshJob: Job? = null
-    private var sitesRefreshServer: String? = null
-
     private val wakeTick = MutableStateFlow(0L)
-    private val subjectRefreshTicks = ConcurrentHashMap<String, MutableStateFlow<Long>>()
-    private val subjectObservers = ConcurrentHashMap<String, AtomicInteger>()
-    private val pendingRefreshes = ConcurrentHashMap<Pair<String, Long>, CompletableDeferred<Boolean>>()
+    private val subjects = CommentsSubjects()
+
+    /** Titles and chapters that something is kept for. */
+    internal val openSubjects: Int get() = subjects.size
 
     private val requestBuilder: CommentsRequestBuilder = CommentsRequestBuilder(
         queryResolver = queryResolver,
@@ -100,30 +85,51 @@ class CommentsRepositoryImpl(
         maxBackoffMillis = maxBackoffMillis,
         clock = clock,
         currentGeneration = { serverGeneration.get() },
-        hasActiveObservers = { observeCollectors.get() > 0 || translator.hasActiveCollectors() },
-        onWake = {
-            wakeTick.value = wakeTick.value + 1L
-            translator.onWake()
-        },
+        hasActiveObservers = { subjects.size > 0 || translator.hasActiveCollectors() },
+        onWake = ::wake,
+    )
+
+    private val catalog: CommentsCatalog = CommentsCatalog(
+        scope = scope,
+        client = client,
+        preferences = preferences,
+        backoff = backoff,
+        currentServer = scoresPreferences::server,
+        currentServerGen = serverGeneration::get,
+        isOnline = { isOnline },
+        onUnsupportedServer = { address -> unsupportedServer.value = address },
+        clock = clock,
+    )
+    override val sites: StateFlow<List<CommentSite>> = catalog.sites
+    override val languages: StateFlow<TranslationLanguages> = catalog.languages
+
+    private val titleMatch: CommentsTitleMatch = CommentsTitleMatch(
+        scope = scope,
+        client = scoresClient,
+        diskCache = diskCache,
+        backoff = backoff,
+        currentServer = scoresPreferences::server,
+        currentServerGen = serverGeneration::get,
+        isOnline = { isOnline },
+        clock = clock,
     )
 
     private val flights: CommentsFlightCoordinator = CommentsFlightCoordinator(
         scope = scope,
         client = client,
         diskCache = diskCache,
+        catalog = catalog,
         backoff = backoff,
-        currentServer = { scoresPreferences.server() },
         currentServerGen = { serverGeneration.get() },
         isOnline = { isOnline },
-        onUnsupportedServer = { addr -> unsupportedServer.value = addr },
-        siteNameLookup = { _sites.value.associate { it.id to it.name } },
+        onUnsupportedServer = { address -> unsupportedServer.value = address },
         pendingRetryMillis = pendingRetryMillis,
         clock = clock,
     )
 
     private val targetLanguageFlow: Flow<String> = combine(
         preferences.targetLanguage.changes(),
-        _languages,
+        catalog.languages,
     ) { _, langs ->
         preferences.resolveTargetLanguage(langs.to, appLocale())
     }.distinctUntilChanged()
@@ -140,11 +146,12 @@ class CommentsRepositoryImpl(
         isOnline = { isOnline },
         serverFlow = scoresPreferences.serverChanges(),
         targetFlow = combine(targetLanguageFlow, askedTarget) { _, _ -> currentTarget() }.distinctUntilChanged(),
-        modeFlow = preferences.translateMode.changes().map { CommentsTranslateMode.fromId(it) }.distinctUntilChanged(),
+        modeFlow = combine(preferences.translateMode.changes(), preferences.enabled.changes()) { _, _ -> currentMode() }
+            .distinctUntilChanged(),
         currentServer = { scoresPreferences.server() },
         currentServerGen = { serverGeneration.get() },
         currentTarget = ::currentTarget,
-        currentMode = { preferences.getTranslateMode() },
+        currentMode = ::currentMode,
         clock = clock,
     )
 
@@ -153,14 +160,8 @@ class CommentsRepositoryImpl(
             scoresPreferences.serverChanges().collect { server ->
                 serverGeneration.incrementAndGet()
                 unsupportedServer.value = null
-                sitesLoadedForServer = null
-                synchronized(sitesRefreshLock) {
-                    sitesRefreshJob?.cancel()
-                    sitesRefreshJob = null
-                    sitesRefreshServer = null
-                }
-                backoff.reset()
-                failAllPendingRefreshes()
+                catalog.onServerChanged()
+                endPause()
                 if (server != null) {
                     diskCache.ensureServerAddress(server.address)
                 }
@@ -168,81 +169,38 @@ class CommentsRepositoryImpl(
         }
         scope.launch {
             preferences.sitesConfig.changes().collect {
-                _sites.value = preferences.mergeSites(preferences.getRememberedSites())
+                catalog.onSwitchesChanged()
             }
         }
         scope.launch {
             networkOnline.distinctUntilChanged().collect { online ->
                 val wasOffline = !isOnline
                 isOnline = online
-                if (online && wasOffline) {
-                    wakeTick.value = wakeTick.value + 1L
-                    translator.onWake()
-                }
+                if (online && wasOffline) wake()
             }
         }
     }
 
-    /**
-     * Runs in the repository's own [scope], one job at a time per server so callers' cancellation
-     * (e.g. `flatMapLatest`) never aborts `getLanguages`, and updates sites and languages together.
-     */
+    /** Everybody who waits for the server looks again. */
+    private fun wake() {
+        wakeTick.update { it + 1L }
+        translator.onWake()
+    }
+
+    /** Also wakes the others, whose own alarm this takes away. */
+    private fun endPause() {
+        val wasPaused = backoff.isBackingOff()
+        backoff.reset()
+        if (wasPaused) wake()
+    }
+
+    /** Null while comments are off, without a server, and for one without the calls. */
+    private fun usableServer(): ScoreServer? =
+        scoresPreferences.server()?.takeIf { it.address != unsupportedServer.value && preferences.enabled.get() }
+
     override suspend fun refreshSites() {
         val server = scoresPreferences.server() ?: return
-        if (unsupportedServer.value == server.address) return
-        if (!isOnline || backoff.isBackingOff()) return
-        val gen = serverGeneration.get()
-        val job = synchronized(sitesRefreshLock) {
-            val active = sitesRefreshJob
-            if (active != null && active.isActive && sitesRefreshServer == server.address) {
-                active
-            } else {
-                sitesRefreshServer = server.address
-                scope.launch {
-                    runRefreshSites(server, gen)
-                }.also { sitesRefreshJob = it }
-            }
-        }
-        job.join()
-    }
-
-    private suspend fun runRefreshSites(server: ScoreServer, gen: Long) {
-        val startedAt = clock()
-        try {
-            val remoteSites = client.getSites(server)
-            if (scoresPreferences.server()?.address != server.address) return
-            backoff.recordSuccess(gen, startedAt)
-
-            val remoteLangs = try {
-                client.getLanguages(server)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            if (scoresPreferences.server()?.address != server.address) return
-
-            // Persist and publish sites + languages together at the end (Item 1)
-            preferences.setRememberedSites(remoteSites)
-            if (remoteLangs != null) {
-                preferences.setRememberedLanguages(remoteLangs)
-            }
-            sitesLoadedForServer = server.address
-            _sites.value = preferences.mergeSites(remoteSites)
-            if (remoteLangs != null) {
-                _languages.value = remoteLangs
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: CommentsNotSupportedException) {
-            if (scoresPreferences.server()?.address == server.address) {
-                unsupportedServer.value = server.address
-            }
-        } catch (e: Exception) {
-            if (scoresPreferences.server()?.address == server.address && isOnline && isCommentsBackoffFailure(e)) {
-                backoff.recordFailure(gen, startedAt)
-            }
-        }
+        if (unsupportedServer.value != server.address) catalog.load(server)
     }
 
     override fun isShown(place: CommentsPlace): Flow<Boolean> {
@@ -261,73 +219,39 @@ class CommentsRepositoryImpl(
     }
 
     override fun observe(subject: CommentsSubject): Flow<CommentsState> = flow {
-        val subjectKey = subjectKeyOf(subject)
-        val subjectTick = subjectRefreshTicks.computeIfAbsent(subjectKey) { MutableStateFlow(0L) }
-        val obsCount = subjectObservers.computeIfAbsent(subjectKey) { AtomicInteger(0) }
-        val consumedRefresh = AtomicLong(subjectTick.value)
-
-        observeCollectors.incrementAndGet()
-        obsCount.incrementAndGet()
-        val configFlow = combine(
-            scoresPreferences.serverChanges(),
-            unsupportedServer,
-            preferences.enabled.changes(),
-            _sites,
-            targetLanguageFlow,
-        ) { server, unsupported, enabled, _, _ ->
-            ObserveConfig(server, unsupported, enabled)
-        }
-
-        val subjectFlow = combine(
-            overrides.observe(subject.manga.source, subject.manga.url),
-            queryResolver.trackIds(subject.manga),
-            pickedStore.changes.onStartUnit(),
-            subjectTick,
-            wakeTick,
-        ) { override, trackIds, _, sTick, wTick ->
-            SubjectSnapshot(override, trackIds, sTick, wTick)
-        }
-
-        emitAll(
-            combine(configFlow, subjectFlow) { cfg, sub -> cfg to sub }
-                .flatMapLatest { (cfg, sub) ->
-                    val server = cfg.server
-                    if (server == null || cfg.unsupported == server.address || !cfg.enabled) {
-                        completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
-                        return@flatMapLatest flowOf(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
-                    }
-                    observeSnapshot(subject, subjectKey, server, sub, consumedRefresh)
-                },
-        )
-    }.onCompletion {
-        observeCollectors.decrementAndGet()
-        val subjectKey = subjectKeyOf(subject)
-        val remaining = subjectObservers[subjectKey]?.decrementAndGet() ?: 0
-        if (remaining <= 0) {
-            failPendingRefreshesFor(subjectKey)
+        val key = subjectKeyOf(subject)
+        val record = subjects.enter(key)
+        val offers = CommentsLastOffers()
+        try {
+            val settings = combine(
+                scoresPreferences.serverChanges(),
+                unsupportedServer,
+                preferences.enabled.changes(),
+                catalog.sites,
+                targetLanguageFlow,
+            ) { _, _, _, _, _ -> }
+            val ofSubject = combine(
+                overrides.observe(subject.manga.source, subject.manga.url),
+                queryResolver.trackIds(subject.manga),
+                pickedStore.observe(subject.manga.source, subject.manga.url),
+                record.refreshes,
+                wakeTick,
+            ) { _, _, _, _, _ -> }
+            emitAll(combine(settings, ofSubject) { _, _ -> }.flatMapLatest { ask(subject, key, record, offers) })
+        } finally {
+            subjects.leave(key)
         }
     }.flowOn(dispatcher)
 
     override suspend fun refresh(subject: CommentsSubject): Boolean {
-        val server = scoresPreferences.server() ?: return false
-        if (unsupportedServer.value == server.address || !preferences.enabled.get()) return false
-        val key = subjectKeyOf(subject)
-        if ((subjectObservers[key]?.get() ?: 0) <= 0) return false
-
-        backoff.reset()
-        val deferred = CompletableDeferred<Boolean>()
-        val tickFlow = subjectRefreshTicks.computeIfAbsent(key) { MutableStateFlow(0L) }
-        val newTick = synchronized(tickFlow) {
-            val next = tickFlow.value + 1L
-            pendingRefreshes[key to next] = deferred
-            tickFlow.value = next
-            next
+        if (usableServer() == null) return false
+        val waiter = subjects.refresh(subjectKeyOf(subject)) ?: return false
+        endPause()
+        return try {
+            waiter.await()
+        } finally {
+            subjects.forget(waiter)
         }
-        if ((subjectObservers[key]?.get() ?: 0) <= 0) {
-            pendingRefreshes.remove(key to newTick)?.complete(false)
-            return false
-        }
-        return deferred.await()
     }
 
     override suspend fun page(
@@ -337,7 +261,8 @@ class CommentsRepositoryImpl(
         cursor: String?,
         parent: String?,
     ): CommentPage = withContext(dispatcher) {
-        val server = scoresPreferences.server() ?: return@withContext CommentPage.Failed(offline = false)
+        val server = usableServer()?.takeUnless { catalog.isOff(group.site) }
+            ?: return@withContext CommentPage.Failed(offline = false)
         if (!isOnline) return@withContext CommentPage.Failed(offline = true)
         if (backoff.isBackingOff()) {
             backoff.ensureWakeTimer()
@@ -365,7 +290,7 @@ class CommentsRepositoryImpl(
         start: Int?,
         release: String?,
     ): EpisodeWindow? = withContext(dispatcher) {
-        val server = scoresPreferences.server() ?: return@withContext null
+        val server = usableServer()?.takeIf { holds(from) != null } ?: return@withContext null
         if (!isOnline) return@withContext null
         if (backoff.isBackingOff()) {
             backoff.ensureWakeTimer()
@@ -376,7 +301,7 @@ class CommentsRepositoryImpl(
         try {
             val res = client.fetchEpisodes(from = from, near = near, start = start, release = release, server = server)
             backoff.recordSuccess(gen, startedAt)
-            res
+            res.copy(releases = CommentsReleases.sorted(res.releases, currentTarget())).takeIf { holds(from) != null }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -389,11 +314,11 @@ class CommentsRepositoryImpl(
 
     override suspend fun pick(subject: CommentsSubject.Chapter, from: PickFrom, episode: Episode) {
         withContext(dispatcher) {
-            val match = PickMatch.fromOverride(overrides.get(subject.manga.source, subject.manga.url))
+            val offer = holds(from, subject) ?: return@withContext
             pickedStore.pick(
                 sourceId = subject.manga.source,
                 mangaUrl = subject.manga.url,
-                match = match,
+                match = offer.match,
                 from = from,
                 chapter = subject.chapter,
                 episode = episode,
@@ -403,15 +328,31 @@ class CommentsRepositoryImpl(
 
     override suspend fun removePick(subject: CommentsSubject.Chapter, from: PickFrom) {
         withContext(dispatcher) {
-            val match = PickMatch.fromOverride(overrides.get(subject.manga.source, subject.manga.url))
+            val offer = holds(from, subject) ?: return@withContext
             pickedStore.removePick(
                 sourceId = subject.manga.source,
                 mangaUrl = subject.manga.url,
                 site = from.site,
-                match = match,
+                match = offer.match,
             )
         }
     }
+
+    /** What [from] was offered under, if that is all the same now: comments and site on, server and match. */
+    private suspend fun holds(from: PickFrom, subject: CommentsSubject? = null): CommentsPickOffer? {
+        val offer = CommentsPickOffer.decode(from.match) ?: return null
+        val server = usableServer() ?: return null
+        if (catalog.isOff(from.site)) return null
+        val title = subject?.manga
+            ?: Manga.create().copy(id = offer.mangaId, source = offer.sourceId, url = offer.mangaUrl)
+        return offer.takeIf { it == offerOf(server, title, matchOf(title)) }
+    }
+
+    private fun offerOf(server: ScoreServer, title: Manga, match: PickMatch) =
+        CommentsPickOffer(server.address, title.source, title.id, title.url, match)
+
+    private suspend fun matchOf(title: Manga): PickMatch =
+        PickMatch.of(overrides.get(title.source, title.url), queryResolver.trackIds(title).first())
 
     override fun translation(ref: String, comment: Comment): Flow<Translation> =
         translator.translation(ref, comment)
@@ -424,125 +365,121 @@ class CommentsRepositoryImpl(
         translator.reveal(ref, comment, number)
     }
 
-    private data class ObserveConfig(
-        val server: ScoreServer?,
-        val unsupported: String?,
-        val enabled: Boolean,
-    )
+    /** What is to be asked for a subject now. */
+    private class Inquiry(
+        val server: ScoreServer,
+        val built: CommentsRequestBuilder.BuiltRequest,
+        val match: String,
+        /** Null for a title with one name, or whose entry is known by ids. */
+        val name: CommentsTitleMatch.Known?,
+    ) {
+        val isNameKnown = built.names == null || name != null
+        val isNameFresh = built.names == null || name?.isFresh == true
 
-    private data class SubjectSnapshot(
-        val override: ScoreOverride?,
-        val trackIds: ScoreIds,
-        val refreshTick: Long,
-        val wakeTick: Long,
-    )
+        fun isSameAs(other: Inquiry?): Boolean = other != null && server == other.server &&
+            built.cacheKey == other.built.cacheKey && isNameKnown == other.isNameKnown
+    }
 
-    private fun observeSnapshot(
-        subject: CommentsSubject,
-        subjectKey: String,
-        server: ScoreServer,
-        sub: SubjectSnapshot,
-        consumedRefresh: AtomicLong,
-    ): Flow<CommentsState> = flow {
-        val sites = _sites.value
-        val target = currentTarget()
-        askedTarget.value = target
+    /** Null when there is nothing to ask. */
+    private suspend fun inquiryOf(subject: CommentsSubject): Inquiry? {
+        val server = usableServer() ?: return null
+        diskCache.ensureServerAddress(server.address)
+        val override = overrides.get(subject.manga.source, subject.manga.url)
+        val trackIds = queryResolver.trackIds(subject.manga).first()
+        val listed = catalog.sites.value
         val built = requestBuilder.build(
             subject = subject,
-            override = sub.override,
-            trackIds = sub.trackIds,
-            sites = sites,
-            target = target,
-        )
-        if (built == null) {
-            emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
-            completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
-            return@flow
-        }
-
-        diskCache.ensureServerAddress(server.address)
-        val cached = diskCache.get(built.cacheKey)
-        val forceRefresh = sub.refreshTick > consumedRefresh.get()
-        if (cached != null) {
-            val fresh = !forceRefresh && diskCache.isFresh(cached)
-            emit(
-                CommentsState(
-                    groups = cached.groups,
-                    sites = cached.sites,
-                    phase = if (fresh) CommentsState.Phase.DONE else CommentsState.Phase.PARTIAL,
-                ),
-            )
-            if (fresh) {
-                completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = true)
-                return@flow
-            }
-        } else {
-            emit(CommentsState(phase = CommentsState.Phase.LOADING))
-        }
-
-        if (!isOnline) {
-            emit(
-                CommentsState(
-                    groups = cached?.groups.orEmpty(),
-                    sites = cached?.sites.orEmpty(),
-                    phase = CommentsState.Phase.OFFLINE,
-                ),
-            )
-            completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
-            return@flow
-        }
-
-        if (sitesLoadedForServer != server.address) {
-            refreshSites()
-            if (unsupportedServer.value == server.address) {
-                emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
-                completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
-                return@flow
-            }
-        }
-
-        if (backoff.isBackingOff()) {
-            backoff.ensureWakeTimer()
-            emit(
-                CommentsState(
-                    groups = cached?.groups.orEmpty(),
-                    sites = cached?.sites.orEmpty(),
-                    phase = CommentsState.Phase.UNREACHABLE,
-                ),
-            )
-            completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = false)
-            return@flow
-        }
-
-        // Other sites or languages have arrived: ask only with these, so that the user's switches count
-        if (sites != _sites.value || target != currentTarget()) {
-            emitAll(observeSnapshot(subject, subjectKey, server, sub, consumedRefresh))
-            return@flow
-        }
-
-        if (forceRefresh) {
-            consumedRefresh.set(sub.refreshTick)
-        }
-
-        val flightFlow = flights.collectFlight(
+            override = override,
+            trackIds = trackIds,
+            sites = listed,
+            target = currentTarget(),
+            absentSitesOff = preferences.absentSitesOff(listed),
+            matchedName = { titleMatch.remembered(it)?.title },
+        ) ?: return null
+        return Inquiry(
             server = server,
-            serverGen = serverGeneration.get(),
-            cacheKey = built.cacheKey,
-            req = built.request,
-            cached = cached,
-            refreshTick = sub.refreshTick,
-            forceNew = forceRefresh,
-            isMatchCurrent = { overrides.get(subject.manga.source, subject.manga.url) == sub.override },
+            built = built,
+            match = offerOf(server, subject.manga, PickMatch.of(override, trackIds)).encode(),
+            name = built.names?.let(titleMatch::remembered),
         )
-        flightFlow.collect { state ->
-            emit(state)
-            if (isTerminalPhase(state.phase)) {
-                completeRefreshesUpTo(subjectKey, sub.refreshTick, answered = state.phase == CommentsState.Phase.DONE)
+    }
+
+    /** From what is remembered to the end of the question. Begins again when something has changed that no flow tells. */
+    private fun ask(
+        subject: CommentsSubject,
+        key: String,
+        record: CommentsSubjects.Record,
+        offers: CommentsLastOffers,
+    ): Flow<CommentsState> = flow {
+        val refresh = record.refreshes.value
+        while (true) {
+            val inquiry = inquiryOf(subject)
+            if (inquiry == null) {
+                emit(CommentsState(phase = CommentsState.Phase.UNAVAILABLE))
+                subjects.end(record, refresh, answered = false)
+                return@flow
             }
+            val request = inquiry.built.request
+            askedTarget.value = request.target
+
+            suspend fun show(state: CommentsState) {
+                emit(offers.addTo(state, request.chapter?.picked.orEmpty(), inquiry.match, catalog::isOff))
+                if (isTerminalPhase(state.phase)) {
+                    subjects.end(record, refresh, answered = state.phase == CommentsState.Phase.DONE)
+                }
+            }
+
+            val cached = if (inquiry.isNameKnown) diskCache.get(inquiry.built.cacheKey) else null
+            if (cached != null && diskCache.isFresh(cached) && !subjects.isOpen(record, refresh)) {
+                show(CommentsState(cached.groups, cached.sites, CommentsState.Phase.DONE))
+                return@flow
+            }
+            val remembered = if (cached != null) {
+                CommentsState(cached.groups, cached.sites, CommentsState.Phase.PARTIAL)
+            } else {
+                CommentsState(phase = CommentsState.Phase.LOADING)
+            }
+            show(remembered)
+
+            if (!isOnline) {
+                show(remembered.copy(phase = CommentsState.Phase.OFFLINE))
+                return@flow
+            }
+            if (!catalog.isLoadedFrom(inquiry.server)) catalog.load(inquiry.server)
+            val isPaused = backoff.isBackingOff()
+            if (isPaused || !(inquiry.isNameFresh || titleMatch.find(inquiry.built.names!!, inquiry.server))) {
+                // Not for a server that turned out to have no comments, or another one
+                if (usableServer() != inquiry.server) continue
+                backoff.ensureWakeTimer()
+                val phase = if (isOnline) CommentsState.Phase.UNREACHABLE else CommentsState.Phase.OFFLINE
+                show(remembered.copy(phase = phase))
+                return@flow
+            }
+            // Other sites, a language or a name may have arrived: ask only with these
+            if (!inquiry.isSameAs(inquiryOf(subject))) continue
+
+            var isOver = false
+            flights.collect(
+                server = inquiry.server,
+                cacheKey = inquiry.built.cacheKey,
+                request = request,
+                remembered = remembered,
+                asker = key,
+                isAsked = { inquiry.isSameAs(inquiryOf(subject)) },
+            ).collect { state ->
+                if (state != null) {
+                    isOver = isTerminalPhase(state.phase)
+                    show(state)
+                }
+            }
+            if (isOver) return@flow
         }
     }
 
-    private fun currentTarget(): String = preferences.resolveTargetLanguage(_languages.value.to, appLocale())
+    private fun currentMode(): CommentsTranslateMode =
+        if (preferences.enabled.get()) preferences.getTranslateMode() else CommentsTranslateMode.NEVER
+
+    private fun currentTarget(): String = preferences.resolveTargetLanguage(catalog.languages.value.to, appLocale())
 
     private fun isTerminalPhase(phase: CommentsState.Phase): Boolean = when (phase) {
         CommentsState.Phase.DONE,
@@ -555,37 +492,9 @@ class CommentsRepositoryImpl(
         -> false
     }
 
-    private fun completeRefreshesUpTo(subjectKey: String, tick: Long, answered: Boolean) {
-        if (tick <= 0L) return
-        for (k in pendingRefreshes.keys.toList()) {
-            if (k.first == subjectKey && k.second <= tick) {
-                pendingRefreshes.remove(k)?.complete(answered)
-            }
-        }
-    }
-
-    private fun failPendingRefreshesFor(subjectKey: String) {
-        for (k in pendingRefreshes.keys.toList()) {
-            if (k.first == subjectKey) {
-                pendingRefreshes.remove(k)?.complete(false)
-            }
-        }
-    }
-
-    private fun failAllPendingRefreshes() {
-        for (k in pendingRefreshes.keys.toList()) {
-            pendingRefreshes.remove(k)?.complete(false)
-        }
-    }
-
     private fun subjectKeyOf(subject: CommentsSubject): String = when (subject) {
         is CommentsSubject.Title -> "T|${subject.manga.source}|${subject.manga.url}"
         is CommentsSubject.Chapter -> "C|${subject.manga.source}|${subject.manga.url}|${subject.chapter.url}"
-    }
-
-    private fun Flow<Unit>.onStartUnit(): Flow<Unit> = flow {
-        emit(Unit)
-        collect { emit(Unit) }
     }
 
     companion object {

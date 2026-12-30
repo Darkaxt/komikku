@@ -69,7 +69,7 @@ class CommentsPickedExamplesTest {
             .copy(id = 1L, source = 10L, url = "/title/1", ogTitle = "Secret Tower", ogAuthor = "Lee Writer")
         picks.forEach {
             val episode = Episode(it.episode, null, "", null)
-            pickedStore.pick(title.source, title.url, PickMatch.fromOverride(null), it.from, it.chapter, episode)
+            pickedStore.pick(title.source, title.url, PickMatch.of(null, ScoreIds()), it.from, it.chapter, episode)
         }
         val overrides = ScoreOverridesStore(scoresPreferences)
         val request = CommentsRequestBuilder(
@@ -102,7 +102,8 @@ class CommentsPickedExamplesTest {
         val expected = file.getValue("request").jsonObject.getValue("body")
         comparable(Json.parseToJsonElement(question)) shouldBe comparable(expected)
         answer.groups.forEach { it.items.shouldNotBeEmpty() }
-        return CommentsRequestBuilder.annotatePickedGroups(answer.groups, request).map { it.picked }
+        val shown = CommentsState(answer.groups).withPicks(request.chapter.shouldNotBeNull().picked, match = "")
+        return shown.groups.map { it.picked }
     }
 
     /** 2 and 2.0 are the same. For an exact pick the server reads neither `number` nor `unbroken`. */

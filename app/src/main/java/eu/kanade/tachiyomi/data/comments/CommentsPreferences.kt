@@ -76,6 +76,12 @@ class CommentsPreferences(
         return result
     }
 
+    /** Those the user switched off that are not among the [listed] ones: they may come back. */
+    fun absentSitesOff(listed: List<CommentSite>): List<String> {
+        val ids = listed.mapTo(HashSet(listed.size)) { it.id.lowercase(Locale.ROOT) }
+        return getAllSiteConfigs().filter { !it.enabled && it.id !in ids }.map { it.id }
+    }
+
     /**
      * Updates order and enabled flags for [known] sites while preserving any stored sites
      * the current server does not list.

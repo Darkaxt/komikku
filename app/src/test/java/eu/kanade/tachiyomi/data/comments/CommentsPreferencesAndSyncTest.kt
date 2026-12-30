@@ -5,8 +5,10 @@ import eu.kanade.tachiyomi.data.backup.create.creators.PreferenceBackupCreator
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
+import eu.kanade.tachiyomi.data.scores.ScoreIds
 import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
+import eu.kanade.tachiyomi.data.scores.ScoresClient
 import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.sync.filterRemotePreferencesForSync
 import eu.kanade.tachiyomi.data.sync.syncBackupOptions
@@ -35,7 +37,7 @@ class CommentsPreferencesAndSyncTest {
         CommentsPickedStore(prefs).pick(
             sourceId = 10L,
             mangaUrl = "/manga/1",
-            match = PickMatch.fromOverride(null),
+            match = PickMatch.of(null, ScoreIds()),
             from = PickFrom("toons", "95", "en"),
             chapter = tachiyomi.domain.chapter.model.Chapter.create().copy(url = "/ch/1", chapterNumber = 1.0),
             episode = Episode("e1", 1.0, "Ep 1", null),
@@ -150,6 +152,7 @@ class CommentsPreferencesAndSyncTest {
             queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
             overrides = overrides,
             pickedStore = CommentsPickedStore(commentsPrefs),
+            scoresClient = ScoresClient(scoresPrefs),
             dispatcher = StandardTestDispatcher(testScheduler),
         )
 

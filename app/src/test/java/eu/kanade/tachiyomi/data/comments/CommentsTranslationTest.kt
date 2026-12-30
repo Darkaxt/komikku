@@ -1,94 +1,24 @@
 package eu.kanade.tachiyomi.data.comments
 
-import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
-import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
-import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
-import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommentsTranslationTest {
 
-    private fun buildRepo(
-        dispatcher: TestDispatcher,
-        mode: CommentsTranslateMode = CommentsTranslateMode.AUTO,
-        networkOnline: MutableStateFlow<Boolean> = MutableStateFlow(true),
-        handler: suspend (String) -> Pair<Int, String>,
-    ): Triple<CommentsPreferences, CommentsRepositoryImpl, List<String>> {
-        val store = InMemoryPreferenceStore()
-        val scoresPrefs = ScoresPreferences(store)
-        scoresPrefs.setServer("https://scores.example.test", "key")
-        val commentsPrefs = CommentsPreferences(store)
-        commentsPrefs.translateMode.set(mode.id)
-        val bodies = mutableListOf<String>()
-        val server = FakeCommentsServer(dispatcher) {
-            if (it.path == "/comments/translate") bodies += it.body
-            handler(it.body)
-        }
-
-        val dir = File.createTempFile("comments-tr-test", "").apply {
-            delete()
-            mkdirs()
-            deleteOnExit()
-        }
-        val overrides = ScoreOverridesStore(scoresPrefs)
-        val repo = CommentsRepositoryImpl(
-            scoresPreferences = scoresPrefs,
-            preferences = commentsPrefs,
-            client = CommentsClient(scoresPrefs, clientFactory = { server.client }),
-            diskCache = CommentsDiskCache(File(dir, "comments_cache.json"), persistDelayMillis = 0L),
-            queryResolver = ScoreQueryResolver(overrides, { emptyList() }, { null }),
-            overrides = overrides,
-            pickedStore = CommentsPickedStore(commentsPrefs),
-            networkOnline = networkOnline,
-            initialBackoffMillis = 5000L,
-            clock = dispatcher.scheduler::currentTime,
-            dispatcher = dispatcher,
-        )
-        return Triple(commentsPrefs, repo, bodies)
-    }
-
-    private fun sampleComment(multiBlockHidden: Boolean = false): Comment {
-        val blocks = if (multiBlockHidden) {
-            listOf(
-                CommentBlock(false, listOf(CommentSpan.Text("Intro "), CommentSpan.Hidden(1, listOf(CommentSpan.Text("h1a"))))),
-                CommentBlock(false, listOf(CommentSpan.Hidden(1, listOf(CommentSpan.Text("h1b"))))),
-            )
-        } else {
-            listOf(
-                CommentBlock(
-                    false,
-                    listOf(
-                        CommentSpan.Text("Visible "),
-                        CommentSpan.Hidden(1, listOf(CommentSpan.Text("orig1"))),
-                        CommentSpan.Hidden(2, listOf(CommentSpan.Text("orig2"))),
-                    ),
-                ),
-            )
-        }
-        return Comment(
-            id = "c1", rev = "rev1", author = "reader", text = blocks, url = "",
-            createdAt = 1_800_000_000_000L, language = "ko", likes = 1,
-            score = null, recommendation = null, spoiler = false, replies = 0,
-        )
-    }
-
     @Test
     fun `ON_TAP reveal only records number until user taps translate, then translates both`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.ON_TAP) { body ->
+        val (_, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.ON_TAP) { body ->
             if (body.contains("reveal")) {
                 200 to """{"items":[{"id":"c1","state":"ok","from":"ko","passages":[{"n":1,"text":[{"kind":"text","spans":[{"text":"tr1"}]}]}]}]}"""
             } else {
@@ -125,7 +55,7 @@ class CommentsTranslationTest {
     @Test
     fun `multi-block passage distributes blocks across spans instead of duplicating`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
+        val (_, repo, _) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
             if (body.contains("reveal")) {
                 200 to """{"items":[{"id":"c1","state":"ok","from":"ko","passages":[{"n":1,"text":[{"kind":"text","spans":[{"text":"partA"}]},{"kind":"text","spans":[{"text":"partB"}]}]}]}]}"""
             } else {
@@ -153,7 +83,7 @@ class CommentsTranslationTest {
     @Test
     fun `visible and reveal requested together send two separate calls`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
+        val (_, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
             if (body.contains("reveal")) {
                 200 to """{"items":[{"id":"c1","state":"ok","from":"ko","passages":[{"n":1,"text":[{"kind":"text","spans":[{"text":"tr1"}]}]}]}]}"""
             } else {
@@ -180,7 +110,7 @@ class CommentsTranslationTest {
     @Test
     fun `passage failure keeps visible translation and scroll away preserves state`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
+        val (_, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
             if (body.contains("reveal")) {
                 200 to """{"items":[{"id":"c1","state":"failed"}]}"""
             } else {
@@ -215,7 +145,7 @@ class CommentsTranslationTest {
     @Test
     fun `changing mode to NEVER updates active collector immediately`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (prefs, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
+        val (prefs, repo, _) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
             200 to """{"items":[{"id":"c1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"tr"}]}]}]}"""
         }
         val comment = sampleComment()
@@ -236,7 +166,7 @@ class CommentsTranslationTest {
     fun `scrolling away while Running or pending resumes on return`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val calls = AtomicInteger(0)
-        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
+        val (_, repo, _) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
             if (calls.incrementAndGet() == 1) {
                 200 to """{"items":[{"id":"c1","state":"pending","retry_after":3}]}"""
             } else {
@@ -269,7 +199,7 @@ class CommentsTranslationTest {
     fun `offline translation wakes automatically when connection returns`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val online = MutableStateFlow(false)
-        val (_, repo, _) = buildRepo(dispatcher, CommentsTranslateMode.AUTO, online) { _ ->
+        val (_, repo, _) = translationRepo(dispatcher, CommentsTranslateMode.AUTO, online) { _ ->
             200 to """{"items":[{"id":"c1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"ONLINE_TR"}]}]}]}"""
         }
         val comment = sampleComment()
@@ -290,7 +220,7 @@ class CommentsTranslationTest {
     @Test
     fun `unsure passage keeps visible Done and reveal on same language asks nothing`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
+        val (_, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { body ->
             if (body.contains("reveal")) {
                 200 to """{"items":[{"id":"c1","state":"unsure"}]}"""
             } else {
@@ -323,7 +253,7 @@ class CommentsTranslationTest {
     fun `translate with null from keeps earlier user-chosen language`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val calls = AtomicInteger(0)
-        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
+        val (_, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
             when (calls.incrementAndGet()) {
                 1 -> 200 to """{"items":[{"id":"c1","state":"unsure"}]}"""
                 2 -> 200 to """{"items":[{"id":"c1","state":"failed"}]}"""
@@ -356,7 +286,7 @@ class CommentsTranslationTest {
     fun `whole-comment spoiler uses passage 0 alone in both orders and for failed unsure same`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var nextState = "ok"
-        val (_, repo, bodies) = buildRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
+        val (_, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.AUTO) { _ ->
             when (nextState) {
                 "ok" -> 200 to """{"items":[{"id":"s1","state":"ok","from":"ko","passages":[{"n":0,"text":[{"kind":"text","spans":[{"text":"SPOILER_TR"}]}]}]}]}"""
                 "failed" -> 200 to """{"items":[{"id":"s2","state":"failed"}]}"""

@@ -51,16 +51,22 @@ data class CommentSiteInfo(
     )
 }
 
+/** What decides which entry a title is: the user's correction, otherwise his trackers, otherwise its name. */
 @Serializable
 data class PickMatch(
     val mode: String,
     val id: Long? = null,
+    val ids: ScoreIds? = null,
 ) {
     companion object {
-        fun fromOverride(override: ScoreOverride?): PickMatch = when (override) {
+        fun of(override: ScoreOverride?, trackIds: ScoreIds): PickMatch = when (override) {
             is ScoreOverride.Suppress -> PickMatch(CommentQueryMode.SOURCE_ONLY.id)
-            is ScoreOverride.Link -> PickMatch(CommentQueryMode.LINKED.id, override.mangabakaId)
-            null -> PickMatch(CommentQueryMode.AUTO.id)
+            is ScoreOverride.Link -> PickMatch(CommentQueryMode.LINKED.id, id = override.mangabakaId)
+            null -> if (trackIds.isEmpty()) {
+                PickMatch(CommentQueryMode.AUTO.id)
+            } else {
+                PickMatch(CommentQueryMode.LINKED.id, ids = trackIds)
+            }
         }
     }
 }
