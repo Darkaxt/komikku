@@ -225,6 +225,18 @@ class AutoTrackerTest {
     }
 
     @Test
+    fun `a service that fails while the list is read is tried again at the next opening`() {
+        bed.failingBinds += MANGAUPDATES
+
+        bed.open()
+        bed.linked() shouldBe ALL_LINKS - MANGAUPDATES
+
+        bed.failingBinds.clear()
+        bed.open()
+        bed.linked() shouldBe ALL_LINKS
+    }
+
+    @Test
     fun `a service that throws doesn't stop the others`() {
         bed.beforeLookup = { if (it == ANILIST) error("broken") }
 

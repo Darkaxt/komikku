@@ -1,0 +1,156 @@
+package eu.kanade.tachiyomi.data.track.auto
+
+import android.net.Uri
+import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
+import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
+import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import eu.kanade.tachiyomi.network.HttpException
+import eu.kanade.tachiyomi.network.NetworkHelper
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.InjektScope
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.registry.default.DefaultRegistrar
+
+/** Without the user, only the service's word that a title is not in the list may lead to adding it. */
+class QuietBindTest {
+    private lateinit var previousInjekt: InjektScope
+    private var list = 200 to """{"list_id":2,"status":{"chapter":7}}"""
+    private var rating = 200 to """{"rating":8.5}"""
+
+    /** The paths of all that would change something. */
+    private val written = mutableListOf<String>()
+
+    @BeforeEach
+    fun setUp() {
+        previousInjekt = Injekt
+        val network = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            val (code, body) = when {
+                request.method != "GET" -> (200 to "{}").also { written += path }
+                path.endsWith("/rating") -> rating
+                else -> list
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val networkHelper = mockk<NetworkHelper> { every { client } returns network }
+        Injekt = InjektScope(DefaultRegistrar()).apply {
+            addSingleton(TrackPreferences(TrackPreferenceStore()))
+            addSingleton(networkHelper)
+            addSingleton(
+                Json {
+                    ignoreUnknownKeys = true
+                    explicitNulls = false
+                },
+            )
+        }
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Injekt = previousInjekt
+    }
+
+    private fun entry() = TrackSearch.create(7L).apply { remote_id = 5L }
+
+    private suspend fun bindQuietly() = withContext(QuietTracking) { MangaUpdates(7L).bind(entry(), false) }
+
+    @Test
+    fun `MangaUpdates keeps the list, progress and score of an entry that is there`(): Unit = runBlocking {
+        val bound = bindQuietly()
+
+        bound.status shouldBe MangaUpdates.COMPLETE_LIST
+        bound.last_chapter_read shouldBe 7.0
+        bound.score shouldBe 8.5
+        written.shouldBeEmpty()
+    }
+
+    @Test
+    fun `MangaUpdates adds a title that it says is not in the list`(): Unit = runBlocking {
+        list = 404 to "{}"
+
+        bindQuietly().status shouldBe MangaUpdates.WISH_LIST
+
+        written shouldContainExactly listOf("/v1/lists/series")
+    }
+
+    @Test
+    fun `MangaUpdates writes nothing when the list or the rating can't be read`(): Unit = runBlocking {
+        val goodList = list
+        list = 500 to "{}"
+        shouldThrow<HttpException> { bindQuietly() }.code shouldBe 500
+
+        // As it answers without a login
+        list = 200 to "{}"
+        shouldThrow<IllegalStateException> { bindQuietly() }
+
+        list = goodList
+        rating = 500 to "{}"
+        shouldThrow<HttpException> { bindQuietly() }.code shouldBe 500
+
+        written.shouldBeEmpty()
+    }
+
+    @Test
+    fun `an entry without a rating is no failure`(): Unit = runBlocking {
+        for (none in listOf(404 to "{}", 200 to "{}")) {
+            rating = none
+            bindQuietly().score shouldBe 0.0
+        }
+        written.shouldBeEmpty()
+    }
+
+    @Test
+    fun `by hand MangaUpdates still adds after any error, and does without a rating`(): Unit = runBlocking {
+        rating = 500 to "{}"
+        MangaUpdates(7L).bind(entry(), false).status shouldBe MangaUpdates.COMPLETE_LIST
+        written.shouldBeEmpty()
+
+        list = 500 to "{}"
+        MangaUpdates(7L).bind(entry(), false).status shouldBe MangaUpdates.WISH_LIST
+        written shouldContainExactly listOf("/v1/lists/series")
+    }
+
+    @Test
+    fun `Kitsu doesn't add a title whose entry in the list can't be read`(): Unit = runBlocking {
+        val address = mockk<Uri> { every { this@mockk.toString() } returns "https://kitsu.app/api/edge/library-entries" }
+        val builder = mockk<Uri.Builder>()
+        every { builder.encodedQuery(any()) } returns builder
+        every { builder.appendQueryParameter(any(), any()) } returns builder
+        every { builder.build() } returns address
+        every { address.buildUpon() } returns builder
+        mockkStatic(Uri::class)
+        try {
+            every { Uri.parse(any()) } returns address
+            list = 200 to """{"data":[{"id":"1","attributes":{"status":"current","progress":3,"private":false}}]}"""
+
+            shouldThrow<IllegalStateException> {
+                withContext(QuietTracking) { Kitsu(3L).bind(entry(), false) }
+            }.message shouldBe "Unreadable list entry"
+
+            written.shouldBeEmpty()
+        } finally {
+            unmockkStatic(Uri::class)
+        }
+    }
+}
