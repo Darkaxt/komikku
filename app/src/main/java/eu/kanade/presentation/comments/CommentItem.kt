@@ -3,7 +3,9 @@ package eu.kanade.presentation.comments
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +94,9 @@ internal fun CommentItem(
                         onLoadAgain = model::refresh,
                     )
                 }
+                // A button brings its own space
+                val endsWithButton = comment.replies > 0 || (!covered && hasLine(look.translation))
+                if (!endsWithButton) Spacer(Modifier.height(12.dp))
             }
         }
         if (comment.replies > 0) {

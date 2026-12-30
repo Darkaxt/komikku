@@ -30,6 +30,11 @@ import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 
+internal fun hasLine(translation: Translation?): Boolean = when (translation) {
+    null, Translation.None, Translation.Unsupported -> false
+    else -> true
+}
+
 /** Where a comment's translation stands, always one row high. Nothing when there is nothing to say or to do. */
 @Composable
 internal fun TranslationLine(

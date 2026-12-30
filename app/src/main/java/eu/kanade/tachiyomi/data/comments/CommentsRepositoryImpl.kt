@@ -128,6 +128,9 @@ class CommentsRepositoryImpl(
         preferences.resolveTargetLanguage(langs.to, appLocale())
     }.distinctUntilChanged()
 
+    /** Nothing tells of a new language of the app: the translations follow when a question is asked in it. */
+    private val askedTarget = MutableStateFlow("")
+
     private val translator: CommentsTranslator = CommentsTranslator(
         scope = scope,
         dispatcher = dispatcher,
@@ -136,7 +139,7 @@ class CommentsRepositoryImpl(
         backoff = backoff,
         isOnline = { isOnline },
         serverFlow = scoresPreferences.serverChanges(),
-        targetFlow = targetLanguageFlow,
+        targetFlow = combine(targetLanguageFlow, askedTarget) { _, _ -> currentTarget() }.distinctUntilChanged(),
         modeFlow = preferences.translateMode.changes().map { CommentsTranslateMode.fromId(it) }.distinctUntilChanged(),
         currentServer = { scoresPreferences.server() },
         currentServerGen = { serverGeneration.get() },
@@ -443,6 +446,7 @@ class CommentsRepositoryImpl(
     ): Flow<CommentsState> = flow {
         val sites = _sites.value
         val target = currentTarget()
+        askedTarget.value = target
         val built = requestBuilder.build(
             subject = subject,
             override = sub.override,

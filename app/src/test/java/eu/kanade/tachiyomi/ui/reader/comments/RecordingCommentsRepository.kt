@@ -21,12 +21,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Remembers which questions came and how many are still open. No question ever gets its answer. */
+/** Remembers which questions came and how many are still open. Without an [answer] they stay without one. */
 class RecordingCommentsRepository : CommentsRepository {
     val shown = CommentsPlace.entries.associateWith { MutableStateFlow(true) }
 
     /** Filled at the call, on the main thread. */
     val questions = mutableListOf<CommentsSubject>()
+    var answer = CommentsState()
     private val collectors = AtomicInteger()
 
     /** Changes on another thread a little later: wait for it. */
@@ -37,7 +38,7 @@ class RecordingCommentsRepository : CommentsRepository {
         return flow {
             collectors.incrementAndGet()
             try {
-                emit(CommentsState())
+                emit(answer)
                 awaitCancellation()
             } finally {
                 collectors.decrementAndGet()

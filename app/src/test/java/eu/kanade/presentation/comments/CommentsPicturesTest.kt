@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import eu.kanade.presentation.manga.components.ExpandableMangaDescription
 import eu.kanade.presentation.scores.ScoreTestSetup
 import eu.kanade.tachiyomi.data.comments.Comment
 import eu.kanade.tachiyomi.data.comments.CommentSiteState.Result
@@ -225,6 +226,32 @@ class CommentsPicturesTest {
             val button = repository(done(group("toons:en", comments, name = "Toons")))
             draw("button", look, ready = "Comments (40)") {
                 ChapterCommentsButton(chapterSubject(), inView = true, onOpen = {}, repository = button)
+            }
+        }
+    }
+
+    /** The description and what follows it, as wide as the title page has them. */
+    @Test
+    fun titlePage() {
+        start()
+        looks.forEach { look ->
+            val repository = repository(done(group("reviews:7", comments)))
+            draw("title-page", look, ready = "Slow start") {
+                Column(Modifier.width(minOf(look.width, 450).dp)) {
+                    ExpandableMangaDescription(
+                        defaultExpandState = false,
+                        description = "A tower no one has left. A young climber looks for the friend who went in first, " +
+                            "and finds that every floor asks for something else. What it takes, it keeps.",
+                        tagsProvider = { listOf("Action", "Adventure", "Fantasy") },
+                        notes = "",
+                        onTagSearch = {},
+                        onCopyTagToClipboard = {},
+                        onEditNotes = {},
+                        searchMetadataChips = null,
+                        doSearch = { _, _ -> },
+                    )
+                    TitleCommentsPreview(manga(), onOpen = {}, repository = repository)
+                }
             }
         }
     }

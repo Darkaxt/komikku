@@ -1,10 +1,14 @@
 package eu.kanade.tachiyomi.ui.reader.comments
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.MotionEvent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ViewRootForTest
@@ -13,6 +17,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.viewpager.widget.ViewPager
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.connections.service.ConnectionsPreferences
+import eu.kanade.presentation.comments.comment
+import eu.kanade.presentation.comments.done
+import eu.kanade.presentation.comments.group
 import eu.kanade.presentation.scores.ScoreTestSetup
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.comments.CommentsPlace
@@ -63,6 +70,7 @@ import tachiyomi.domain.source.service.SourceManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addFactory
 import uy.kohesive.injekt.api.get
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** The real viewers in each reading mode, and which questions reach the repository. */
@@ -109,6 +117,7 @@ class ReaderCommentsTest(private val mode: Mode) {
             showNavigationOverlayNewUser.set(false)
             pageTransitionsPager.set(false)
             pageTransitionsWebtoon.set(false)
+            readerTheme.set(BLACK)
         }
         val basePreferences = BasePreferences(composeRule.activity, store)
         val connectionsPreferences = ConnectionsPreferences(store)
@@ -289,6 +298,40 @@ class ReaderCommentsTest(private val mode: Mode) {
         repository.questions.toSet().size shouldBe 1
     }
 
+    /** Into build/score-pictures, on the reader's black and white backgrounds. */
+    @Test
+    @Config(qualifiers = "w400dp-h800dp-xhdpi")
+    fun `pictures of the page between chapters`() {
+        val name = when (mode) {
+            Mode.LEFT_TO_RIGHT -> "paged"
+            Mode.LONG_STRIP -> "strip"
+            else -> return
+        }
+        repository.answer = done(group("toons:en", listOf(comment("1")), ofChapter = true))
+        listOf(WHITE to "phone", BLACK to "phone-dark").forEach { (theme, look) ->
+            preferences.readerTheme.set(theme)
+            val (first, second) = readerChapters()
+            open(ViewerChapters(first, null, second), at = first.pages!!.last())
+            awaitSubjectOf(first)
+            forward()
+            composeRule.waitUntil(10_000) {
+                settle()
+                buttonNodes().fetchSemanticsNodes().any { node -> "(40)" in node.config.toString() }
+            }
+            composeRule.runOnUiThread {
+                val screen = composeRule.activity.findViewById<View>(android.R.id.content)
+                val picture = Bitmap.createBitmap(screen.width, screen.height, Bitmap.Config.ARGB_8888)
+                // As the activity colours the container behind the viewer
+                picture.eraseColor(if (theme == WHITE) Color.WHITE else Color.BLACK)
+                screen.draw(Canvas(picture))
+                val file = File("build/score-pictures", "comments-between-chapters-$name-$look.png")
+                file.parentFile!!.mkdirs()
+                file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                viewer.destroy()
+            }
+        }
+    }
+
     /** The first thing done for a chapter's button, on the main thread. */
     private fun titleOf(id: Long): Manga? {
         titlesAsked += id
@@ -391,6 +434,9 @@ class ReaderCommentsTest(private val mode: Mode) {
         Chapter.create().copy(id = id, mangaId = title, url = "/$title/$id", name = "Part $id", chapterNumber = number)
 
     companion object {
+        private const val WHITE = 0
+        private const val BLACK = 1
+
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun modes() = Mode.entries.map { arrayOf<Any>(it) }

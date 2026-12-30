@@ -285,6 +285,46 @@ class CommentsRepositoryTest {
     }
 
     @Test
+    fun `a comment in view is translated into the app's new language once a question is asked in it`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var locale = Locale.ENGLISH
+        val env = buildEnv(dispatcher, appLocale = { locale }) { _, path, body ->
+            when (path) {
+                "/comments/sites" -> 200 to """[{"site":"toons","name":"Toons","scopes":["title"],"official":true,"orders":["best"],"default_on":true}]"""
+                "/comments/languages" -> 200 to """{"from":["ko"],"to":["en","fr"]}"""
+                "/comments" -> 200 to groupJson()
+                "/comments/translate" -> {
+                    val text = if (body.contains(""""target":"fr"""")) "Bonjour" else "Hello"
+                    200 to """{"items":[{"id":"1","state":"ok","from":"ko","text":[{"kind":"text","spans":[{"text":"$text"}]}]}]}"""
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val subject = CommentsSubject.Title(testManga())
+        val comment = Comment(
+            id = "1", rev = "r1", author = "reader1", url = "", createdAt = null, language = "ko", likes = null,
+            text = listOf(CommentBlock(false, listOf(CommentSpan.Text("안녕")))),
+            score = null, recommendation = null, spoiler = false, replies = 0,
+        )
+        val shown = mutableListOf<Translation>()
+        val question = launch(dispatcher) { env.repo.observe(subject).collect {} }
+        advanceUntilIdle()
+        val translation = launch(dispatcher) { env.repo.translation("toons:en:95:e1", comment).collect { shown += it } }
+        advanceUntilIdle()
+        fun last() = ((shown.last() as Translation.Done).text.single().spans.single() as CommentSpan.Text).text
+        last() shouldBe "Hello"
+
+        locale = Locale.FRENCH
+        val refreshed = async(dispatcher) { env.repo.refresh(subject) }
+        advanceUntilIdle()
+        refreshed.await() shouldBe true
+        last() shouldBe "Bonjour"
+        env.requests.count { it.path == "/comments/translate" } shouldBe 2
+        question.cancel()
+        translation.cancel()
+    }
+
+    @Test
     fun `two collectors cause one request, one leaves, the other keeps its answer`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val calls = AtomicInteger(0)
