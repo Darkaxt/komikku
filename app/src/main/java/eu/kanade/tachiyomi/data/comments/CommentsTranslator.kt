@@ -49,6 +49,8 @@ internal class CommentsTranslator(
     private val currentServerGen: () -> Long,
     private val currentTarget: () -> String,
     private val currentMode: () -> CommentsTranslateMode,
+    /** Whether the site of this ref is switched off. */
+    private val isOff: (ref: String) -> Boolean,
     private val clock: () -> Long,
     private val batchWindowMillis: Long = DEFAULT_BATCH_WINDOW_MILLIS,
     private val maxSlots: Int = DEFAULT_MAX_SLOTS,
@@ -334,6 +336,12 @@ internal class CommentsTranslator(
             pendingQueue.remove(firstKey)
             return null
         }
+        // Its site may have been switched off since it was queued
+        if (isOff(firstKey.ref)) {
+            pendingQueue.remove(firstKey)
+            retireLocked(firstSlot)
+            return null
+        }
         if (firstSlot.collectors <= 0 && !firstSlot.wantVisible && firstSlot.queuedPassages.isEmpty()) {
             pendingQueue.remove(firstKey)
             return null
@@ -375,6 +383,16 @@ internal class CommentsTranslator(
             }
         }
         return if (picked.isEmpty()) null else BatchWork(serverAddress, ref, target, source, isRevealBatch, picked)
+    }
+
+    /** What is queued is not asked any more, also not by itself once the site is back: that takes another tap. */
+    private fun retireLocked(slot: TranslationSlot) {
+        if (slot.wantVisible && !slot.inFlightVisible) slot.visible = PartState.Retryable
+        slot.wantVisible = false
+        setPartState(slot, isReveal = true, slot.queuedPassages.toList(), PartState.Retryable)
+        slot.queuedPassages.clear()
+        if (slot.visible !is PartState.Done) slot.isTapped = false
+        updateStateLocked(slot)
     }
 
     private suspend fun executeBatch(work: BatchWork) {

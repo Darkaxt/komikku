@@ -152,6 +152,7 @@ class CommentsRepositoryImpl(
         currentServerGen = { serverGeneration.get() },
         currentTarget = ::currentTarget,
         currentMode = ::currentMode,
+        isOff = { ref -> catalog.isOff(siteOf(ref)) },
         clock = clock,
     )
 

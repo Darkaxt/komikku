@@ -79,4 +79,7 @@ internal class CommentsLastOffers {
 
 private fun PickedChapterPayload.from(match: String) = PickFrom(site, series, edition, match)
 
+/** The site a group's or comment's [ref] belongs to. */
+internal fun siteOf(ref: String): String = decodePart(ref.substringBefore(':'))
+
 private fun decodePart(part: String): String = runCatching { URLDecoder.decode(part, "UTF-8") }.getOrDefault(part)
