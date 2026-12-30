@@ -1,6 +1,6 @@
 # Scores on covers and title pages: specification
 
-Komikku Byparr shows what readers on several sites think of a title, on its cover and on its page. The scores and the rated covers come from the user's own server, Manga Scores, which does for manga, manhwa, webtoons and comics what mdblist (scores) and RPDB (posters with ratings) do for films and series.
+Komikkur shows what readers on several sites think of a title, on its cover and on its page. The scores and the rated covers come from the user's own server, Manga Scores, which does for manga, manhwa, webtoons and comics what mdblist (scores) and RPDB (posters with ratings) do for films and series.
 
 ## Request (the owner's words, 2026-12-29)
 

@@ -1,0 +1,116 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/comments/sites"
+  },
+  "status": 200,
+  "answer": [
+    {
+      "site": "webtoon",
+      "name": "WEBTOON",
+      "scopes": [
+        "chapter"
+      ],
+      "official": true,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "tapas",
+      "name": "Tapas",
+      "scopes": [
+        "chapter"
+      ],
+      "official": true,
+      "orders": [
+        "best",
+        "newest",
+        "oldest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "kakaopage",
+      "name": "KakaoPage",
+      "scopes": [
+        "title",
+        "chapter"
+      ],
+      "official": true,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "mangadex",
+      "name": "MangaDex",
+      "scopes": [
+        "title",
+        "chapter"
+      ],
+      "official": false,
+      "orders": [
+        "oldest",
+        "newest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "mal",
+      "name": "MyAnimeList",
+      "scopes": [
+        "title"
+      ],
+      "official": false,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "anilist",
+      "name": "AniList",
+      "scopes": [
+        "title"
+      ],
+      "official": false,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "mangaupdates",
+      "name": "MangaUpdates",
+      "scopes": [
+        "title"
+      ],
+      "official": false,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": true
+    },
+    {
+      "site": "kitsu",
+      "name": "Kitsu",
+      "scopes": [
+        "title"
+      ],
+      "official": false,
+      "orders": [
+        "best",
+        "newest"
+      ],
+      "default_on": true
+    }
+  ]
+}

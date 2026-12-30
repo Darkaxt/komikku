@@ -1,6 +1,6 @@
 # Comments and reviews: specification
 
-Komikku Byparr shows what readers say about a title and about a chapter: from the original site where it has comments, otherwise from the most relevant site, translated on the fly. The user's own server, Manga Scores, collects and translates them; it already knows which entry of which site a title is ([scores](scores-spec.md)).
+Komikkur shows what readers say about a title and about a chapter: from the original site where it has comments, otherwise from the most relevant site, translated on the fly. The user's own server, Manga Scores, collects and translates them; it already knows which entry of which site a title is ([scores](scores-spec.md)).
 
 ## Request (the owner's words, 2026-12-29)
 
@@ -22,12 +22,13 @@ Komikku Byparr shows what readers say about a title and about a chapter: from th
 
 ## Sites
 
-Observed on 2026-12-29 without an account, from a home connection and from the server.
+Observed on 2026-12-29 without an account, from a home connection and from the server (KakaoPage observed on 2026-12-30).
 
 | Site | Per | Best first | Notes |
 | --- | --- | --- | --- |
 | WEBTOON, Originals and Canvas, each language | chapter | three best, then newest | Language of each text, likes, replies, spoiler setting |
 | Tapas | chapter | yes | Likes, replies; comments arrive as HTML |
+| KakaoPage | title and chapter | yes (best and newest) | Likes, replies, spoiler marks; Korean; official, on by default |
 | MangaDex | title and chapter | no, oldest first | Forum thread; reply count from the statistics |
 | AniList | title | yes | Long reviews with score; 30 requests a minute; its total is not a count |
 | MangaUpdates | title | yes ("useful") | Comments with count |
@@ -39,7 +40,7 @@ Not readable, so not included:
 | Site | What was seen |
 | --- | --- |
 | Naver Webtoon | The known comment addresses answer "Matching routing target does not exist"; its pages could not be examined with the tools allowed. Titles published there get WEBTOON's comments when WEBTOON has them |
-| KakaoPage, MANGA Plus, Anime-Planet, Reddit | 403 |
+| MANGA Plus, Anime-Planet, Reddit | 403 |
 | Kakao Webtoon | 510, service terminated |
 | Tappytoon | Login needed |
 | Manta | Its series data has no comments |
@@ -100,7 +101,7 @@ A site can be added on the server alone: the app takes its list of sites from th
 
 ## The server
 
-**K1 Which sites.** For a title the server knows, it takes the ids of AniList, MyAnimeList, MangaUpdates and Kitsu from its data and the links to WEBTOON and Tapas that MangaBaka lists. The app gives the ids of WEBTOON, Tapas and MangaDex when the title is read there. Without either, the server searches WEBTOON, Tapas and MangaDex for the title and takes a result only if the normalized title is equal (rules of V5) and, where the site names an author who is known, the author too. What was found, and that nothing was found, is remembered. Links and ids only choose which entry is asked for: every question goes to a fixed address of that site, built from checked ids, and a redirect to another host is not followed.
+**K1 Which sites.** For a title the server knows, it takes the ids of AniList, MyAnimeList, MangaUpdates and Kitsu from its data and the links to WEBTOON, Tapas and KakaoPage that MangaBaka lists. The app gives the ids of WEBTOON, Tapas and MangaDex when the title is read there. Without either, the server searches WEBTOON, Tapas, KakaoPage and MangaDex for the title and takes a result only if the normalized title is equal (rules of V5) and, where the site names an author who is known, the author too. What was found, and that nothing was found, is remembered. Links and ids only choose which entry is asked for: every question goes to a fixed address of that site, built from checked ids, and a redirect to another host is not followed.
 
 **K2 Same title.** The app says which of three modes applies, because they look alike without it: `auto` (matching of the scores), `linked` (the entry the user or a tracking service names; its ids, names and authors alone count then, not those of the title it was read as), `source_only` (the user said "no scores for this title": only the site it is read from, no search, no other site). In `source_only` without a supported site the app asks nothing.
 
@@ -111,7 +112,7 @@ A site can be added on the server alone: the app takes its list of sites from th
 
 Otherwise there are no comments for that chapter, and the answer says so and names the list the user can pick from. It never falls back to the title's comments or another chapter's. The episode's own name on the site is always shown, so a wrong one can be recognized.
 
-**K4 Order.** Sites the user switched off are neither asked nor returned; a switch counts for a site in all its languages. The rest: first the site the title is read from; then official sites (WEBTOON, Tapas), the edition in the target language first, then English, then the others by number of comments, and two series of one site in the same language by number of comments too; then the remaining sites in the user's order. Within that order, groups with at least three comments go before those with fewer; where a site gives no number, the comments received count. Every group is in the answer; the first is what the title page shows.
+**K4 Order.** Sites the user switched off are neither asked nor returned; a switch counts for a site in all its languages. The rest: first the site the title is read from; then official sites (WEBTOON, Tapas, KakaoPage), the edition in the target language first, then English, then the others by number of comments, and two series of one site in the same language by number of comments too; then the remaining sites in the user's order. Within that order, groups with at least three comments go before those with fewer; where a site gives no number, the comments received count. Every group is in the answer; the first is what the title page shows.
 
 **K5 Asking the sites.** Only for a title or chapter somebody opens; no crawling. An honest User-Agent. Each site has its own rate limit, below its published one, its own pause after refusals or errors, and its own state in `/health`. One question at a time for the same thing. Answers are kept: a title's six hours, a chapter's one hour while the chapter is younger than a week, otherwise a day; older ones for up to 30 days are shown when the site fails. The store has a fixed size and can be deleted. A site that is slow or broken doesn't hold up the others: the answer comes after at most five seconds with what is there and names the sites still open (the app waits eight, so the rest is left for the way), and the open questions go on and are remembered.
 

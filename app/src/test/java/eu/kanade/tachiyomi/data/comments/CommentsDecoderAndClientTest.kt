@@ -32,7 +32,7 @@ class CommentsDecoderAndClientTest {
     fun `decodes every example file in test resources`() {
         val dir = File("src/test/resources/comments")
         val files = dir.listFiles { f -> f.extension == "json" }?.sortedBy { it.name } ?: emptyList()
-        files.size shouldBe 33
+        files.size shouldBe 34
 
         for (file in files) {
             val root = json.parseToJsonElement(file.readText()).jsonObject
@@ -46,7 +46,12 @@ class CommentsDecoderAndClientTest {
             when (path) {
                 "/comments/sites" -> {
                     val sites = CommentsDecoder.decodeSites(answer)
-                    sites shouldHaveSize 2
+                    withClue(file.name) { sites shouldHaveSize answer.jsonArray.size }
+                    if (file.name == "sites_of_this_server.json") {
+                        val kakaopage = sites.find { it.site == "kakaopage" }.shouldNotBeNull()
+                        kakaopage.official shouldBe true
+                        kakaopage.scopes shouldBe listOf("title", "chapter")
+                    }
                 }
                 "/comments/languages" -> {
                     val langs = CommentsDecoder.decodeLanguages(answer)

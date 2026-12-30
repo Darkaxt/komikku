@@ -111,8 +111,8 @@
           }
         ],
         "next": null,
-        "fetched": 1800000001.2000003,
-        "fresh_until": 1800086401.2000003,
+        "fetched": 1800000000.0,
+        "fresh_until": 1800086400.0,
         "stale": false
       },
       {
@@ -201,8 +201,8 @@
           }
         ],
         "next": null,
-        "fetched": 1800000001.4000003,
-        "fresh_until": 1800086401.4000003,
+        "fetched": 1800000000.0,
+        "fresh_until": 1800086400.0,
         "stale": false
       }
     ],
