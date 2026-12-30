@@ -8,7 +8,7 @@ import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.DelayedTrackingUpdateJob
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.track.store.DelayedTrackingStore
-import eu.kanade.tachiyomi.data.track.Tracker
+import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
@@ -272,7 +272,7 @@ class QuietBindTest {
     fun `progress that waits for one service doesn't go to the others of the title`(): Unit = runBlocking {
         val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
         val link = entry().toDomainTrack(idRequired = false)!!.copy(id = 1L, mangaId = 1L)
-        val other = mockk<Tracker> { every { isLoggedIn } returns true }
+        val other = mockk<BaseTracker> { every { isLoggedIn } returns true }
 
         TrackChapter(
             getTracks = mockk { coEvery { await(1L) } returns listOf(link, link.copy(id = 2L, trackerId = 2L)) },

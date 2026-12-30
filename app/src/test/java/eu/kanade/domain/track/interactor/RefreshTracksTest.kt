@@ -1,7 +1,7 @@
 package eu.kanade.domain.track.interactor
 
+import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.NotInListException
-import eu.kanade.tachiyomi.data.track.Tracker
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -33,7 +33,7 @@ class RefreshTracksTest {
     @Test
     fun `an entry that is gone from the list is told once and its progress is not synced`(): Unit = runBlocking {
         var failure: Exception? = NotInListException()
-        val tracker = mockk<Tracker> {
+        val tracker = mockk<BaseTracker> {
             every { isLoggedIn } returns true
             coEvery { refresh(any()) } answers { failure?.let { throw it } ?: firstArg() }
         }
