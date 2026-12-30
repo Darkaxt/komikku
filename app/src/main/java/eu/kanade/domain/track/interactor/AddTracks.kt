@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.QuietTracking
+import eu.kanade.tachiyomi.data.track.auto.isUnattended
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.util.system.toast
 import logcat.LogPriority
@@ -33,7 +34,7 @@ class AddTracks(
 
     // TODO: update all trackers based on common data
     // KMK -->
-    /** Shows nothing on the screen with [QuietTracking] in the context. */
+    /** With [QuietTracking] in the context, an entry that was in the list already only gets a higher progress. */
     // KMK <--
     suspend fun bind(tracker: Tracker, item: Track, mangaId: Long) = withNonCancellableContext {
         withIOContext {
@@ -45,16 +46,30 @@ class AddTracks(
 
             insertTrack.await(track)
 
+            // KMK -->
+            val isQuiet = QuietTracking.isOn()
+            // KMK <--
+
             // TODO: merge into [SyncChapterProgressWithTrack]?
             // Update chapter progress if newer chapters marked read locally
             if (hasReadChapters) {
+                // KMK -->
+                // The services don't say whether they added it, but nothing of the user's is in one that looks like this
+                val isNew = track.status == tracker.getReadingStatus() && track.lastChapterRead <= 0.0 &&
+                    track.startDate <= 0 && track.score <= 0.0
+                // KMK <--
                 val latestLocalReadChapterNumber = allChapters
                     .sortedBy { it.chapterNumber }
                     .takeWhile { it.read }
                     .lastOrNull()
                     ?.chapterNumber ?: -1.0
 
-                if (latestLocalReadChapterNumber > track.lastChapterRead) {
+                if (latestLocalReadChapterNumber > track.lastChapterRead &&
+                    // KMK -->
+                    // It is sent without a fraction
+                    (!isQuiet || latestLocalReadChapterNumber.toInt() > track.lastChapterRead)
+                    // KMK <--
+                ) {
                     /* KMK -->
                     // This code causes issue NOT settings remote-track's status
                     track = track.copy(
@@ -68,7 +83,7 @@ class AddTracks(
                     // KMK <--
                 }
 
-                if (track.startDate <= 0) {
+                if (track.startDate <= 0 && /* KMK --> */ (!isQuiet || isNew) /* KMK <-- */) {
                     val firstReadChapterDate = Injekt.get<GetHistory>().await(mangaId)
                         .mapNotNull { it.readAt?.takeIf { readAt -> readAt.time > 0 } }
                         .minOrNull()
@@ -85,7 +100,7 @@ class AddTracks(
 
             syncChapterProgressWithTrack.await(mangaId, track, tracker)
                 // KMK -->
-                ?.takeIf { !QuietTracking.isOn() }
+                ?.takeIf { !isUnattended() }
                 ?.let {
                     val context = Injekt.get<Application>()
                     withUIContext {
