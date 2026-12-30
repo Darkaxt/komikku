@@ -187,6 +187,71 @@ class CommentsPageTest {
     }
 
     @Test
+    fun `a chosen episode without comments can be changed and removed`() {
+        val sites = listOf(siteState(Result.EMPTY, picked = pickFrom))
+        val repository = FakeCommentsRepository(done(sites = sites))
+        val model = show(repository, chapterStart())
+        rule.onNodeWithText("No comments yet.").assertIsDisplayed()
+        rule.onNodeWithText("Toons: you chose this episode.").assertIsDisplayed()
+        rule.onNodeWithText("Change").performClick()
+        rule.waitForIdle()
+        model.state.value.view shouldBe CommentsView.EPISODES
+        rule.runOnUiThread { model.back() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Remove").performClick()
+        rule.waitForIdle()
+        repository.picks shouldContainExactly listOf("toons 7 removed")
+
+        repository.comments.value = CommentsState(sites = sites, phase = CommentsState.Phase.UNREACHABLE)
+        rule.waitForIdle()
+        has("Your server can't be reached.") shouldBe true
+        has("Toons: you chose this episode.") shouldBe true
+
+        repository.comments.value = done(
+            group("toons:en", listOf(comment("1")), name = "Toons", ofChapter = true, picked = pickFrom),
+            sites = listOf(siteState(Result.OK, picked = pickFrom)),
+        )
+        rule.waitForIdle()
+        rule.onAllNodesWithText("chose this episode", substring = true).fetchSemanticsNodes().size shouldBe 1
+        rule.onAllNodesWithText("Change").fetchSemanticsNodes().size shouldBe 1
+    }
+
+    @Test
+    fun `the preview follows the first site and moves nothing below`() {
+        val reviews = group("reviews:7", listOf(comment("1")))
+        val long = comment("t1", block(words("Words of the original site. ".repeat(30))), language = "ko")
+        val repository = FakeCommentsRepository(CommentsState(listOf(reviews), phase = CommentsState.Phase.PARTIAL))
+        rule.setContent {
+            MaterialTheme {
+                Column {
+                    TitleCommentsPreview(manga(), onOpen = {}, repository = repository)
+                    Text("Below")
+                }
+            }
+        }
+        rule.waitUntil(5_000) { has("Text of 1") }
+        rule.waitForIdle()
+        fun below() = rule.onNodeWithText("Below").getUnclippedBoundsInRoot().top
+        val top = below()
+
+        repository.comments.value = done(group("toons:en", listOf(long), name = "Toons"), reviews)
+        rule.waitUntil(5_000) { has("Words of the original site.") }
+        rule.waitForIdle()
+        has("Text of 1") shouldBe false
+        below() shouldBe top
+
+        repository.translationOf("t1").value = Translation.Done("ko", listOf(block(words("Short"))))
+        rule.waitUntil(5_000) { has("Short") }
+        rule.waitForIdle()
+        below() shouldBe top
+
+        repository.comments.value = done(group("toons:en", emptyList(), name = "Toons"), reviews)
+        rule.waitUntil(5_000) { has("Text of 1") }
+        rule.waitForIdle()
+        below() shouldBe top
+    }
+
+    @Test
     fun `the preview hides passages and appears without moving what is above`() {
         val repository = FakeCommentsRepository()
         rule.setContent {

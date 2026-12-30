@@ -68,11 +68,8 @@ fun TitleCommentsPreview(
         CommentsSubject.Title(manga)
     }
     val comments = if (isShown == true) commentsOf(repository, subject) else null
-    var ref by remember(subject) { mutableStateOf<String?>(null) }
-    // A site that answers late doesn't replace the comment being read
-    val group = comments?.groups?.filter { it.items.isNotEmpty() }
-        ?.run { firstOrNull { it.ref == ref } ?: firstOrNull() }
-    LaunchedEffect(group?.ref) { if (group != null) ref = group.ref }
+    // Always the first one, also when a site that answers late takes that place: what is below doesn't move then
+    val group = comments?.groups?.firstOrNull { it.items.isNotEmpty() }
 
     val waiting = isShown == null || (
         isShown == true && (
@@ -112,14 +109,11 @@ private fun Preview(
             repository.translation(group.ref, comment).quietly(Translation.None)
         }.collectAsStateWithLifecycle(initialValue = null).value
     }
-    // Until it is known whether a translation comes, as that decides the height
+    // Until it is known whether a translation comes, so that the original doesn't flash up before it
     if (translation == null) {
         Spacer(modifier.height(with(LocalDensity.current) { heldHeight.toDp() }))
         return
     }
-    // The translation may need other lines than the original: all four are kept free for it
-    var keepsLines by remember(group.ref, comment.id, comment.rev) { mutableStateOf(false) }
-    if (translation == Translation.Running) keepsLines = true
 
     Column(
         modifier = modifier
@@ -134,6 +128,8 @@ private fun Preview(
             text = group.name + group.count?.let { " · ${formatCount(it)}" }.orEmpty(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         val hidden = stringResource(KMR.strings.comments_hidden_short)
         val picture = stringResource(KMR.strings.comments_picture_short)
@@ -144,7 +140,8 @@ private fun Preview(
                 previewOf(shownText(comment, translation), hidden, picture)
             },
             style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-            minLines = if (keepsLines) PREVIEW_LINES else 1,
+            // A translation or the comment of another site may need other lines
+            minLines = PREVIEW_LINES,
             maxLines = PREVIEW_LINES,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
