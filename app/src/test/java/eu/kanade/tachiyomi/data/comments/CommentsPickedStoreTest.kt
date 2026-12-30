@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.comments
 
 import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
+import eu.kanade.tachiyomi.data.scores.ScoreIds
 import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -13,7 +14,7 @@ class CommentsPickedStoreTest {
     private fun ch(url: String, num: Double, name: String = "Chapter $num"): Chapter =
         Chapter.create().copy(url = url, chapterNumber = num, name = name)
 
-    private val autoMatch = PickMatch.fromOverride(null)
+    private val autoMatch = PickMatch.of(null, ScoreIds())
 
     @Test
     fun `distance sends app chapter number not episode number`() {
@@ -70,8 +71,8 @@ class CommentsPickedStoreTest {
         val pickedStore = CommentsPickedStore(prefs)
         val from = PickFrom("toons", "95", "en")
         val c1 = ch("/c/1", 1.0)
-        val linked42 = PickMatch.fromOverride(ScoreOverride.Link(42L))
-        val suppressed = PickMatch.fromOverride(ScoreOverride.Suppress)
+        val linked42 = PickMatch.of(ScoreOverride.Link(42L), ScoreIds())
+        val suppressed = PickMatch.of(ScoreOverride.Suppress, ScoreIds())
 
         // Pick under auto match
         pickedStore.pick(10L, "/m/1", autoMatch, from, c1, Episode("e1", 1.0, "Ep 1", null))
@@ -113,11 +114,11 @@ class CommentsPickedStoreTest {
         val c2 = ch("/c/2", 2.0, "Chapter 2")
         val c3 = ch("/c/3", 3.0, "Chapter 3")
 
-        CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, c2, c3)) shouldBe true
-        CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, c3)) shouldBe false
-        CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, ch("/c/1.5", 1.5), c2, c3)) shouldBe false
-        CommentsPickedStore.isUnbroken(c1, c3, listOf(c1, c2, ch("/c/2b", 2.0), c3)) shouldBe false
-        CommentsPickedStore.isUnbroken(
+        CommentsPickDistance.isUnbroken(c1, c3, listOf(c1, c2, c3)) shouldBe true
+        CommentsPickDistance.isUnbroken(c1, c3, listOf(c1, c3)) shouldBe false
+        CommentsPickDistance.isUnbroken(c1, c3, listOf(c1, ch("/c/1.5", 1.5), c2, c3)) shouldBe false
+        CommentsPickDistance.isUnbroken(c1, c3, listOf(c1, c2, ch("/c/2b", 2.0), c3)) shouldBe false
+        CommentsPickDistance.isUnbroken(
             c1,
             c3,
             listOf(ch("/c/1", 1.0, "Season 1 Ch 1"), c2, ch("/c/3", 3.0, "Season 2 Ch 3")),

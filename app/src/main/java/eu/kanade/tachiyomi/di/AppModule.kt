@@ -257,6 +257,7 @@ class AppModule(val app: Application) : InjektModule {
                 queryResolver = get(),
                 overrides = get(),
                 pickedStore = get(),
+                scoresClient = get(),
                 sourceBaseUrl = { id -> CommentsSourceParser.sourceBaseUrl(sourceManager, id) },
                 networkOnline = app.networkStateFlow().map { it.isOnline },
             )

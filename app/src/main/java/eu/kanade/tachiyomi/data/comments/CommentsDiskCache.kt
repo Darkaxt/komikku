@@ -57,6 +57,7 @@ class CommentsDiskCache(
         val replies: Int = 0,
     )
 
+    /** Without [PickFrom.match], which is that of the question. */
     @Serializable
     private data class StoredPickFrom(val site: String, val series: String, val edition: String)
 
@@ -74,7 +75,6 @@ class CommentsDiskCache(
         val items: List<StoredComment>,
         val next: String? = null,
         val stale: Boolean = false,
-        val picked: StoredPickFrom? = null,
     )
 
     @Serializable
@@ -101,9 +101,13 @@ class CommentsDiskCache(
     )
 
     @Serializable
+    private data class StoredName(val title: String, val freshUntilMillis: Long)
+
+    @Serializable
     private data class CommentsFilePayload(
         val addressFingerprint: String? = null,
         val entries: Map<String, StoredRecord> = emptyMap(),
+        val names: Map<String, StoredName> = emptyMap(),
     )
 
     @Serializable
@@ -125,6 +129,7 @@ class CommentsDiskCache(
     private var storedFingerprint: String? = null
     private val entries = LinkedHashMap<String, StoredRecord>()
     private val translations = LinkedHashMap<String, StoredTranslation>()
+    private val names = LinkedHashMap<String, StoredName>()
     private var commentsPersistJob: Job? = null
     private var translationsPersistJob: Job? = null
     private var commentsDirty = false
@@ -141,6 +146,7 @@ class CommentsDiskCache(
                 commentsPersistJob = null
                 translationsPersistJob = null
                 entries.clear()
+                names.clear()
                 translations.clear()
                 storedFingerprint = fp
                 commentsDirty = false
@@ -181,6 +187,22 @@ class CommentsDiskCache(
                 lastAccessedAt = clock(),
             )
             evictEntriesLocked()
+            scheduleCommentsPersistLocked()
+        }
+    }
+
+    /** Which of a title's two names the server knew, and until when that is taken for granted. */
+    fun getMatchedName(key: String): Pair<String, Long>? = synchronized(lock) {
+        ensureCommentsLoadedLocked()
+        names[key]?.let { it.title to it.freshUntilMillis }
+    }
+
+    fun putMatchedName(key: String, title: String, freshUntilMillis: Long) {
+        synchronized(lock) {
+            ensureCommentsLoadedLocked()
+            names.remove(key)
+            names[key] = StoredName(title, freshUntilMillis)
+            while (names.size > maxEntries) names.remove(names.keys.first())
             scheduleCommentsPersistLocked()
         }
     }
@@ -233,6 +255,7 @@ class CommentsDiskCache(
             commentsDirty = false
             translationsDirty = false
             entries.clear()
+            names.clear()
             translations.clear()
             storedFingerprint = null
             if (commentsFile.exists()) commentsFile.delete()
@@ -249,6 +272,7 @@ class CommentsDiskCache(
         if (storedFingerprint == null) storedFingerprint = parsed.addressFingerprint
         if (parsed.addressFingerprint == null || parsed.addressFingerprint == storedFingerprint) {
             entries.putAll(parsed.entries)
+            names.putAll(parsed.names)
             evictEntriesLocked()
         }
     }
@@ -319,11 +343,11 @@ class CommentsDiskCache(
     }
 
     private fun writeCommentsFileLocked() {
-        var encoded = json.encodeToString(CommentsFilePayload(storedFingerprint, entries))
+        var encoded = json.encodeToString(CommentsFilePayload(storedFingerprint, entries, names))
         while (entries.isNotEmpty() && encoded.toByteArray(Charsets.UTF_8).size > maxFileBytes) {
             val oldest = entries.entries.minByOrNull { it.value.lastAccessedAt }?.key ?: break
             entries.remove(oldest)
-            encoded = json.encodeToString(CommentsFilePayload(storedFingerprint, entries))
+            encoded = json.encodeToString(CommentsFilePayload(storedFingerprint, entries, names))
         }
         atomicWrite(commentsFile, encoded)
     }
@@ -381,7 +405,7 @@ class CommentsDiskCache(
     private fun CommentGroup.toStored(): StoredGroup = StoredGroup(
         ref = ref, site = site, name = name, ofChapter = ofChapter, label = label, count = count,
         url = url, orders = orders.map { it.id }, order = order.id, items = items.map { it.toStored() },
-        next = next, stale = stale, picked = picked?.let { StoredPickFrom(it.site, it.series, it.edition) },
+        next = next, stale = stale,
     )
 
     private fun StoredGroup.toDomain(): CommentGroup = CommentGroup(
@@ -391,7 +415,6 @@ class CommentsDiskCache(
             .ifEmpty { listOf(CommentOrder.BEST) },
         order = CommentOrder.entries.firstOrNull { it.id == order } ?: CommentOrder.BEST,
         items = items.map { it.toDomain() }, next = next, stale = stale,
-        picked = picked?.let { PickFrom(it.site, it.series, it.edition) },
     )
 
     private fun CommentSiteState.toStored(): StoredSiteState = StoredSiteState(

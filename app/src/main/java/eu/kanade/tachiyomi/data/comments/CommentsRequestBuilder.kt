@@ -3,92 +3,75 @@ package eu.kanade.tachiyomi.data.comments
 import eu.kanade.tachiyomi.data.scores.ScoreIds
 import eu.kanade.tachiyomi.data.scores.ScoreOverride
 import eu.kanade.tachiyomi.data.scores.ScoreQueryResolver
-import java.net.URLDecoder
 
-/**
- * Builds [CommentsRequest] and its cache key from an explicit snapshot of inputs
- * (never reading mutable shared state), and annotates returned groups with [CommentGroup.picked].
- */
+/** Builds [CommentsRequest] and its cache key from an explicit snapshot of inputs, never from shared state. */
 internal class CommentsRequestBuilder(
     private val queryResolver: ScoreQueryResolver,
     private val pickedStore: CommentsPickedStore,
     private val sourceBaseUrl: (Long) -> String?,
 ) {
+    /** @param names set when the server may know the title by either of two names */
     data class BuiltRequest(
         val request: CommentsRequest,
         val cacheKey: String,
+        val names: TitleNames?,
     )
 
+    /**
+     * @param absentSitesOff sites the user switched off that the server doesn't list now
+     * @param matchedName which of two names the server knows, null while that is not known
+     */
     suspend fun build(
         subject: CommentsSubject,
         override: ScoreOverride?,
         trackIds: ScoreIds,
         sites: List<CommentSite>,
         target: String,
+        absentSitesOff: List<String> = emptyList(),
+        matchedName: (TitleNames) -> String? = { null },
     ): BuiltRequest? {
         val manga = subject.manga
         val chapter = (subject as? CommentsSubject.Chapter)?.chapter
-        val baseUrl = sourceBaseUrl(manga.source)
-        val source = CommentsSourceParser.parse(manga.url, chapter?.url, baseUrl)
+        val source = CommentsSourceParser.parse(manga.url, chapter?.url, sourceBaseUrl(manga.source))
+        if (override is ScoreOverride.Suppress && source == null) return null
 
         val query = queryResolver.resolve(manga, knownTrackIds = trackIds)
-        val mode: CommentQueryMode
-        val id: Long?
-        val ids = query.ids
-
-        when (override) {
-            is ScoreOverride.Suppress -> {
-                if (source == null) return null
-                mode = CommentQueryMode.SOURCE_ONLY
-                id = null
-            }
-            is ScoreOverride.Link -> {
-                mode = CommentQueryMode.LINKED
-                id = override.mangabakaId
-            }
-            null -> {
-                mode = if (!trackIds.isEmpty()) CommentQueryMode.LINKED else CommentQueryMode.AUTO
-                id = null
-            }
+        val mode = when {
+            override is ScoreOverride.Suppress -> CommentQueryMode.SOURCE_ONLY
+            override is ScoreOverride.Link || !trackIds.isEmpty() -> CommentQueryMode.LINKED
+            else -> CommentQueryMode.AUTO
         }
+        val names = query.fallbackTitle
+            ?.takeIf { mode == CommentQueryMode.AUTO && query.ids?.isEmpty() != false }
+            ?.let { TitleNames(original = query.title, renamed = it, author = query.author) }
 
-        val off = sites.filter { !it.enabled }.map { it.id }
-        val order = sites.filter { it.enabled }.map { it.id }
-
-        val chapterPayload = if (subject is CommentsSubject.Chapter) {
-            val match = PickMatch.fromOverride(override)
-            val picks = pickedStore.resolvePicks(
-                sourceId = manga.source,
-                mangaUrl = manga.url,
-                match = match,
-                chapter = subject.chapter,
-                siblings = subject.siblings,
-            )
-            ChapterQueryPayload(
-                name = subject.chapter.name,
-                number = subject.chapter.chapterNumber.takeIf { subject.chapter.isRecognizedNumber },
-                picked = picks,
-            )
-        } else {
-            null
-        }
-
-        val scopeStr = if (subject is CommentsSubject.Chapter) "chapter" else "title"
-        val req = CommentsRequest(
+        val request = CommentsRequest(
             mode = mode,
-            id = id,
-            title = query.title,
-            author = if (mode == CommentQueryMode.LINKED) null else query.author,
-            ids = if (mode == CommentQueryMode.SOURCE_ONLY) null else ids,
+            id = (override as? ScoreOverride.Link)?.mangabakaId,
+            title = names?.let(matchedName) ?: query.title,
+            author = query.author,
+            ids = query.ids.takeUnless { mode == CommentQueryMode.SOURCE_ONLY },
             source = source,
-            scope = scopeStr,
-            chapter = chapterPayload,
-            off = off,
-            order = order,
+            scope = if (chapter != null) "chapter" else "title",
+            chapter = (subject as? CommentsSubject.Chapter)?.let { payloadOf(it, PickMatch.of(override, trackIds)) },
+            off = (sites.filter { !it.enabled }.map { it.id } + absentSitesOff).take(MAX_SITES_OFF),
+            order = sites.filter { it.enabled }.map { it.id },
             target = target,
         )
-        return BuiltRequest(request = req, cacheKey = buildCacheKey(req))
+        return BuiltRequest(request, buildCacheKey(request), names)
     }
+
+    private fun payloadOf(subject: CommentsSubject.Chapter, match: PickMatch) = ChapterQueryPayload(
+        name = subject.chapter.name,
+        number = subject.chapter.chapterNumber.takeIf { subject.chapter.isRecognizedNumber },
+        picked = pickedStore.resolvePicks(
+            sourceId = subject.manga.source,
+            mangaUrl = subject.manga.url,
+            match = match,
+            chapter = subject.chapter,
+            siblings = subject.siblings,
+        ),
+    )
 
     private fun buildCacheKey(req: CommentsRequest): String = buildString {
         append(req.mode.id).append('|')
@@ -106,45 +89,8 @@ internal class CommentsRequestBuilder(
         append(req.target)
     }
 
-    companion object {
-        /**
-         * Sets [CommentGroup.picked] when the group's `ref` (`site:edition:series[:episode]`)
-         * matches one of the picks sent in [req].
-         */
-        fun annotatePickedGroups(
-            groups: List<CommentGroup>,
-            req: CommentsRequest,
-        ): List<CommentGroup> {
-            val picks = req.chapter?.picked.orEmpty()
-            if (picks.isEmpty()) return groups
-            return groups.map { group ->
-                val refParts = parseRef(group.ref) ?: return@map group
-                val matched = picks.firstOrNull { p ->
-                    p.site == refParts.site &&
-                        p.edition == refParts.edition &&
-                        p.series == refParts.series
-                }
-                if (matched != null) {
-                    group.copy(picked = PickFrom(matched.site, matched.series, matched.edition))
-                } else {
-                    group
-                }
-            }
-        }
-
-        private data class RefParts(val site: String, val edition: String, val series: String)
-
-        private fun parseRef(ref: String): RefParts? {
-            val parts = ref.split(':')
-            if (parts.size < 3) return null
-            return RefParts(
-                site = decodePart(parts[0]),
-                edition = decodePart(parts[1]),
-                series = decodePart(parts[2]),
-            )
-        }
-
-        private fun decodePart(part: String): String =
-            runCatching { URLDecoder.decode(part, "UTF-8") }.getOrDefault(part)
+    private companion object {
+        /** More the server refuses. */
+        const val MAX_SITES_OFF = 50
     }
 }
