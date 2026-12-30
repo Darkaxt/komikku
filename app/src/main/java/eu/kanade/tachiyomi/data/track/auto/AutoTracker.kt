@@ -14,6 +14,8 @@ import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.util.lang.Hash
+import exh.source.MERGED_SOURCE_ID
+import exh.source.isEhBasedManga
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +42,8 @@ class AutoTracker(
     private val addTracks: AddTracks,
     private val getManga: suspend (Long) -> Manga?,
     private val getTracks: suspend (Long) -> List<Track>,
-    private val isGallery: suspend (Manga) -> Boolean,
+    private val getMergedParts: suspend (Long) -> List<Manga>,
+    private val isIncognito: (Long) -> Boolean,
     private val queryResolver: ScoreQueryResolver,
     private val scores: ScoresRepository,
     private val client: ScoresClient,
@@ -73,28 +76,68 @@ class AutoTracker(
     }
 
     private suspend fun link(mangaId: Long) {
-        val connection = scores.connection()
-        if (connection.server == null) return
-        val manga = getManga(mangaId)?.takeIf { it.favorite } ?: return
-        if (isGallery(manga)) return
-        val wanted = loggedInTrackers().filter { it.id in LINKABLE && mayLink(manga, it) }
-        if (wanted.isEmpty() || !isOnline()) return
-        val query = queryResolver.resolve(manga)
-        if (query.suppressed || isAnswered(connection, query, wanted)) return
+        val start = look(mangaId) ?: return
+        val wanted = loggedInTrackers().filter { it.id in LINKABLE && mayLink(start, it) }
+        if (wanted.isEmpty() || !isOnline() || isAnswered(start.connection, start.query, wanted)) return
 
-        val ids = scores.keptEntry(query)?.ids ?: askForIds(connection, query) ?: return
-        val (known, unknown) = wanted.partition { it.idIn(ids) != null }
+        val answer = askForIds(start.connection, start.query) ?: return
+        // Not to an entry that contradicts the link there is
+        val isOtherMal = start.trackIds.mal != null && answer.mal != start.trackIds.mal
+        val ids = if (isOtherMal) answer.copy(mal = null) else answer
+        val (known, unknown) = wanted.partition { ids.of(it.id) != null }
         // Not only until the first one that fails
-        val isComplete = known.map { linkTo(manga, it, it.idIn(ids)!!) }.all { it }
+        val isComplete = known.map { linkTo(start, ids, it) }.all { it }
         if (isComplete && unknown.isNotEmpty()) {
+            val now = lookAgain(start, ids) ?: return
             // The new links are part of the next question
-            val next = if (known.isEmpty()) query else queryResolver.resolve(manga)
-            rememberAnswer(connection, next, unknown)
+            rememberAnswer(start.connection, queryResolver.resolve(now.manga, now.trackIds), unknown)
         }
     }
 
-    private suspend fun mayLink(manga: Manga, tracker: Tracker): Boolean =
-        !removals.contains(manga, tracker.id) && getTracks(manga.id).none { it.trackerId == tracker.id }
+    /** All that decides whether a title may be linked and to which entry. */
+    private class Look(
+        val connection: ScoresConnection,
+        val manga: Manga,
+        /** By service, of [LINKABLE]. */
+        val links: Map<Long, Long>,
+        val trackIds: ScoreIds,
+        val query: ScoreQuery,
+    )
+
+    /** @return null when nothing may be linked */
+    private suspend fun look(mangaId: Long, knownTrackIds: ScoreIds? = null): Look? {
+        val connection = scores.connection()
+        if (!preferences.autoLinkTitles.get() || connection.server == null) return null
+        val manga = getManga(mangaId)?.takeIf { it.favorite && !isIncognito(it.source) && !isGallery(it) }
+            ?: return null
+        val tracks = getTracks(mangaId).filter { it.trackerId in LINKABLE }
+        val links = tracks.associate { it.trackerId to it.remoteId }
+        val mal = links[ScoreQueryResolver.TRACKER_MAL]
+        val shikimori = links[ScoreQueryResolver.TRACKER_SHIKIMORI]
+        if (mal != null && shikimori != null && mal != shikimori) return null
+        val trackIds = queryResolver.extractTrackIds(tracks)
+        val query = queryResolver.resolve(manga, knownTrackIds ?: trackIds)
+        return if (query.suppressed) null else Look(connection, manga, links, trackIds, query)
+    }
+
+    /** @return null when what led to [ids] has changed since [start], other than by links to that same entry */
+    private suspend fun lookAgain(start: Look, ids: ScoreIds): Look? =
+        look(start.manga.id, start.trackIds)?.takeIf { now ->
+            now.connection == start.connection && now.query == start.query &&
+                start.links.all { (service, id) -> now.links[service] == id } &&
+                now.links.all { (service, id) -> service in start.links || ids.of(service) == id }
+        }
+
+    /** Also a merged title of which no other part is known, as that may be one. */
+    private suspend fun isGallery(manga: Manga): Boolean {
+        if (manga.source != MERGED_SOURCE_ID) return manga.isEhBasedManga()
+        // What a title is merged of can include the merged title itself
+        val parts = getMergedParts(manga.id).filter { it.source != MERGED_SOURCE_ID }
+        return parts.isEmpty() || parts.any { it.isEhBasedManga() }
+    }
+
+    private fun mayLink(look: Look, tracker: Tracker): Boolean =
+        tracker.id !in look.links && !removals.contains(look.manga, tracker.id)
 
     /** Null without an answer, empty when there is no match or the server doesn't give ids. */
     private suspend fun askForIds(connection: ScoresConnection, query: ScoreQuery): ScoreIds? {
@@ -121,22 +164,22 @@ class AutoTracker(
         return match?.ids ?: ScoreIds()
     }
 
-    /** False when it failed and is to be tried again. */
-    private suspend fun linkTo(manga: Manga, tracker: Tracker, remoteId: Long): Boolean = try {
-        val entry = if (tracker is MangaUpdates) {
-            tracker.searchByNumber(remoteId)
-        } else {
-            tracker.searchById(remoteId.toString())
+    /** False when it is to be tried again: it failed, or something changed meanwhile. */
+    private suspend fun linkTo(start: Look, ids: ScoreIds, tracker: Tracker): Boolean = try {
+        val remoteId = ids.of(tracker.id)
+        val entry = when {
+            remoteId == null || lookAgain(start, ids) == null -> null
+            tracker is MangaUpdates -> tracker.searchByNumber(remoteId)
+            else -> tracker.searchById(remoteId.toString())
         }
-        when {
-            entry == null || entry.remote_id != remoteId -> false
+        entry != null && entry.remote_id == remoteId && withTrackLock(start.manga.id, tracker.id) {
+            val now = lookAgain(start, ids)
             // The user may have been faster
-            !mayLink(manga, tracker) -> true
-            else -> {
-                entry.manga_id = manga.id
-                withContext(QuietTracking) { addTracks.bind(tracker, entry, manga.id) }
-                true
+            if (now != null && mayLink(now, tracker)) {
+                entry.manga_id = now.manga.id
+                withContext(QuietTracking) { addTracks.bind(tracker, entry, now.manga.id) }
             }
+            now != null
         }
     } catch (e: CancellationException) {
         throw e
@@ -145,12 +188,12 @@ class AutoTracker(
         false
     }
 
-    private fun Tracker.idIn(ids: ScoreIds): Long? = when (id) {
-        TrackerManager.ANILIST -> ids.anilist
-        TrackerManager.KITSU -> ids.kitsu
-        ScoreQueryResolver.TRACKER_MANGAUPDATES -> ids.mangaupdates
+    private fun ScoreIds.of(trackerId: Long): Long? = when (trackerId) {
+        TrackerManager.ANILIST -> anilist
+        TrackerManager.KITSU -> kitsu
+        ScoreQueryResolver.TRACKER_MANGAUPDATES -> mangaupdates
         // Shikimori has MyAnimeList's ids
-        ScoreQueryResolver.TRACKER_MAL, TRACKER_SHIKIMORI -> ids.mal
+        ScoreQueryResolver.TRACKER_MAL, ScoreQueryResolver.TRACKER_SHIKIMORI -> mal
         else -> null
     }?.takeIf { it > 0L }
 
@@ -180,16 +223,15 @@ class AutoTracker(
             ).joinToString("\n"),
         )
 
-    private companion object {
-        const val TRACKER_SHIKIMORI = 4L
-        const val ANSWER_MILLIS = 24L * 60L * 60L * 1000L
+    companion object {
+        private const val ANSWER_MILLIS = 24L * 60L * 60L * 1000L
 
-        val LINKABLE = setOf(
+        internal val LINKABLE = setOf(
             TrackerManager.ANILIST,
             TrackerManager.KITSU,
             ScoreQueryResolver.TRACKER_MAL,
             ScoreQueryResolver.TRACKER_MANGAUPDATES,
-            TRACKER_SHIKIMORI,
+            ScoreQueryResolver.TRACKER_SHIKIMORI,
         )
     }
 }
