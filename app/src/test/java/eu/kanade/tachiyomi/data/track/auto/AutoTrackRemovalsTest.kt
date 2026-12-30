@@ -92,12 +92,20 @@ class AutoTrackRemovalsTest {
     }
 
     @Test
-    fun `the oldest choices are dropped when there are too many`() {
-        val many = (1..AutoTrackRemovals.MAX_SIZE).mapTo(HashSet()) { "$it removed 2|1|/$it" }
+    fun `a removal stays, however many later choices there are for other titles`(): Unit = runBlocking {
+        val removals = AutoTrackRemovals(preferences, clock = { 5L }) { id -> titles.find { it.id == id } }
+        removals.remove(1, 2) {}
+        val others = (1..3_000).mapTo(HashSet()) { "${it + 100} removed 2|1|/$it" }
 
-        val merged = AutoTrackRemovals.merge(many, setOf("99999 removed 2|1|/new", "not a choice"))
+        val merged = AutoTrackRemovals.merge(preferences.autoLinkRemoved.get(), others + "not a choice")
 
-        merged shouldBe many - "1 removed 2|1|/1" + "99999 removed 2|1|/new"
+        merged shouldBe others + "5 removed 2|1|/title/1"
+        preferences.autoLinkRemoved.set(merged)
+        removals.contains(titles[0], 2) shouldBe true
+        // The link by hand is the later one, although the others are later still
+        removals.forget(1, 2)
+        removals.contains(titles[0], 2) shouldBe false
+        preferences.autoLinkRemoved.get().size shouldBe others.size + 1
     }
 
     @Test

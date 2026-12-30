@@ -79,15 +79,11 @@ class AutoTrackRemovals(
     }
 
     companion object {
-        internal const val MAX_SIZE = 1000
-
-        /** The last choice for each title and service, the newest [MAX_SIZE]. */
+        /** The last choice for each title and service. None is dropped, as the link would be made again. */
         fun merge(some: Set<String>, others: Set<String>): Set<String> = (some + others)
             .mapNotNull(Choice::parse)
             .groupBy { it.key }.values
             .map { same -> same.maxWith(compareBy({ it.time }, { it.isRemoved })) }
-            .sortedWith(compareByDescending<Choice> { it.time }.thenBy { it.key })
-            .take(MAX_SIZE)
             .mapTo(HashSet()) { it.toString() }
 
         /** The setting of two devices as one, when either has it. */
