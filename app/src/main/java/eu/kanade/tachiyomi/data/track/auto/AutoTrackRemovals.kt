@@ -56,8 +56,14 @@ class AutoTrackRemovals(
 
     private fun update(newChoices: (List<Choice>) -> List<Choice>) = synchronized(lock) {
         val before = choices.get()
-        val added = newChoices(before.mapNotNull(Choice::parse)).mapTo(HashSet()) { it.toString() }
-        if (added.isNotEmpty()) choices.set(merge(before, added))
+        mergeIn(newChoices(before.mapNotNull(Choice::parse)).mapTo(HashSet()) { it.toString() })
+    }
+
+    /** For choices from a backup or another device. */
+    fun mergeIn(others: Set<String>) = synchronized(lock) {
+        val before = choices.get()
+        val merged = merge(before, others)
+        if (merged != before) choices.set(merged)
     }
 
     private fun keyOf(manga: Manga, trackerId: Long) = "$trackerId|${manga.source}|${manga.url}"

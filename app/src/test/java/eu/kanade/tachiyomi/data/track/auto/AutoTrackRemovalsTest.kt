@@ -16,6 +16,8 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
 
@@ -114,7 +116,38 @@ class AutoTrackRemovalsTest {
         val other = "5 removed 3|1|/title/11"
         val backup = BackupPreference(preferences.autoLinkRemoved.key(), StringSetPreferenceValue(setOf(other)))
 
-        PreferenceRestorer(mockk(), mockk(), store).restorePreferences(listOf(backup), store)
+        PreferenceRestorer(mockk(), mockk(), store, removals).restorePreferences(listOf(backup), store)
+
+        removals.contains(titles[0], 2) shouldBe true
+        removals.contains(titles[1], 3) shouldBe true
+    }
+
+    @Test
+    fun `a link removed while settings are restored stays removed`(): Unit = runBlocking {
+        var onRead = {}
+        val watchedStore = object : PreferenceStore by store {
+            override fun getStringSet(key: String, defaultValue: Set<String>): Preference<Set<String>> {
+                val preference = store.getStringSet(key, defaultValue)
+                return object : Preference<Set<String>> by preference {
+                    override fun get() = preference.get().also { onRead() }
+                }
+            }
+        }
+        val removals = AutoTrackRemovals(TrackPreferences(watchedStore)) { id -> titles.find { it.id == id } }
+        val removal = Thread { runBlocking { removals.remove(1, 2) {} } }
+        onRead = {
+            onRead = {}
+            removal.start()
+            // It either gets through between this read and the write, or has to wait for the write
+            removal.join(500)
+        }
+        val backup = BackupPreference(
+            preferences.autoLinkRemoved.key(),
+            StringSetPreferenceValue(setOf("5 removed 3|1|/title/11")),
+        )
+
+        PreferenceRestorer(mockk(), mockk(), watchedStore, removals).restorePreferences(listOf(backup), watchedStore)
+        removal.join()
 
         removals.contains(titles[0], 2) shouldBe true
         removals.contains(titles[1], 3) shouldBe true

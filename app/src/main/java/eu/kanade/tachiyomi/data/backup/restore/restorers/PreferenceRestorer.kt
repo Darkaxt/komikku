@@ -33,6 +33,9 @@ class PreferenceRestorer(
     private val context: Context,
     private val getCategories: GetCategories = Injekt.get(),
     private val preferenceStore: PreferenceStore = Injekt.get(),
+    // KMK -->
+    private val autoTrackRemovals: AutoTrackRemovals = Injekt.get(),
+    // KMK <--
 ) {
     suspend fun restoreApp(
         preferences: List<BackupPreference>,
@@ -121,10 +124,7 @@ class PreferenceRestorer(
                                             preferenceStore,
                                         )
                                     // Links may have been removed here since the backup was made
-                                    TrackPreferences.AUTO_LINK_REMOVED_KEY -> {
-                                        val preference = preferenceStore.getStringSet(key)
-                                        preference.set(AutoTrackRemovals.merge(preference.get(), value.value))
-                                    }
+                                    TrackPreferences.AUTO_LINK_REMOVED_KEY -> autoTrackRemovals.mergeIn(value.value)
                                     else ->
                                         // KMK <--
                                         preferenceStore.getStringSet(key).set(value.value)
