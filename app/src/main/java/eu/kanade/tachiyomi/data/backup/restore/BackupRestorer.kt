@@ -123,6 +123,10 @@ class BackupRestorer(
             // SY <--
             if (options.appSettings) {
                 restoreAppPreferences(backup.backupPreferences, backup.backupCategories.takeIf { options.categories })
+                    // KMK -->
+                    // The library needs to know which links to trackers were removed
+                    .join()
+                // KMK <--
             }
             if (options.sourceSettings) {
                 restoreSourcePreferences(backup.backupSourcePreferences)

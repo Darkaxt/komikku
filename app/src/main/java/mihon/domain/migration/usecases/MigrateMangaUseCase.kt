@@ -5,6 +5,8 @@ import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.scores.ScoreKey
+import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
@@ -48,6 +50,7 @@ class MigrateMangaUseCase(
 ) {
     // KMK -->
     private val autoTrackRemovals: AutoTrackRemovals by injectLazy()
+    private val scoreOverrides: ScoreOverridesStore by injectLazy()
     // KMK <--
     private val enhancedServices by lazy { trackerManager.trackers.filterIsInstance<EnhancedTracker>() }
 
@@ -159,10 +162,13 @@ class MigrateMangaUseCase(
                         updatedTrack
                     }
                 }
+                    // KMK -->
+                    .also { tracks -> autoTrackRemovals.copy(current, target, tracks.map { it.trackerId }) }
+                    // KMK <--
                     .takeIf { it.isNotEmpty() }
                     ?.let { insertTrack.awaitAll(it) }
                 // KMK -->
-                autoTrackRemovals.copy(current, target)
+                scoreOverrides.copy(ScoreKey(current.source, current.url), ScoreKey(target.source, target.url))
                 // KMK <--
             }
 

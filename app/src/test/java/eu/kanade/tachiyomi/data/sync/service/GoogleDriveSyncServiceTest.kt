@@ -9,6 +9,7 @@ import com.google.api.client.testing.http.MockLowLevelHttpResponse
 import com.google.api.services.drive.Drive
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.domain.sync.models.SyncSettings
+import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
@@ -17,6 +18,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
+import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.util.lang.Hash
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
@@ -151,6 +153,25 @@ class GoogleDriveSyncServiceTest {
         val merged = sync("A", library(2), withoutChapters)
 
         merged.backupSourcePreferences.single().prefs.single().value shouldBe IntPreferenceValue(2)
+    }
+
+    @Test
+    fun `links that were removed on different devices are removed on all of them`() {
+        fun with(vararg choices: String) = library("/a").copy(
+            backupPreferences = listOf(
+                BackupPreference(TrackPreferences.AUTO_LINK_REMOVED_KEY, StringSetPreferenceValue(choices.toSet())),
+            ),
+        )
+        fun Backup.choices() = (backupPreferences.single().value as StringSetPreferenceValue).value
+        sync("B", with("5 removed 1|1|/y", "5 removed 1|1|/z"))
+
+        val onA = sync("A", with("7 removed 1|1|/x", "8 linked 1|1|/z")).choices()
+        val onB = sync("B", with("5 removed 1|1|/y", "5 removed 1|1|/z")).choices()
+
+        // Of a removal and a later link by hand, the later one counts
+        onA shouldBe setOf("5 removed 1|1|/y", "7 removed 1|1|/x", "8 linked 1|1|/z")
+        onB shouldBe onA
+        stored().choices() shouldBe onA
     }
 
     @Test

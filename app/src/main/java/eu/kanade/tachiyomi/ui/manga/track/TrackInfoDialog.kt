@@ -59,6 +59,8 @@ import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
+import eu.kanade.tachiyomi.data.track.auto.registerAsItIs
+import eu.kanade.tachiyomi.data.track.auto.withTrackLock
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.source.online.MetadataSource
 import eu.kanade.tachiyomi.source.online.all.MergedSource
@@ -347,7 +349,9 @@ data class TrackInfoDialogHomeScreen(
             trackerManager.get(trackerId)?.let { tracker ->
                 try {
                     tracker.searchById(remoteId)?.let { track ->
-                        tracker.register(track, mangaId)
+                        // KMK -->
+                        tracker.registerAsItIs(track, mangaId)
+                        // KMK <--
                         return true
                     }
                 } catch (e: Throwable) {
@@ -974,7 +978,9 @@ private data class TrackerRemoveScreen(
         fun deleteMangaFromService() {
             screenModelScope.launchNonCancellable {
                 try {
-                    (tracker as DeletableTracker).delete(track)
+                    // KMK -->
+                    withTrackLock(mangaId, tracker.id) { (tracker as DeletableTracker).delete(track) }
+                    // KMK <--
                 } catch (e: Exception) {
                     logcat(LogPriority.ERROR, e) { "Failed to delete entry from service" }
                 }
@@ -984,9 +990,8 @@ private data class TrackerRemoveScreen(
         fun unregisterTracking(serviceId: Long) {
             screenModelScope.launchNonCancellable {
                 // KMK -->
-                autoTrackRemovals.remember(mangaId, serviceId)
+                autoTrackRemovals.remove(mangaId, serviceId) { deleteTrack.await(mangaId, serviceId) }
                 // KMK <--
-                deleteTrack.await(mangaId, serviceId)
             }
         }
     }

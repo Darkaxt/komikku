@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
+import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
@@ -65,9 +66,11 @@ abstract class SyncService(
             ),
             backupCategories = mergedCategoriesList,
             backupSources = (local.backupSources + remote.backupSources).distinctBy { it.sourceId },
-            // Nothing tells which device changed a setting last, so each one keeps its own
+            // Nothing tells which device changed a setting last, so each one keeps its own.
+            // Only the removed links have times.
             backupPreferences = (
-                local.backupPreferences +
+                AutoTrackRemovals.mergeBackups(local.backupPreferences, remote.backupPreferences) +
+                    local.backupPreferences +
                     remote.backupPreferences.withCategoryIds(remote.backupCategories, mergedCategoriesList)
                 ).distinctBy { it.key },
             backupSourcePreferences = mergeSourcePreferencesLists(

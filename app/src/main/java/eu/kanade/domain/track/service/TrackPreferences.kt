@@ -71,13 +71,17 @@ class TrackPreferences(
 
     val autoLinkTitles: Preference<Boolean> = preferenceStore.getBoolean("pref_auto_link_titles_to_trackers", true)
 
-    /** The links the user removed. Neither private nor app state, so it is in backups and sync. */
-    val autoLinkRemoved: Preference<Set<String>> = preferenceStore.getStringSet("auto_link_removed", emptySet())
+    /** The links the user removed or made by hand. Neither private nor app state, so it is in backups and sync. */
+    val autoLinkRemoved: Preference<Set<String>> = preferenceStore.getStringSet(AUTO_LINK_REMOVED_KEY, emptySet())
 
     /** The questions to the scores' server that found nothing, each with the time until which that holds. */
     val autoLinkAnswers: Preference<Set<String>> = preferenceStore.getStringSet(
         Preference.appStateKey("auto_link_answers"),
         emptySet(),
     )
+
+    companion object {
+        const val AUTO_LINK_REMOVED_KEY = "auto_link_removed"
+    }
     // KMK <--
 }

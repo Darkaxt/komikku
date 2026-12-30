@@ -61,6 +61,12 @@ class ScoreOverridesStore(
         }
     }
 
+    /** For a title that moves to another source. What the user chose there already stays. */
+    fun copy(from: ScoreKey, to: ScoreKey) {
+        if (get(from) == null || get(to) != null) return
+        update { map -> map[from.serialize()]?.let { map.putIfAbsent(to.serialize(), it) } }
+    }
+
     private fun update(transform: (MutableMap<String, StoredOverride>) -> Unit) {
         synchronized(lock) {
             val map = readMapLocked().toMutableMap()
