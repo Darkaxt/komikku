@@ -72,13 +72,26 @@ data class CommentsState(
 }
 
 @Immutable
-data class CommentSiteState(val site: String, val name: String, val result: Result, val pick: PickFrom? = null) {
+data class CommentSiteState(
+    val site: String,
+    val name: String,
+    val result: Result,
+    val pick: PickFrom? = null,
+    /** The user's choice this chapter was asked with, whatever came back: it can always be changed or removed. */
+    val picked: PickFrom? = null,
+) {
     enum class Result { OK, EMPTY, NO_CHAPTER, FAILED, PENDING }
 }
 
-/** A site's list of episodes that the user can choose from. */
+/**
+ * A site's list of episodes that the user can choose from.
+ *
+ * @param match the server and the match it was offered under, only to be compared. Once they changed, or the site or
+ * the comments were switched off, nothing is asked or stored for it any more, and an open list of it is to be closed:
+ * no site of the new [CommentsState] offers an equal one.
+ */
 @Immutable
-data class PickFrom(val site: String, val series: String, val edition: String)
+data class PickFrom(val site: String, val series: String, val edition: String, val match: String = "")
 
 @Immutable
 data class CommentGroup(
@@ -227,7 +240,10 @@ interface CommentsRepository {
         parent: String? = null,
     ): CommentPage
 
-    /** Around the number [near], or from the position [start]. Null when the server or the site doesn't answer. */
+    /**
+     * Around the number [near], or from the position [start]. Null when the server or the site doesn't answer, and
+     * when [from] no longer holds. [EpisodeWindow.releases] in the order to show them.
+     */
     suspend fun episodes(
         from: PickFrom,
         near: Double? = null,
