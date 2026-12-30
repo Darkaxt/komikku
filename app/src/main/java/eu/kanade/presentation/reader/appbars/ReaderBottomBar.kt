@@ -1,7 +1,5 @@
 package eu.kanade.presentation.reader.appbars
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Comment
 import androidx.compose.material.icons.outlined.Explore
@@ -13,7 +11,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -57,13 +54,20 @@ fun ReaderBottomBar(
 ) {
     // KMK -->
     val iconColor = MaterialTheme.colorScheme.primary
-    // KMK <--
-    Row(
+    ReaderBarRow(
         modifier = modifier
             .pointerInput(Unit) {},
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
+        last = {
+            IconButton(onClick = onClickSettings) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = stringResource(MR.strings.action_settings),
+                    tint = iconColor,
+                )
+            }
+        },
     ) {
+        // KMK <--
         // SY -->
         if (ReaderBottomButton.ViewChapters.isIn(enabledButtons)) {
             IconButton(onClick = onClickChapterList) {
@@ -195,16 +199,6 @@ fun ReaderBottomBar(
             }
         }
         // KMK <--
-
-        IconButton(onClick = onClickSettings) {
-            Icon(
-                imageVector = Icons.Outlined.Settings,
-                contentDescription = stringResource(MR.strings.action_settings),
-                // KMK -->
-                tint = iconColor,
-                // KMK <--
-            )
-        }
         // SY <--
     }
 }

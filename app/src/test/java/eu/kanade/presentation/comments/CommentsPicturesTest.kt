@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import eu.kanade.presentation.manga.components.ExpandableMangaDescription
+import eu.kanade.presentation.reader.FullReaderBar
 import eu.kanade.presentation.scores.ScoreTestSetup
 import eu.kanade.tachiyomi.data.comments.Comment
 import eu.kanade.tachiyomi.data.comments.CommentSiteState.Result
@@ -179,9 +180,9 @@ class CommentsPicturesTest {
             "loading" to CommentsState(),
             "none" to done(),
             "no-chapter" to done(sites = listOf(siteState(Result.NO_CHAPTER, pickFrom))),
-            "site-unreachable" to done(sites = listOf(siteState(Result.FAILED))),
             "chosen-none" to done(sites = listOf(siteState(Result.EMPTY, picked = pickFrom))),
             "chosen-unreachable" to done(sites = listOf(siteState(Result.FAILED, picked = pickFrom))),
+            "site-unreachable" to done(sites = listOf(siteState(Result.FAILED))),
             "site-slow" to done(sites = listOf(siteState(Result.PENDING))),
             "older" to done(group("reviews:7", comments, stale = true)),
             "server-unreachable" to CommentsState(phase = CommentsState.Phase.UNREACHABLE),
@@ -230,6 +231,16 @@ class CommentsPicturesTest {
                 ChapterCommentsButton(chapterSubject(), inView = true, onOpen = {}, repository = button)
             }
         }
+    }
+
+    /** With every button, on a narrow phone and where they fit. */
+    @Test
+    fun readerBar() {
+        start()
+        looks.forEach { look ->
+            draw("reader-bar", look) { FullReaderBar(Modifier.width(look.width.dp)) }
+        }
+        draw("reader-bar", Look("phone-320")) { FullReaderBar(Modifier.width(320.dp)) }
     }
 
     /** The description and what follows it, as wide as the title page has them. */
