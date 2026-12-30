@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.data.comments.Translation
 import eu.kanade.tachiyomi.data.comments.TranslationLanguages
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onStart
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
@@ -41,6 +42,9 @@ internal class FakeCommentsRepository(first: CommentsState = CommentsState()) : 
     var refreshes = 0
     var onRefresh: suspend () -> Boolean = { true }
     var observeFailure: Throwable? = null
+
+    /** Instead of [comments], for tests with several titles. */
+    var commentsOf: ((CommentsSubject) -> CommentsState)? = null
     var translationFailure: Throwable? = null
     var onPage: suspend (order: CommentOrder, cursor: String?, parent: String?) -> CommentPage =
         { _, _, _ -> CommentPage.Failed(false) }
@@ -56,7 +60,7 @@ internal class FakeCommentsRepository(first: CommentsState = CommentsState()) : 
     /** Remembered at the call: collecting starts later on another thread, too late to tell that nothing was asked. */
     override fun observe(subject: CommentsSubject): Flow<CommentsState> {
         observed += subject
-        return comments.onStart { observeFailure?.let { throw it } }
+        return (commentsOf?.let { flowOf(it(subject)) } ?: comments).onStart { observeFailure?.let { throw it } }
     }
 
     override suspend fun refresh(subject: CommentsSubject): Boolean {

@@ -34,6 +34,8 @@ import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.spyk
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
@@ -302,6 +304,38 @@ class CommentsPageTest {
 
         repository.comments.value = done()
         rule.waitUntil(5_000) { rule.onNodeWithText("Below").getUnclippedBoundsInRoot().top == 0.dp }
+    }
+
+    @Test
+    fun `the preview asks again when the user renames the title, not when something else in it changes`() {
+        fun named(name: String, writer: String, lastUpdate: Long) =
+            spyk(manga().copy(lastUpdate = lastUpdate, ogAuthor = "Lee Writer")) {
+                every { title } returns name
+                every { author } returns writer
+            }
+        val repository = FakeCommentsRepository()
+        repository.commentsOf = { subject ->
+            done(group("reviews:7", listOf(comment("${subject.manga.title} by ${subject.manga.author}"))))
+        }
+        var shown by mutableStateOf(named("Silver Garden", "Lee Writer", lastUpdate = 1L))
+        rule.setContent {
+            MaterialTheme { TitleCommentsPreview(shown, onOpen = {}, repository = repository) }
+        }
+        rule.waitUntil(5_000) { has("Text of Silver Garden by Lee Writer") }
+
+        shown = named("Silver Garden", "Lee Writer", lastUpdate = 2L)
+        rule.waitForIdle()
+        repository.observed.size shouldBe 1
+
+        // Equal to the first one but for its name
+        shown = named("Golden Garden", "Lee Writer", lastUpdate = 1L)
+        rule.waitUntil(5_000) { has("Text of Golden Garden by Lee Writer") }
+        has("Silver Garden") shouldBe false
+        repository.observed.size shouldBe 2
+
+        shown = named("Golden Garden", "Kim Writer", lastUpdate = 2L)
+        rule.waitUntil(5_000) { has("Text of Golden Garden by Kim Writer") }
+        repository.observed.size shouldBe 3
     }
 
     @Test

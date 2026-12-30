@@ -63,8 +63,17 @@ fun TitleCommentsPreview(
     val isShown by remember(repository) { repository.isShown(CommentsPlace.TITLE_PAGE) }
         .collectAsStateWithLifecycle(initialValue = null)
     var heldHeight by rememberSaveable(manga.id) { mutableIntStateOf(0) }
-    // Not by the whole title: it changes with every chapter that is read or loaded
-    val subject = remember(manga.id, manga.source, manga.url, manga.ogTitle, manga.ogAuthor) {
+    // By what the comments are asked with, the user's own names included. Not by the whole title: it changes with every
+    // chapter that is read or loaded
+    val subject = remember(
+        manga.id,
+        manga.source,
+        manga.url,
+        manga.ogTitle,
+        manga.ogAuthor,
+        manga.title,
+        manga.author,
+    ) {
         CommentsSubject.Title(manga)
     }
     val comments = if (isShown == true) commentsOf(repository, subject) else null
@@ -184,9 +193,12 @@ fun ChapterCommentsButton(
 
 @Composable
 private fun commentsOf(repository: CommentsRepository, subject: CommentsSubject): CommentsState? {
-    var comments by remember(subject) { mutableStateOf<CommentsState?>(null) }
+    // Titles are equal whatever the user calls them
+    val title = subject.manga.title
+    val author = subject.manga.author
+    var comments by remember(subject, title, author) { mutableStateOf<CommentsState?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(subject, lifecycle) {
+    LaunchedEffect(subject, title, author, lifecycle) {
         val failed = CommentsState(phase = CommentsState.Phase.UNREACHABLE)
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             repository.observe(subject).quietly(failed).collect { comments = it }
