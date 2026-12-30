@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.comments
 
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -104,6 +105,40 @@ class CommentsTranslationModesTest {
         (states.last() is Translation.Done) shouldBe true
         bodies shouldHaveSize 2
         job.cancel()
+    }
+
+    @Test
+    fun `an answer that comes after the mode changed is shown as the new mode wants it`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val changes = listOf(
+            CommentsTranslateMode.AUTO to CommentsTranslateMode.ON_TAP,
+            CommentsTranslateMode.ON_TAP to CommentsTranslateMode.AUTO,
+            CommentsTranslateMode.AUTO to CommentsTranslateMode.NEVER,
+        )
+        for ((before, after) in changes) {
+            val gate = CompletableDeferred<Unit>()
+            val (prefs, repo, bodies) = translationRepo(dispatcher, before) {
+                gate.await()
+                200 to translated
+            }
+            val states = mutableListOf<Translation>()
+            val job = launch(dispatcher) { repo.translation("ref1", comment).collect { states += it } }
+            if (before == CommentsTranslateMode.ON_TAP) repo.translate("ref1", comment)
+            advanceUntilIdle()
+            states.last() shouldBe Translation.Running
+
+            prefs.translateMode.set(after.id)
+            advanceUntilIdle()
+            gate.complete(Unit)
+            advanceUntilIdle()
+            when (after) {
+                CommentsTranslateMode.AUTO -> (states.last() is Translation.Done) shouldBe true
+                CommentsTranslateMode.ON_TAP -> states.last() shouldBe offered
+                CommentsTranslateMode.NEVER -> states.last() shouldBe Translation.None
+            }
+            bodies shouldHaveSize 1
+            job.cancel()
+        }
     }
 
     @Test
