@@ -18,6 +18,7 @@ import eu.kanade.tachiyomi.data.sync.service.GoogleDriveSyncService
 import eu.kanade.tachiyomi.data.sync.service.SyncData
 import eu.kanade.tachiyomi.data.sync.service.SyncYomiSyncService
 import eu.kanade.tachiyomi.data.sync.service.WebDavSyncService
+import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -59,6 +60,9 @@ class SyncManager(
         ignoreUnknownKeys = true
     },
     private val getCategories: GetCategories = Injekt.get(),
+    // KMK -->
+    private val autoTrackRemovals: AutoTrackRemovals = Injekt.get(),
+    // KMK <--
 ) {
     private val backupCreator: BackupCreator = BackupCreator(context, false)
     private val notifier: SyncNotifier = SyncNotifier(context)
@@ -168,6 +172,14 @@ class SyncManager(
             // should we call showSyncError?
             return false
         }
+
+        // KMK -->
+        // Settings are not restored when the library is the same or at a first sync, but links that were removed on
+        // another device have to be known here, or they are made again
+        if (syncOptions.appSettings) {
+            AutoTrackRemovals.choicesIn(remoteBackup.backupPreferences)?.let(autoTrackRemovals::mergeIn)
+        }
+        // KMK <--
 
         if (remoteBackup === syncData.backup) {
             // nothing changed

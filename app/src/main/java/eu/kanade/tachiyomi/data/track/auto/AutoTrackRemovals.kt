@@ -92,12 +92,14 @@ class AutoTrackRemovals(
             .map { same -> same.maxWith(compareBy({ it.time }, { it.isRemoved })) }
             .mapTo(HashSet()) { it.toString() }
 
+        fun choicesIn(backup: List<BackupPreference>): Set<String>? {
+            val value = backup.find { it.key == TrackPreferences.AUTO_LINK_REMOVED_KEY }?.value
+            return (value as? StringSetPreferenceValue)?.value
+        }
+
         /** The setting of two devices as one, when either has it. */
         fun mergeBackups(local: List<BackupPreference>, remote: List<BackupPreference>): List<BackupPreference> {
-            val sets = listOf(local, remote).mapNotNull { preferences ->
-                val value = preferences.find { it.key == TrackPreferences.AUTO_LINK_REMOVED_KEY }?.value
-                (value as? StringSetPreferenceValue)?.value
-            }
+            val sets = listOf(local, remote).mapNotNull(::choicesIn)
             if (sets.isEmpty()) return emptyList()
             val merged = sets.fold(emptySet<String>()) { some, others -> merge(some, others) }
             return listOf(BackupPreference(TrackPreferences.AUTO_LINK_REMOVED_KEY, StringSetPreferenceValue(merged)))
