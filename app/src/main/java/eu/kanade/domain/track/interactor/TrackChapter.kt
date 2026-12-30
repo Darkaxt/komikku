@@ -52,6 +52,12 @@ class TrackChapter(
                     chapterNumber <= track.lastChapterRead /* SY --> */ ||
                     (service is MdList && track.status == FollowStatus.UNFOLLOWED.long)/* SY <-- */
                 ) {
+                    // KMK -->
+                    // What waited for this link has got there in another way
+                    if (onlyTrackId != null && chapterNumber <= track.lastChapterRead) {
+                        delayedTrackingStore.remove(track.id)
+                    }
+                    // KMK <--
                     return@mapNotNull null
                 }
 

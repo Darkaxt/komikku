@@ -289,6 +289,29 @@ class QuietBindTest {
     }
 
     @Test
+    fun `progress that waited is forgotten once the link has it or more`(): Unit = runBlocking {
+        val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
+        for (progress in listOf(12.0, 13.0)) {
+            val link = entry().toDomainTrack(idRequired = false)!!.copy(id = 1L, lastChapterRead = progress)
+            val store = mockk<DelayedTrackingStore>(relaxed = true)
+            val trackChapter = TrackChapter(
+                getTracks = mockk { coEvery { await(1L) } returns listOf(link) },
+                trackerManager = mockk { every { get(7L) } returns tracker },
+                insertTrack = insertTrack,
+                delayedTrackingStore = store,
+            )
+
+            // A chapter that is read again says nothing of what waits
+            trackChapter.await(mockk(), mangaId = 1L, chapterNumber = 3.0)
+            verify(exactly = 0) { store.remove(any()) }
+
+            trackChapter.await(mockk(), 1L, chapterNumber = 12.0, setupJobOnFailure = false, onlyTrackId = 1L)
+            verify(exactly = 1) { store.remove(1L) }
+        }
+        written.shouldBeEmpty()
+    }
+
+    @Test
     fun `Kitsu doesn't add a title whose entry in the list can't be read`(): Unit = runBlocking {
         val address = mockk<Uri> { every { this@mockk.toString() } returns "https://kitsu.app/api/edge/library-entries" }
         val builder = mockk<Uri.Builder>()
