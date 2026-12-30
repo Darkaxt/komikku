@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,7 +115,6 @@ import eu.kanade.tachiyomi.util.system.openInBrowser
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
-import exh.source.isEhBasedManga
 import exh.source.isEhBasedSource
 import exh.util.defaultReaderType
 import exh.util.mangaType
@@ -687,6 +687,11 @@ class ReaderActivity : BaseActivity() {
         val dualPageSplitPaged by readerPreferences.dualPageSplitPaged.collectAsState()
         // KMK -->
         val commentsShown by viewModel.comments.isShown.collectAsState()
+        val chapterHasComments by remember(state.viewer, state.currentChapter, state.manga, state.mergedManga) {
+            derivedStateOf {
+                viewModel.comments.isOfferedFor(state.viewer?.chapterInView() ?: state.currentChapter)
+            }
+        }
         // KMK <--
 
         val forceHorizontalSeekbar by readerPreferences.forceHorizontalSeekbar.collectAsState()
@@ -782,7 +787,7 @@ class ReaderActivity : BaseActivity() {
             // SY <--
             // KMK -->
             onClickComments = ::openCommentsOfChapterInView
-                .takeIf { commentsShown && state.manga?.isEhBasedManga() == false },
+                .takeIf { commentsShown && chapterHasComments },
             // KMK <--
         )
     }

@@ -10,6 +10,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -40,6 +41,7 @@ import eu.kanade.tachiyomi.ui.reader.viewer.pager.PagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.R2LPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.pager.VerticalPagerViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.webtoon.WebtoonViewer
+import exh.source.EH_SOURCE_ID
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
@@ -101,6 +103,7 @@ class ReaderCommentsTest(private val mode: Mode) {
     private lateinit var viewer: Viewer
 
     private val titles = listOf(11L, 12L).associateWith { Manga.create().copy(id = it, source = it, url = "/$it") }
+    private var galleries = emptySet<Long>()
     private val titlesAsked = mutableListOf<Long>()
     private val stored = listOf(
         chapter(id = 1, title = 11, number = 1.1),
@@ -240,6 +243,24 @@ class ReaderCommentsTest(private val mode: Mode) {
     }
 
     @Test
+    fun `a gallery in a merged title has no button, and the bar follows the chapter in view`() {
+        galleries = setOf(12L)
+        val (_, second, third) = readerChapters()
+        open(ViewerChapters(second, null, third), at = second.pages!!.last())
+        // As the reader's bar does
+        val offered = derivedStateOf { comments.isOfferedFor(viewer.chapterInView()) }
+        offered.value shouldBe false
+        forward()
+        viewer.chapterInView() shouldBe second
+        buttons() shouldBe 0
+        repository.questions shouldBe emptyList()
+        offered.value shouldBe false
+        forward(screens = 1.5f)
+        viewer.chapterInView() shouldBe third
+        offered.value shouldBe true
+    }
+
+    @Test
     fun `a chapter keeps the number it has at its source`() {
         val (first, second) = readerChapters()
         open(ViewerChapters(first, null, second), at = first.pages!!.last())
@@ -335,7 +356,7 @@ class ReaderCommentsTest(private val mode: Mode) {
     /** The first thing done for a chapter's button, on the main thread. */
     private fun titleOf(id: Long): Manga? {
         titlesAsked += id
-        return titles[id]
+        return titles[id]?.let { if (id in galleries) it.copy(source = EH_SOURCE_ID) else it }
     }
 
     private fun readerChapters() = stored.map { chapter ->

@@ -47,6 +47,7 @@ import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.presentation.browse.components.BulkFavoriteDialogs
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.comments.CommentsScreen
+import eu.kanade.presentation.comments.canHaveComments
 import eu.kanade.presentation.components.NavigatorAdaptiveSheet
 import eu.kanade.presentation.manga.ChapterSettingsDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
@@ -502,7 +503,10 @@ class MangaScreen(
             showScoresMenu = scoresServerConfigured,
             onScoresClicked = screenModel::showScoresDialog,
             onCommentsClicked = { navigator.push(CommentsScreen(successState.manga.id)) }
-                .takeIf { commentsShown && !successState.source.isEhBasedSource() },
+                .takeIf {
+                    commentsShown &&
+                        canHaveComments(successState.manga, successState.mergedData?.manga?.values.orEmpty())
+                },
             // KMK <--
         )
 

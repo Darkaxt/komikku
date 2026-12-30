@@ -8,6 +8,9 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.animation.LinearInterpolator
 import androidx.annotation.ColorInt
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.view.doOnLayout
 import androidx.core.view.isGone
@@ -89,7 +92,9 @@ class WebtoonViewer(
      * Currently active item. It can be a chapter page or a chapter transition.
      */
     /* [EXH] private */
-    var currentPage: Any? = null
+    // KMK --> observed by the reader's bar
+    var currentPage: Any? by mutableStateOf(null)
+    // KMK <--
 
     private val threshold: Int =
         // KMK -->

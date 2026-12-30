@@ -19,8 +19,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
+import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -40,21 +43,36 @@ class ReaderComments(
     val isShown: StateFlow<Boolean> = repository.isShown(CommentsPlace.READER)
         .stateIn(scope, SharingStarted.Eagerly, false)
 
-    private val subjects = ConcurrentHashMap<Long, CommentsSubject.Chapter>()
+    /** One for each title, shared by all its chapters: a title can have thousands. */
+    private class TitleChapters(val title: Manga, val chapters: List<Chapter>)
+
+    private val titles = ConcurrentHashMap<Long, TitleChapters>()
+    private val reading = Mutex()
+
+    /** False for a gallery, which never gets comments. In a merged title that differs from chapter to chapter. */
+    fun isOfferedFor(chapter: ReaderChapter?): Boolean =
+        chapter?.chapter?.manga_id?.let(titleOf)?.isEhBasedManga() == false
 
     /** Known without waiting, so that the button is there at once when the reader builds a page again. */
-    fun remembered(chapter: ReaderChapter): CommentsSubject.Chapter? = chapter.chapter.id?.let { subjects[it] }
+    fun remembered(chapter: ReaderChapter): CommentsSubject.Chapter? {
+        val known = chapter.chapter.manga_id?.let { titles[it] } ?: return null
+        // The reader's own copy has a rounded number, and in merged titles another position
+        val stored = known.chapters.find { it.id == chapter.chapter.id } ?: return null
+        return CommentsSubject.Chapter(known.title, stored, known.chapters)
+    }
 
     suspend fun subjectOf(chapter: ReaderChapter): CommentsSubject.Chapter? {
         remembered(chapter)?.let { return it }
         val readerChapter = chapter.chapter.toDomainChapter() ?: return null
         val title = titleOf(readerChapter.mangaId)?.takeUnless { it.isEhBasedManga() } ?: return null
-        val siblings = withIOContext { getChaptersByMangaId.await(title.id) }
-        // The reader's own copy has a rounded number, and in merged titles another position
-        val stored = siblings.find { it.id == readerChapter.id }
-        val subject = CommentsSubject.Chapter(title, stored ?: readerChapter, siblings)
-        if (stored != null) subjects[stored.id] = subject
-        return subject
+        return reading.withLock {
+            // Several pages are prepared at the same time. A chapter that is not in the list came after it was read
+            remembered(chapter) ?: run {
+                val chapters = withIOContext { getChaptersByMangaId.await(title.id) }
+                titles[title.id] = TitleChapters(title, chapters)
+                remembered(chapter) ?: CommentsSubject.Chapter(title, readerChapter, chapters)
+            }
+        }
     }
 }
 

@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.data.comments.CommentsState
 import eu.kanade.tachiyomi.data.comments.CommentsSubject
 import eu.kanade.tachiyomi.data.comments.PickFrom
 import exh.source.MERGED_SOURCE_ID
+import exh.source.isEhBasedManga
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.interactor.GetMergedChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
@@ -88,10 +89,10 @@ internal sealed interface CommentsNotice {
     data class SiteUnreachable(val name: String) : CommentsNotice
     data class NoAnswerYet(val name: String) : CommentsNotice
     data class NoChapter(val name: String, val pick: PickFrom?) : CommentsNotice
-}
 
     /** The user's choice at a site that has no comments to show it with. */
     data class Chosen(val name: String, val from: PickFrom) : CommentsNotice
+}
 
 internal fun noticesOf(comments: CommentsState): List<CommentsNotice> = when (comments.phase) {
     CommentsState.Phase.LOADING -> emptyList()
@@ -116,7 +117,6 @@ internal fun noticesOf(comments: CommentsState): List<CommentsNotice> = when (co
     }
 }
 
-/** One line of the list: a comment, or what stands below its replies. */
 /** What the user chose himself stays in his hands, whatever the site answered, or if it didn't. */
 internal fun choicesWithoutGroup(comments: CommentsState): List<CommentsNotice.Chosen> {
     val open = comments.phase == CommentsState.Phase.LOADING || comments.phase == CommentsState.Phase.PARTIAL
@@ -131,6 +131,7 @@ internal fun choicesWithoutGroup(comments: CommentsState): List<CommentsNotice.C
 internal fun CommentsState.offers(from: PickFrom): Boolean =
     sites.any { it.pick == from || it.picked == from } || groups.any { it.picked == from }
 
+/** One line of the list: a comment, or what stands below its replies. */
 @Immutable
 internal sealed interface CommentRow {
     val key: String
@@ -170,12 +171,26 @@ internal fun rowsOf(ref: String, list: CommentList): List<CommentRow> = buildLis
     walk(list.items, ref, 0, emptySet())
 }
 
+/**
+ * Galleries get no comments, also not as a part of a merged title.
+ *
+ * @param parts what a merged title is made of, which can include the merged title itself
+ */
+internal fun canHaveComments(title: Manga, parts: Collection<Manga>): Boolean {
+    if (title.source != MERGED_SOURCE_ID) return !title.isEhBasedManga()
+    val sources = parts.filter { it.source != MERGED_SOURCE_ID }
+    return sources.isEmpty() || sources.any { !it.isEhBasedManga() }
+}
+
 /** The page of a title: all its chapters can be chosen, on a merged title those of every title in it. */
 internal suspend fun loadTitlePage(mangaId: Long): CommentsStart? {
     val manga = Injekt.get<GetManga>().await(mangaId) ?: return null
+    val isMerged = manga.source == MERGED_SOURCE_ID
+    val parts = if (isMerged) Injekt.get<GetMergedMangaById>().await(mangaId) else emptyList()
+    if (!canHaveComments(manga, parts)) return null
     val title = CommentsSubject.Title(manga)
-    val chapters = if (manga.source == MERGED_SOURCE_ID) {
-        val sources = Injekt.get<GetMergedMangaById>().await(mangaId).associateBy { it.id }
+    val chapters = if (isMerged) {
+        val sources = parts.filterNot { it.isEhBasedManga() }.associateBy { it.id }
         Injekt.get<GetMergedChaptersByMangaId>().await(mangaId, dedupe = false)
             .mapNotNull { chapter -> sources[chapter.mangaId]?.let { ChapterChoice(it, chapter) } }
             .groupBy { it.manga.id }.values.flatten()
@@ -187,7 +202,7 @@ internal suspend fun loadTitlePage(mangaId: Long): CommentsStart? {
 
 /** The sheet over the reader. Both ids are those of the title the chapter comes from. */
 internal suspend fun loadChapterPage(mangaId: Long, chapterId: Long): CommentsStart? {
-    val manga = Injekt.get<GetManga>().await(mangaId) ?: return null
+    val manga = Injekt.get<GetManga>().await(mangaId)?.takeUnless { it.isEhBasedManga() } ?: return null
     val chapters = Injekt.get<GetChaptersByMangaId>().await(mangaId)
     val chapter = chapters.firstOrNull { it.id == chapterId } ?: return null
     return CommentsStart(

@@ -7,6 +7,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
 import androidx.annotation.ColorInt
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.children
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
@@ -72,7 +75,9 @@ abstract class PagerViewer(
      * Currently active item. It can be a chapter page or a chapter transition.
      */
     /* [EXH] private */
-    var currentPage: ReaderItem? = null
+    // KMK --> observed by the reader's bar
+    var currentPage: ReaderItem? by mutableStateOf(null)
+    // KMK <--
 
     /**
      * Viewer chapters to set when the pager enters idle mode. Otherwise, if the view was settling
