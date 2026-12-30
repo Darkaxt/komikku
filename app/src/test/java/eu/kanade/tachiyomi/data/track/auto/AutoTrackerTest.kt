@@ -215,14 +215,11 @@ class AutoTrackerTest {
             for (isListRead in listOf(false, true)) {
                 val place = File(folder, "$name $isListRead").apply { mkdirs() }
                 val bed = AutoTrackTestBed(TestCoroutineScheduler(), place)
-                if (isListRead) {
-                    bed.readingList = { change(bed) }
-                } else {
-                    bed.beforeLookup = {
-                        change(bed)
-                        delay(1)
-                    }
+                val changeNow = suspend {
+                    change(bed)
+                    delay(1)
                 }
+                if (isListRead) bed.readingList = changeNow else bed.beforeLookup = { changeNow() }
 
                 bed.open()
 
