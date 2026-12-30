@@ -54,7 +54,7 @@ class MigrateMangaUseCaseTest {
         MigrateMangaUseCase(
             sourcePreferences = mockk(),
             trackerManager = mockk { every { trackers } returns emptyList() },
-            sourceManager = mockk { every { get(any()) } returns mockk() },
+            sourceManager = mockk { every { get(any<Long>()) } returns mockk() },
             downloadManager = mockk(),
             updateManga = mockk { coEvery { awaitAll(any()) } returns true },
             getChaptersByMangaId = mockk(),
