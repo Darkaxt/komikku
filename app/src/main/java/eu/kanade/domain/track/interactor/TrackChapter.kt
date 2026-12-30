@@ -27,21 +27,10 @@ class TrackChapter(
      * Fetches updated tracking data from all logged in trackers.
      * Then update chapter progress to all trackers.
      * This does not update local chapters' read status.
-     *
-     * @param onlyTrackId KMK: when the progress is only missing in this link
      */
-    suspend fun await(
-        context: Context,
-        mangaId: Long,
-        chapterNumber: Double,
-        setupJobOnFailure: Boolean = true,
-        // KMK -->
-        onlyTrackId: Long? = null,
-        // KMK <--
-    ) {
+    suspend fun await(context: Context, mangaId: Long, chapterNumber: Double, setupJobOnFailure: Boolean = true) {
         withNonCancellableContext {
             val tracks = getTracks.await(mangaId)
-                /* KMK --> */.filter { onlyTrackId == null || it.id == onlyTrackId } /* KMK <-- */
             if (tracks.isEmpty()) return@withNonCancellableContext
 
             tracks.mapNotNull { track ->
@@ -52,12 +41,6 @@ class TrackChapter(
                     chapterNumber <= track.lastChapterRead /* SY --> */ ||
                     (service is MdList && track.status == FollowStatus.UNFOLLOWED.long)/* SY <-- */
                 ) {
-                    // KMK -->
-                    // What waited for this link has got there in another way
-                    if (onlyTrackId != null && chapterNumber <= track.lastChapterRead) {
-                        delayedTrackingStore.remove(track.id)
-                    }
-                    // KMK <--
                     return@mapNotNull null
                 }
 

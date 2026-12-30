@@ -19,6 +19,8 @@ import eu.kanade.tachiyomi.util.lang.htmlDecode
 import exh.log.xLogW
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.domain.track.model.Track as DomainTrack
 
@@ -116,15 +118,18 @@ class MangaUpdates(id: Long) : BaseTracker(id, "MangaUpdates"), DeletableTracker
     }
 
     // KMK -->
-    /** The list takes no progress with a new title. When it fails, the title is in the list all the same. */
+    /**
+     * The list takes no progress with a new title. When it fails, the title is in the list all the same, and [track]
+     * stays as it was added: the next chapter read or the next sync of the progress sends more.
+     */
     private suspend fun sendFirstProgress(track: Track, progress: Double) {
         val added = track.last_chapter_read
         track.last_chapter_read = progress
         try {
             api.updateSeriesListItem(track)
         } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Could not send the progress of a new title to MangaUpdates" }
             track.last_chapter_read = added
-            QuietTracking.current()?.unsentProgress = progress
         }
     }
     // KMK <--

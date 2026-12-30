@@ -1,14 +1,12 @@
 package eu.kanade.tachiyomi.data.track.auto
 
-import android.app.Application
 import android.net.Uri
 import eu.kanade.domain.track.interactor.AddTracks
+import eu.kanade.domain.track.interactor.RefreshTracks
+import eu.kanade.domain.track.interactor.SyncChapterProgressWithTrack
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.model.toDomainTrack
-import eu.kanade.domain.track.service.DelayedTrackingUpdateJob
 import eu.kanade.domain.track.service.TrackPreferences
-import eu.kanade.domain.track.store.DelayedTrackingStore
-import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
@@ -18,15 +16,12 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkObject
 import io.mockk.mockkStatic
-import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
-import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -34,12 +29,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.interactor.GetHistory
-import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
 import uy.kohesive.injekt.Injekt
@@ -59,6 +55,7 @@ class QuietBindTest {
     /** Method and path of all that would change something. */
     private val written = mutableListOf<String>()
     private val writtenTypes = mutableListOf<String>()
+    private val writtenBodies = mutableListOf<String>()
 
     @BeforeEach
     fun setUp() {
@@ -70,6 +67,7 @@ class QuietBindTest {
                 request.method != "GET" -> ((if (path.endsWith("/update")) updateCode else 200) to "{}").also {
                     written += "${request.method} $path"
                     writtenTypes += request.body!!.contentType()!!.run { "$type/$subtype" }
+                    writtenBodies += Buffer().also { request.body!!.writeTo(it) }.readUtf8()
                 }
                 path.endsWith("/rating") -> rating
                 else -> list
@@ -210,51 +208,49 @@ class QuietBindTest {
     }
 
     @Test
-    fun `MangaUpdates gets the progress of a new title right after it, or later when that fails`(): Unit = runBlocking {
-        val store = mockk<DelayedTrackingStore>(relaxed = true)
-        val stored = mutableListOf<Track>()
-        coEvery { insertTrack.await(any()) } answers { stored += firstArg<Track>() }
-        Injekt.addSingleton(mockk<GetHistory> { coEvery { await(any()) } returns emptyList() })
-        Injekt.addSingleton(mockk<GetTracks> { coEvery { await(1L) } answers { stored.map { it.copy(id = 9L) } } })
-        Injekt.addSingleton(store)
-        Injekt.addSingleton(mockk<Application>())
-        val chapters = listOf(Chapter.create().copy(chapterNumber = 12.0, read = true))
-        val addTracks = AddTracks(
-            insertTrack = insertTrack,
-            syncChapterProgressWithTrack = mockk(),
-            getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns chapters },
-            trackerManager = mockk(),
-        )
-        val bothRequests = listOf("POST /v1/lists/series", "POST /v1/lists/series/update")
-        mockkObject(DelayedTrackingUpdateJob.Companion)
-        try {
-            every { DelayedTrackingUpdateJob.setupTask(any()) } returns Unit
-            list = 404 to "{}"
+    fun `progress that MangaUpdates doesn't take right after adding the title goes out with the next sync`(): Unit =
+        runBlocking {
+            val stored = mutableListOf<Track>()
+            coEvery { insertTrack.await(any()) } answers { stored += firstArg<Track>() }
+            Injekt.addSingleton(mockk<GetHistory> { coEvery { await(any()) } returns emptyList() })
+            val chapters = listOf(1.0, 2.0, 3.0).map { Chapter.create().copy(chapterNumber = it, read = true) }
+            val getChapters = mockk<GetChaptersByMangaId> { coEvery { await(any(), any()) } returns chapters }
+            val sync = SyncChapterProgressWithTrack(mockk(), insertTrack, getChapters)
+            val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
+            val addTracks = AddTracks(insertTrack, sync, getChapters, trackerManager = mockk())
+            val bothRequests = listOf("POST /v1/lists/series", "POST /v1/lists/series/update")
 
-            withContext(QuietTracking()) { addTracks.bind(MangaUpdates(7L), entry(), 1L) }
+            list = 404 to "{}"
+            withContext(QuietTracking()) { addTracks.bind(tracker, entry(), 1L) }
             written shouldContainExactly bothRequests
-            stored.map { it.status to it.lastChapterRead } shouldBe listOf(MangaUpdates.READING_LIST to 12.0)
-            verify(exactly = 0) { store.add(any(), any()) }
+            stored.map { it.status to it.lastChapterRead } shouldBe listOf(MangaUpdates.READING_LIST to 3.0)
 
             written.clear()
             stored.clear()
             updateCode = 500
-            withContext(QuietTracking()) { addTracks.bind(MangaUpdates(7L), entry(), 1L) }
+            withContext(QuietTracking()) { addTracks.bind(tracker, entry(), 1L) }
             written shouldContainExactly bothRequests
             stored.map { it.status to it.lastChapterRead } shouldBe listOf(MangaUpdates.READING_LIST to 1.0)
-            verify(exactly = 1) { store.add(9L, 12.0) }
-            verify(exactly = 1) { DelayedTrackingUpdateJob.setupTask(any()) }
 
-            // One that was there gets nothing, now or later
-            list = 200 to """{"list_id":0,"status":{"chapter":1}}"""
+            // As the title's page does it when it is opened again
             written.clear()
-            withContext(QuietTracking()) { addTracks.bind(MangaUpdates(7L), entry(), 1L) }
-            written.shouldBeEmpty()
-            verify(exactly = 1) { store.add(any(), any()) }
-        } finally {
-            unmockkObject(DelayedTrackingUpdateJob.Companion)
+            writtenBodies.clear()
+            updateCode = 200
+            list = 200 to """{"list_id":0,"status":{"chapter":1}}"""
+            rating = 404 to "{}"
+            val link = stored.single().copy(id = 9L)
+            RefreshTracks(
+                getTracks = mockk { coEvery { await(1L) } returns listOf(link) },
+                trackerManager = mockk { every { get(7L) } returns tracker },
+                insertTrack = insertTrack,
+                syncChapterProgressWithTrack = sync,
+            ).await(1L, enhancedTrackersOnly = false).shouldBeEmpty()
+
+            written shouldContainExactly listOf("POST /v1/lists/series/update")
+            writtenBodies.single() shouldContain """"list_id":0"""
+            writtenBodies.single() shouldContain """"chapter":3"""
+            stored.last().lastChapterRead shouldBe 3.0
         }
-    }
 
     @Test
     fun `MangaUpdates adds and takes over nothing when the title is not wanted after the list is read`(): Unit =
@@ -267,49 +263,6 @@ class QuietBindTest {
             }
             written.shouldBeEmpty()
         }
-
-    @Test
-    fun `progress that waits for one service doesn't go to the others of the title`(): Unit = runBlocking {
-        val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
-        val link = entry().toDomainTrack(idRequired = false)!!.copy(id = 1L, mangaId = 1L)
-        val other = mockk<BaseTracker> { every { isLoggedIn } returns true }
-
-        TrackChapter(
-            getTracks = mockk { coEvery { await(1L) } returns listOf(link, link.copy(id = 2L, trackerId = 2L)) },
-            trackerManager = mockk {
-                every { get(7L) } returns tracker
-                every { get(2L) } returns other
-            },
-            insertTrack = insertTrack,
-            delayedTrackingStore = mockk(relaxed = true),
-        ).await(mockk(), mangaId = 1L, chapterNumber = 12.0, setupJobOnFailure = false, onlyTrackId = 1L)
-
-        written shouldContainExactly listOf("POST /v1/lists/series/update")
-        coVerify(exactly = 0) { other.refresh(any()) }
-    }
-
-    @Test
-    fun `progress that waited is forgotten once the link has it or more`(): Unit = runBlocking {
-        val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
-        for (progress in listOf(12.0, 13.0)) {
-            val link = entry().toDomainTrack(idRequired = false)!!.copy(id = 1L, lastChapterRead = progress)
-            val store = mockk<DelayedTrackingStore>(relaxed = true)
-            val trackChapter = TrackChapter(
-                getTracks = mockk { coEvery { await(1L) } returns listOf(link) },
-                trackerManager = mockk { every { get(7L) } returns tracker },
-                insertTrack = insertTrack,
-                delayedTrackingStore = store,
-            )
-
-            // A chapter that is read again says nothing of what waits
-            trackChapter.await(mockk(), mangaId = 1L, chapterNumber = 3.0)
-            verify(exactly = 0) { store.remove(any()) }
-
-            trackChapter.await(mockk(), 1L, chapterNumber = 12.0, setupJobOnFailure = false, onlyTrackId = 1L)
-            verify(exactly = 1) { store.remove(1L) }
-        }
-        written.shouldBeEmpty()
-    }
 
     @Test
     fun `Kitsu doesn't add a title whose entry in the list can't be read`(): Unit = runBlocking {

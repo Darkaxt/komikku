@@ -14,17 +14,12 @@ class QuietTracking(
     private val isStillWanted: suspend () -> Boolean = { true },
 ) : AbstractCoroutineContextElement(QuietTracking) {
 
-    /** The progress of an entry that was added, but whose service then didn't take the progress. */
-    var unsentProgress: Double? = null
-
     companion object Key : CoroutineContext.Key<QuietTracking> {
-        suspend fun current(): QuietTracking? = currentCoroutineContext()[Key]
-
-        suspend fun isOn(): Boolean = current() != null
+        suspend fun isOn(): Boolean = currentCoroutineContext()[Key] != null
 
         /** For every service between reading the account and adding to it. Fails when nothing may be linked any more. */
         suspend fun checkStillWanted() {
-            current()?.let { check(it.isStillWanted()) { "The title is not to be linked any more" } }
+            currentCoroutineContext()[Key]?.let { check(it.isStillWanted()) { "The title is not to be linked any more" } }
         }
     }
 }

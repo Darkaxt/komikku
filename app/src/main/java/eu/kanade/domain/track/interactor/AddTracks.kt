@@ -3,8 +3,6 @@ package eu.kanade.domain.track.interactor
 import android.app.Application
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
-import eu.kanade.domain.track.service.DelayedTrackingUpdateJob
-import eu.kanade.domain.track.store.DelayedTrackingStore
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
@@ -22,7 +20,6 @@ import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.interactor.GetHistory
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
@@ -44,12 +41,11 @@ class AddTracks(
             val allChapters = getChaptersByMangaId.await(mangaId)
             val hasReadChapters = allChapters.any { it.read }
             // KMK -->
-            QuietTracking.current()?.let { quiet ->
+            if (QuietTracking.isOn()) {
                 item.last_chapter_read = maxOf(allChapters.lastReadInARow().toInt(), 0).toDouble()
                 item.started_reading_date = if (hasReadChapters) firstReadDate(mangaId) ?: 0L else 0L
                 tracker.bind(item, hasReadChapters)
                 insertTrack.await(item.toDomainTrack(idRequired = false) ?: return@withIOContext)
-                quiet.unsentProgress?.let { sendLater(tracker, mangaId, it) }
                 return@withIOContext
             }
             // KMK <--
@@ -108,13 +104,6 @@ class AddTracks(
 
     private suspend fun firstReadDate(mangaId: Long): Long? =
         Injekt.get<GetHistory>().await(mangaId).mapNotNull { it.readAt?.time?.takeIf { time -> time > 0 } }.minOrNull()
-
-    /** Like the progress of a chapter that is read offline. */
-    private suspend fun sendLater(tracker: Tracker, mangaId: Long, progress: Double) {
-        val link = Injekt.get<GetTracks>().await(mangaId).find { it.trackerId == tracker.id } ?: return
-        Injekt.get<DelayedTrackingStore>().add(link.id, progress)
-        DelayedTrackingUpdateJob.setupTask(Injekt.get<Application>())
-    }
     // KMK <--
 
     suspend fun bindEnhancedTrackers(manga: Manga, source: Source) = withNonCancellableContext {
