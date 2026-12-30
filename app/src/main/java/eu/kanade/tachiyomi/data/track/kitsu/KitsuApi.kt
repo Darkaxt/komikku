@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.data.track.kitsu
 
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.data.database.models.Track
-import eu.kanade.tachiyomi.data.track.auto.QuietTracking
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuAddMangaResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuAlgoliaSearchResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuCurrentUserResult
@@ -199,9 +198,7 @@ class KitsuApi(private val client: OkHttpClient, interceptor: KitsuInterceptor) 
                     .let {
                         // KMK -->
                         // In the list, but without the manga it is about
-                        check(it.data.isEmpty() || it.included.isNotEmpty() || !QuietTracking.isOn()) {
-                            "Unreadable list entry"
-                        }
+                        check(it.data.isEmpty() || it.included.isNotEmpty()) { "Unreadable list entry" }
                         // KMK <--
                         if (it.data.isNotEmpty() && it.included.isNotEmpty()) {
                             it.firstToTrack()

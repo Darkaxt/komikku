@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeList
 import eu.kanade.tachiyomi.data.track.shikimori.Shikimori
 import eu.kanade.tachiyomi.network.NetworkHelper
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -175,6 +176,27 @@ class QuietTakeOverTest {
             val bound = tracker.bindQuietly(hasReadChapters = false)
             tracker.hasNotStartedReading(bound.status) shouldBe true
             bound.last_chapter_read shouldBe 0.0
+            written shouldHaveSize 1
+        }
+    }
+
+    @Test
+    fun `by hand too a title is only added when its list is really empty`() {
+        val withoutManga = Service(
+            create = { Kitsu(3L) },
+            listed = """{"data":[{"id":"77","attributes":{"status":"on_hold","progress":10,"private":true}}]}""",
+            unlisted = "",
+            written = "",
+        )
+        forEach(listOf(withoutManga)) { tracker ->
+            shouldThrow<IllegalStateException> { tracker.bind(tracker.entry(), false) }
+                .message shouldBe "Unreadable list entry"
+            written.shouldBeEmpty()
+        }
+
+        isListed = false
+        forEach { tracker ->
+            tracker.hasNotStartedReading(tracker.bind(tracker.entry(), false).status) shouldBe true
             written shouldHaveSize 1
         }
     }
