@@ -52,6 +52,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
@@ -222,6 +223,28 @@ class ReaderCommentsTest(private val mode: Mode) {
         val sheet = runBlocking { loadChapterPage(mangaId = 11, chapterId = 1) }!!
         subject().manga.title shouldBe "Silver Garden"
         sheet.subject.manga.title shouldBe "Silver Garden"
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `a page in view waits for the name the title has now, with its button already there`() {
+        val (first, second) = readerChapters()
+        val chapters = ViewerChapters(first, null, second)
+        titlesNow.getValue(11).resetReplayCache()
+        // The second time the chapters of the title are known already
+        repeat(2) {
+            open(chapters, at = first.pages!!.last())
+            awaitSubjectOf(first)
+            forward()
+            viewer.chapterInView() shouldBe first
+            buttons() shouldBe 1
+            repository.questions shouldBe emptyList()
+            if (it == 0) composeRule.runOnUiThread { viewer.destroy() }
+        }
+
+        rename("Golden Garden")
+        awaitOpen(1)
+        repository.questions.map { it.manga.title } shouldBe listOf("Golden Garden")
     }
 
     @Test

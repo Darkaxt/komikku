@@ -83,11 +83,8 @@ class ReaderComments(
         }
     }
 
-    /** Now, and again under each name that a sync gives the title while it is read. */
-    fun subjectsOf(chapter: ReaderChapter): Flow<CommentsSubject.Chapter?> = flow {
-        val subject = subjectOf(chapter)
-        emit(subject)
-        if (subject == null) return@flow
+    /** [subject] under the name its title has now, and again under each that a sync gives it while it is read. */
+    fun named(subject: CommentsSubject.Chapter): Flow<CommentsSubject.Chapter> = flow {
         val renamed = getManga.subscribe(subject.manga.id)
             .distinctUntilChangedBy { listOf(it.ogTitle, it.ogAuthor, it.title, it.author) }
             .map { title ->
