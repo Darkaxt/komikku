@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.data.track.auto
 
 import android.net.Uri
+import eu.kanade.domain.track.interactor.TrackChapter
+import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
@@ -11,6 +13,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -102,6 +105,35 @@ class QuietBindTest {
         written shouldContainExactly List(2) { "POST /v1/lists/series" }
         // The only type that the site takes for a list
         writtenTypes shouldContainExactly List(2) { "application/json" }
+    }
+
+    @Test
+    fun `the first chapter read of a title that was added unread goes out`(): Unit = runBlocking {
+        list = 404 to "{}"
+        val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
+        val added = withContext(QuietTracking) {
+            tracker.bind(
+                entry().apply {
+                    title = "Title"
+                    tracking_url = ""
+                },
+                false,
+            )
+        }
+        added.last_chapter_read shouldBe 0.0
+        written.clear()
+
+        list = 200 to """{"list_id":1,"status":{"chapter":1}}"""
+        rating = 404 to "{}"
+        val link = added.toDomainTrack(idRequired = false)!!.copy(id = 1L, mangaId = 1L)
+        TrackChapter(
+            getTracks = mockk { coEvery { await(1L) } returns listOf(link) },
+            trackerManager = mockk { every { get(7L) } returns tracker },
+            insertTrack = mockk(relaxed = true),
+            delayedTrackingStore = mockk(relaxed = true),
+        ).await(mockk(), mangaId = 1L, chapterNumber = 1.0, setupJobOnFailure = false)
+
+        written.first() shouldBe "POST /v1/lists/series/update"
     }
 
     @Test

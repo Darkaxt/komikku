@@ -80,7 +80,10 @@ class MangaUpdatesApi(
             .let {
                 if (it.code == 200) {
                     track.status = status
-                    track.last_chapter_read = 1.0
+                    // KMK -->
+                    // As mihonapp/mihon 5d37d5bea: nothing is read in a title on the wish list
+                    track.last_chapter_read = if (hasReadChapters) 1.0 else 0.0
+                    // KMK <--
                 }
             }
     }
