@@ -60,10 +60,12 @@ internal class CommentsCatalog(
         _sites.value = preferences.mergeSites(preferences.getRememberedSites())
     }
 
-    /** Switched off, also while the server doesn't list it. */
+    /** Switched off, also while the server doesn't list it. As it is stored now: [sites] follows a change later. */
     fun isOff(site: String): Boolean {
-        val listed = _sites.value.firstOrNull { it.id.equals(site, ignoreCase = true) }
-        return listed?.enabled?.not() ?: (site.lowercase(Locale.ROOT) in preferences.absentSitesOff(_sites.value))
+        val chosen = preferences.getAllSiteConfigs().firstOrNull { it.id.equals(site, ignoreCase = true) }?.enabled
+        val isOn = chosen
+            ?: preferences.getRememberedSites().firstOrNull { it.site.equals(site, ignoreCase = true) }?.defaultOn
+        return isOn == false
     }
 
     fun isShown(site: String): Boolean = _sites.value.any { it.enabled && it.id.equals(site, ignoreCase = true) }
