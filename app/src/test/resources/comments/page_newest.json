@@ -61,8 +61,8 @@
       }
     ],
     "next": "new2",
-    "fetched": 1800000000.8000002,
-    "fresh_until": 1800021600.8000002,
+    "fetched": 1800000000.0,
+    "fresh_until": 1800021600.0,
     "stale": false
   }
 }

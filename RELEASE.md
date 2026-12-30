@@ -1,4 +1,4 @@
-# Releasing Komikku Byparr
+# Releasing Komikkur
 
 This fork is Komikku's stable release plus Byparr support ([specification](docs/byparr-spec.md)). Work happens on the branch `byparr`. `master` is upstream's and is never pushed to.
 

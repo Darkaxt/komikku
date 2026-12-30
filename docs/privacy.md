@@ -1,6 +1,6 @@
-# Privacy policy: Komikkur (Komikku Byparr)
+# Privacy policy: Komikkur
 
-This policy covers the Android app published in [this repository's releases](https://github.com/Darkaxt/komikku/releases). Its Google sign-in screen shows the name Komikkur.
+This policy covers the Android app Komikkur, published in [this repository's releases](https://github.com/Darkaxt/komikku/releases).
 
 The developer runs no server for this app and receives none of your data. The app has no ads, analytics or crash reporting.
 
@@ -22,7 +22,8 @@ This is optional and off until you enter the address and key of your own Manga S
 
 - **What the app sends to that server for comments:** the title and author of what you open, its ids at tracking services and at the site you read it from, and for a chapter also its name and number. It also sends the sites you switched off, the language to translate into, and which comments to translate. It doesn't send the address of the page you read or your logins.
 - **When:** when you open a title's page, reach the page after a chapter or open the comments, and only while comments are switched on for that place.
-- **What the server does with it:** it asks WEBTOON, Tapas, MangaDex, AniList, MyAnimeList, MangaUpdates and Kitsu for the comments, and translates them itself with open models (Tencent's Hy-MT3, and Firefox Translations through MTranServer). No translation service gets the texts. Those sites see your server, not your device.
+- **What the server does with it:** it asks WEBTOON, Tapas, KakaoPage, MangaDex, AniList, MyAnimeList, MangaUpdates and Kitsu for the comments, and translates them itself with open models (Tencent's Hy-MT3, and Firefox Translations through MTranServer). No translation service gets the texts. Those sites see your server, not your device.
+- **Automatic tracking:** when a title is added to the library, or its page is opened while it is in the library, the app sends the title, author and ids to your own Manga Scores server, and adds the entry to the lists of the tracking services you are logged in to. This is on by default once a server is set and can be switched off in Settings > Tracking.
 - **What stays on the device:** a limited number of answers, so that they needn't be asked for again.
 - **Opening a comment at its site** opens that site's page, which then sees your visit like any other.
 
