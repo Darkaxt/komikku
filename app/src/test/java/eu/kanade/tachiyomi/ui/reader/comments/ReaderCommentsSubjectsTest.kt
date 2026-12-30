@@ -38,8 +38,13 @@ class ReaderCommentsSubjectsTest {
     private fun chapter(id: Long, title: Long) =
         Chapter.create().copy(id = id, mangaId = title, url = "/$title/$id", name = "Part $id", chapterNumber = 1.0)
 
-    private fun TestScope.comments() =
-        ReaderComments(backgroundScope, titles::get, GetChaptersByMangaId(chapters), RecordingCommentsRepository())
+    private fun TestScope.comments() = ReaderComments(
+        scope = backgroundScope,
+        titleOf = titles::get,
+        getChaptersByMangaId = GetChaptersByMangaId(chapters),
+        getManga = mockk(),
+        repository = RecordingCommentsRepository(),
+    )
 
     private fun readerChapters(title: Long) = stored.filter { it.mangaId == title }.map(::ReaderChapter)
 

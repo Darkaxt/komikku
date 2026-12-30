@@ -171,10 +171,11 @@ fun ChapterCommentsButton(
         .collectAsStateWithLifecycle(initialValue = false)
     if (!isShown) return
 
-    var count by remember(subject.chapter.id) { mutableStateOf<Int?>(null) }
+    // By the chapter and the names it is asked with: what else changes while reading asks for no other comments
+    val names = subject.manga.run { listOf(ogTitle, ogAuthor, title, author) }
+    var count by remember(subject.chapter.id, names) { mutableStateOf<Int?>(null) }
     if (inView) {
-        // By the chapter: what else changes in it while reading asks for no other comments
-        val asked = remember(subject.chapter.id) { subject }
+        val asked = remember(subject.chapter.id, names) { subject }
         val comments = commentsOf(repository, asked)
         LaunchedEffect(comments) {
             if (comments != null && comments.phase != CommentsState.Phase.LOADING) {

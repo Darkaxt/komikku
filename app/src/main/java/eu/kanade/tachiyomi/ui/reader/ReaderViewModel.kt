@@ -184,6 +184,7 @@ class ReaderViewModel @JvmOverloads constructor(
                 if (state.manga?.source == MERGED_SOURCE_ID) state.mergedManga?.get(id) else state.manga
             },
             getChaptersByMangaId = getChaptersByMangaId,
+            getManga = getManga,
         )
     }
 
