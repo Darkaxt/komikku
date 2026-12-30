@@ -161,6 +161,18 @@ class MangaUpdates(id: Long) : BaseTracker(id, "MangaUpdates"), DeletableTracker
     }
     // SY <--
 
+    // KMK -->
+    /** By the number of the API, which [searchById] would take for one of the old site. */
+    suspend fun searchByNumber(number: Long): TrackSearch? {
+        return try {
+            api.getSeries(number).toTrackSearch(id)
+        } catch (e: Exception) {
+            xLogW("Error during searchByNumber '$number': ${e.message}", e)
+            null
+        }
+    }
+    // KMK <--
+
     fun restoreSession(): String? {
         return trackPreferences.trackPassword(this).get().ifBlank { null }
     }

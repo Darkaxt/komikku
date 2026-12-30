@@ -7,8 +7,10 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.auto.QuietTracking
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.currentCoroutineContext
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
@@ -31,6 +33,9 @@ class AddTracks(
 ) {
 
     // TODO: update all trackers based on common data
+    // KMK -->
+    /** Shows nothing on the screen with [QuietTracking] in the context. */
+    // KMK <--
     suspend fun bind(tracker: Tracker, item: Track, mangaId: Long) = withNonCancellableContext {
         withIOContext {
             val allChapters = getChaptersByMangaId.await(mangaId)
@@ -81,6 +86,7 @@ class AddTracks(
 
             syncChapterProgressWithTrack.await(mangaId, track, tracker)
                 // KMK -->
+                ?.takeIf { currentCoroutineContext()[QuietTracking] == null }
                 ?.let {
                     val context = Injekt.get<Application>()
                     withUIContext {

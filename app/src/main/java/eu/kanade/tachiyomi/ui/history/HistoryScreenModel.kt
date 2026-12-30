@@ -9,6 +9,7 @@ import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.presentation.history.HistoryUiModel
+import eu.kanade.tachiyomi.data.track.auto.AutoTracker
 import eu.kanade.tachiyomi.util.lang.toLocalDate
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -69,6 +70,7 @@ class HistoryScreenModel(
     private val sourceManager: SourceManager = Injekt.get(),
     // KMK -->
     private val historyPreferences: HistoryPreferences = Injekt.get(),
+    private val autoTracker: AutoTracker = Injekt.get(),
     // KMK <--
 ) : StateScreenModel<HistoryScreenModel.State>(State()) {
 
@@ -224,6 +226,9 @@ class HistoryScreenModel(
 
         screenModelScope.launchIO {
             updateManga.awaitUpdateFavorite(manga.id, true)
+            // KMK -->
+            autoTracker.linkInBackground(manga)
+            // KMK <--
         }
     }
 
@@ -274,6 +279,9 @@ class HistoryScreenModel(
 
             // Sync with tracking services if applicable
             addTracks.bindEnhancedTrackers(manga, sourceManager.getOrStub(manga.source))
+            // KMK -->
+            autoTracker.linkInBackground(manga)
+            // KMK <--
         }
     }
 

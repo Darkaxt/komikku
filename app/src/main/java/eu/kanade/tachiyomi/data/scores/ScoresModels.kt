@@ -123,6 +123,8 @@ data class ScoreEntry(
     val scoreAverage: Double? = null,
     val ratings: List<ScoreRating> = emptyList(),
     val cover: String? = null,
+    /** Null from a server that doesn't give them. */
+    val ids: ScoreIds? = null,
 ) {
     fun hasAnyRatingFor(enabledSites: List<ScoreSite>): Boolean {
         if (status != ScoreStatus.MATCHED || id == null || ratings.isEmpty()) return false

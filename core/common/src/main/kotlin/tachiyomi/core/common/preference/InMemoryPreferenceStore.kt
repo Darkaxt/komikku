@@ -47,9 +47,12 @@ class InMemoryPreferenceStore(
         return if (data == null) default else InMemoryPreference(key, data, defaultValue)
     }
 
+    // KMK -->
+    @Suppress("UNCHECKED_CAST")
     override fun getStringSet(key: String, defaultValue: Set<String>): Preference<Set<String>> {
-        TODO("Not yet implemented")
+        return InMemoryPreference(key, preferences[key]?.get() as? Set<String>, defaultValue)
     }
+    // KMK <--
 
     @Suppress("UNCHECKED_CAST")
     override fun <T> getObjectFromString(

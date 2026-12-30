@@ -59,6 +59,7 @@ import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.auto.AutoTracker
 import eu.kanade.tachiyomi.data.track.mdlist.MdList
 import eu.kanade.tachiyomi.source.PagePreviewSource
 import eu.kanade.tachiyomi.source.Source
@@ -233,6 +234,7 @@ class MangaScreenModel(
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
     // KMK -->
     private val deleteLibraryUpdateErrors: DeleteLibraryUpdateErrors = Injekt.get(),
+    private val autoTracker: AutoTracker = Injekt.get(),
     private val scoresRepository: ScoresRepository = Injekt.get(),
     val scoresPreferences: ScoresPreferences = Injekt.get(),
     // KMK <--
@@ -528,6 +530,7 @@ class MangaScreenModel(
                     )
                 }
                 // KMK -->
+                successState?.manga?.takeIf { it.favorite }?.let(autoTracker::linkInBackground)
                 launch { syncTrackers() }
                 launch { fetchRelatedMangasFromSource() }
                 // KMK <--
@@ -893,6 +896,9 @@ class MangaScreenModel(
 
                 // Finally match with enhanced tracking when available
                 addTracks.bindEnhancedTrackers(manga, state.source)
+                // KMK -->
+                autoTracker.linkInBackground(manga)
+                // KMK <--
                 if (autoOpenTrack && !showTrackDialogAfterCategorySelection) {
                     showTrackDialog()
                 }
@@ -1006,6 +1012,9 @@ class MangaScreenModel(
 
         screenModelScope.launchIO {
             updateManga.awaitUpdateFavorite(manga.id, true)
+            // KMK -->
+            autoTracker.linkInBackground(manga)
+            // KMK <--
         }
     }
 

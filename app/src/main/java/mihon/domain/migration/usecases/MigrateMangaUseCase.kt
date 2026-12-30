@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import kotlinx.coroutines.CancellationException
 import mihon.domain.migration.models.MigrationFlag
 import mihon.domain.source.interactor.UpdateMangaFromRemote
@@ -23,6 +24,7 @@ import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
+import uy.kohesive.injekt.injectLazy
 import java.time.Instant
 
 class MigrateMangaUseCase(
@@ -44,6 +46,9 @@ class MigrateMangaUseCase(
     private val upsertHistory: UpsertHistory,
     // KMK <--
 ) {
+    // KMK -->
+    private val autoTrackRemovals: AutoTrackRemovals by injectLazy()
+    // KMK <--
     private val enhancedServices by lazy { trackerManager.trackers.filterIsInstance<EnhancedTracker>() }
 
     suspend operator fun invoke(
@@ -156,6 +161,9 @@ class MigrateMangaUseCase(
                 }
                     .takeIf { it.isNotEmpty() }
                     ?.let { insertTrack.awaitAll(it) }
+                // KMK -->
+                autoTrackRemovals.copy(current, target)
+                // KMK <--
             }
 
             // Delete downloaded

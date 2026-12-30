@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.scores
 import eu.kanade.tachiyomi.network.await
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -309,6 +310,7 @@ class ScoresClient private constructor(
             scoreAverage = obj.finiteDouble("score_average"),
             ratings = ratings,
             cover = obj.string("cover"),
+            ids = parseIds(obj["ids"], id),
         )
     }
 
@@ -326,12 +328,24 @@ class ScoresClient private constructor(
             scoreAverage = obj.finiteDouble("score_average"),
             ratings = ratings,
             cover = obj.string("cover"),
+            ids = parseIds(obj["ids"], id),
+        )
+    }
+
+    private fun parseIds(element: JsonElement?, mangabakaId: Long): ScoreIds? {
+        val obj = element as? JsonObject ?: return null
+        return ScoreIds(
+            mangabaka = mangabakaId,
+            anilist = obj.long("anilist"),
+            mal = obj.long("mal"),
+            mangaupdates = obj.long("mangaupdates"),
+            kitsu = obj.long("kitsu"),
         )
     }
 
     /** @param strict false where the ratings only accompany a result, which is still good without them */
     private fun parseRatings(
-        element: kotlinx.serialization.json.JsonElement?,
+        element: JsonElement?,
         strict: Boolean,
     ): List<ScoreRating> {
         val arr = element as? JsonArray

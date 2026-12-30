@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.track.model.AutoTrackState
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
@@ -131,11 +133,23 @@ object SettingsTrackingScreen : SearchableSettings {
             enhancedTrackerInfo += "\n\n$missingSourcesInfo"
         }
 
-        return listOf(
+        // KMK -->
+        val scoresPreferences = remember { Injekt.get<ScoresPreferences>() }
+        val scoresServer by remember { scoresPreferences.serverChanges() }.collectAsState(scoresPreferences.server())
+        // KMK <--
+
+        return listOfNotNull(
             Preference.PreferenceItem.SwitchPreference(
                 preference = trackPreferences.trackOnAddingToLibrary,
                 title = stringResource(KMR.strings.pref_track_on_add_library),
             ),
+            // KMK -->
+            Preference.PreferenceItem.SwitchPreference(
+                preference = trackPreferences.autoLinkTitles,
+                title = stringResource(KMR.strings.pref_auto_link_titles),
+                subtitle = stringResource(KMR.strings.pref_auto_link_titles_summary),
+            ).takeIf { scoresServer != null },
+            // KMK <--
             Preference.PreferenceItem.SwitchPreference(
                 preference = trackPreferences.autoUpdateTrack,
                 title = stringResource(MR.strings.pref_auto_update_manga_sync),
