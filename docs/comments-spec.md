@@ -22,13 +22,13 @@ Komikkur shows what readers say about a title and about a chapter: from the orig
 
 ## Sites
 
-Observed on 2026-12-29 without an account, from a home connection and from the server.
+Observed on 2026-12-29 without an account, from a home connection and from the server (KakaoPage observed on 2026-12-30).
 
 | Site | Per | Best first | Notes |
 | --- | --- | --- | --- |
 | WEBTOON, Originals and Canvas, each language | chapter | three best, then newest | Language of each text, likes, replies, spoiler setting |
 | Tapas | chapter | yes | Likes, replies; comments arrive as HTML |
-| KakaoPage | title and episode | yes (best and newest) | Likes, replies, spoiler marks; Korean; official, on by default |
+| KakaoPage | title and chapter | yes (best and newest) | Likes, replies, spoiler marks; Korean; official, on by default |
 | MangaDex | title and chapter | no, oldest first | Forum thread; reply count from the statistics |
 | AniList | title | yes | Long reviews with score; 30 requests a minute; its total is not a count |
 | MangaUpdates | title | yes ("useful") | Comments with count |
@@ -105,7 +105,7 @@ A site can be added on the server alone: the app takes its list of sites from th
 
 **K2 Same title.** The app says which of three modes applies, because they look alike without it: `auto` (matching of the scores), `linked` (the entry the user or a tracking service names; its ids, names and authors alone count then, not those of the title it was read as), `source_only` (the user said "no scores for this title": only the site it is read from, no search, no other site). In `source_only` without a supported site the app asks nothing.
 
-**K3 Same chapter.** Read from WEBTOON, Tapas, KakaoPage or MangaDex, the chapter's own ids name it. In a merged title these are the ids of the title the chapter comes from. For a chapter from another source an equal number is never enough, also when both lists run 1, 2, 3 without gaps: one side may count a prologue, split an episode or start again with each season. The server takes an episode only if
+**K3 Same chapter.** Read from WEBTOON, Tapas or MangaDex, the chapter's own ids name it. In a merged title these are the ids of the title the chapter comes from. For a chapter from another source an equal number is never enough, also when both lists run 1, 2, 3 without gaps: one side may count a prologue, split an episode or start again with each season. The server takes an episode only if
 
 - its title, without number and season, is distinctive, occurs once in the site's list and equals the chapter's title; or
 - the user picked the episode for this very chapter, known by its address at the source and not by its number; or for another chapter of this title (C2). Later and earlier chapters then keep the same distance, as long as the numbers of both lists between the picked and the asked chapter are whole and without gaps, doubles or a new season; beyond that, he is asked again. An episode with an equal distinctive title goes before the distance, and the user's choice for the very chapter before both. Where a site has a chapter several times, by language and group (MangaDex), the distance counts within the picked release only.
