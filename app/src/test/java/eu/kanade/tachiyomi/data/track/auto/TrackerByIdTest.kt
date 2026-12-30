@@ -70,7 +70,8 @@ class TrackerByIdTest {
         val tracker = MangaUpdates(7L)
         for (number in listOf(12345678901L, "9999999".toLong(36))) {
             sent.clear()
-            body = """{"series_id":$number,"title":"Title","url":"https://example.org"}"""
+            // Without a title, as reading one needs Android
+            body = """{"series_id":$number,"url":"https://example.org"}"""
 
             tracker.searchByNumber(number)?.remote_id shouldBe number
 
