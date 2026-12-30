@@ -14,6 +14,7 @@ import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.presentation.components.BulkSelectionToolbar
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.tachiyomi.data.cache.CoverCache
+import eu.kanade.tachiyomi.data.track.auto.AutoTracker
 import eu.kanade.tachiyomi.util.removeCovers
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.PersistentList
@@ -57,6 +58,7 @@ class BulkFavoriteScreenModel(
     private val setMangaDefaultChapterFlags: SetMangaDefaultChapterFlags = Injekt.get(),
     private val addTracks: AddTracks = Injekt.get(),
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
+    private val autoTracker: AutoTracker = Injekt.get(),
 ) : StateScreenModel<BulkFavoriteScreenModel.State>(initialState) {
 
     fun backHandler() {
@@ -266,6 +268,7 @@ class BulkFavoriteScreenModel(
                         logcat(LogPriority.ERROR, e)
                     }
                 }
+                autoTracker.linkInBackground(manga)
             } catch (e: Exception) {
                 logcat(LogPriority.ERROR, e)
             }
@@ -368,6 +371,7 @@ class BulkFavoriteScreenModel(
                     logcat(LogPriority.ERROR, e)
                 }
             }
+            if (new.favorite) autoTracker.linkInBackground(new)
         }
     }
 

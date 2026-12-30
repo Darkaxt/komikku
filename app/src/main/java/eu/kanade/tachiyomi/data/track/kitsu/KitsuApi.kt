@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuAlgoliaSearchResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuCurrentUserResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuListSearchResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuMangaMetadata
+import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuMangaResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuOAuth
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuSearchResult
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
@@ -170,6 +171,19 @@ class KitsuApi(private val client: OkHttpClient, interceptor: KitsuInterceptor) 
             }
         }
     }
+
+    // KMK -->
+    suspend fun searchById(id: Long): TrackSearch {
+        return withIOContext {
+            with(json) {
+                authClient.newCall(GET("${BASE_URL}manga/$id"))
+                    .awaitSuccess()
+                    .parseAs<KitsuMangaResult>()
+                    .toTrack()
+            }
+        }
+    }
+    // KMK <--
 
     suspend fun findLibManga(track: Track, userId: String): Track? {
         return withIOContext {

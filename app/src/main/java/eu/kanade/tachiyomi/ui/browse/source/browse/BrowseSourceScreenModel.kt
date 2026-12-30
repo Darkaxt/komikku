@@ -25,6 +25,7 @@ import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.util.ioCoroutineScope
 import eu.kanade.tachiyomi.data.cache.CoverCache
+import eu.kanade.tachiyomi.data.track.auto.AutoTracker
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.online.MetadataSource
@@ -114,6 +115,7 @@ open class BrowseSourceScreenModel(
     // KMK -->
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
     private val toggleIncognito: ToggleIncognito = Injekt.get(),
+    private val autoTracker: AutoTracker = Injekt.get(),
     private val extensionManager: ExtensionManager = Injekt.get(),
     // KMK <--
 
@@ -399,6 +401,7 @@ open class BrowseSourceScreenModel(
                     logcat(LogPriority.ERROR, e)
                 }
             }
+            if (new.favorite) autoTracker.linkInBackground(new)
             // KMK <--
         }
     }

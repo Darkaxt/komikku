@@ -341,6 +341,13 @@ class ScoresRepository(
         null
     }
 
+    /** What is remembered as the answer to this very [query]. */
+    internal suspend fun keptEntry(query: ScoreQuery): ScoreEntry? = withContext(dispatcher) {
+        withCache {
+            diskCache.get(query.key.serialize())?.takeIf { diskCache.isSatisfiedBy(it, query) }?.entry
+        }
+    }
+
     /** The id that was found for the same question before. */
     private fun rememberedId(request: ScoreRequest): Long? = withCache(evenWhenOff = request.isExplicit) {
         diskCache.get(request.cacheKey)?.takeIf { diskCache.isSatisfiedBy(it, request.query) }?.entry?.id

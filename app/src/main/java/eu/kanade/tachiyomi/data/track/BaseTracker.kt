@@ -6,10 +6,13 @@ import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.database.models.Track
+import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
+import eu.kanade.tachiyomi.data.track.auto.QuietTracking
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import logcat.LogPriority
@@ -32,6 +35,10 @@ abstract class BaseTracker(
     val networkService: NetworkHelper by injectLazy()
     private val addTracks: AddTracks by injectLazy()
     private val insertTrack: InsertTrack by injectLazy()
+
+    // KMK -->
+    private val autoTrackRemovals: AutoTrackRemovals by injectLazy()
+    // KMK <--
 
     override val client: OkHttpClient
         get() = networkService.client
@@ -80,6 +87,9 @@ abstract class BaseTracker(
         item.manga_id = mangaId
         try {
             addTracks.bind(this, item, mangaId)
+            // KMK -->
+            autoTrackRemovals.forget(mangaId, id)
+            // KMK <--
         } catch (e: Throwable) {
             withUIContext { Injekt.get<Application>().toast(e.message) }
         }
@@ -150,6 +160,9 @@ abstract class BaseTracker(
             }
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to update remote track data id=$id" }
+            // KMK -->
+            if (currentCoroutineContext()[QuietTracking] != null) return@withIOContext
+            // KMK <--
             withUIContext { Injekt.get<Application>().toast(e.message) }
         }
     }

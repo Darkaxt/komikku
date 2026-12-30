@@ -58,6 +58,7 @@ import eu.kanade.tachiyomi.data.track.DeletableTracker
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.source.online.MetadataSource
 import eu.kanade.tachiyomi.source.online.all.MergedSource
@@ -961,6 +962,9 @@ private data class TrackerRemoveScreen(
         private val track: Track,
         private val tracker: Tracker,
         private val deleteTrack: DeleteTrack = Injekt.get(),
+        // KMK -->
+        private val autoTrackRemovals: AutoTrackRemovals = Injekt.get(),
+        // KMK <--
     ) : ScreenModel {
 
         fun getName() = tracker.name
@@ -978,7 +982,12 @@ private data class TrackerRemoveScreen(
         }
 
         fun unregisterTracking(serviceId: Long) {
-            screenModelScope.launchNonCancellable { deleteTrack.await(mangaId, serviceId) }
+            screenModelScope.launchNonCancellable {
+                // KMK -->
+                autoTrackRemovals.remember(mangaId, serviceId)
+                // KMK <--
+                deleteTrack.await(mangaId, serviceId)
+            }
         }
     }
 }
