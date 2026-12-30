@@ -29,14 +29,15 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import kotlin.coroutines.EmptyCoroutineContext
 
-/** Without the user, only the service's word that a title is not in the list may lead to adding it. */
+/** Only the service's word that a title is not in the list may lead to adding it. */
 class QuietBindTest {
     private lateinit var previousInjekt: InjektScope
     private var list = 200 to """{"list_id":2,"status":{"chapter":7}}"""
     private var rating = 200 to """{"rating":8.5}"""
 
-    /** The paths of all that would change something. */
+    /** Method and path of all that would change something. */
     private val written = mutableListOf<String>()
     private val writtenTypes = mutableListOf<String>()
 
@@ -48,7 +49,7 @@ class QuietBindTest {
             val path = request.url.encodedPath
             val (code, body) = when {
                 request.method != "GET" -> (200 to "{}").also {
-                    written += path
+                    written += "${request.method} $path"
                     writtenTypes += request.body!!.contentType()!!.run { "$type/$subtype" }
                 }
                 path.endsWith("/rating") -> rating
@@ -79,6 +80,8 @@ class QuietBindTest {
 
     private suspend fun bindQuietly() = withContext(QuietTracking) { MangaUpdates(7L).bind(entry(), false) }
 
+    private suspend fun bindByHand() = withContext(EmptyCoroutineContext) { MangaUpdates(7L).bind(entry(), false) }
+
     @Test
     fun `MangaUpdates keeps the list, progress and score of an entry that is there`(): Unit = runBlocking {
         val bound = bindQuietly()
@@ -94,26 +97,30 @@ class QuietBindTest {
         list = 404 to "{}"
 
         bindQuietly().status shouldBe MangaUpdates.WISH_LIST
+        bindByHand().status shouldBe MangaUpdates.WISH_LIST
 
-        written shouldContainExactly listOf("/v1/lists/series")
+        written shouldContainExactly List(2) { "POST /v1/lists/series" }
         // The only type that the site takes for a list
-        writtenTypes shouldContainExactly listOf("application/json")
+        writtenTypes shouldContainExactly List(2) { "application/json" }
     }
 
     @Test
     fun `MangaUpdates writes nothing when the list or the rating can't be read`(): Unit = runBlocking {
         val goodList = list
-        list = 500 to "{}"
-        shouldThrow<HttpException> { bindQuietly() }.code shouldBe 500
+        val goodRating = rating
+        for (bind in listOf(::bindQuietly, ::bindByHand)) {
+            rating = goodRating
+            list = 500 to "{}"
+            shouldThrow<HttpException> { bind() }.code shouldBe 500
 
-        // As it answers without a login
-        list = 200 to "{}"
-        shouldThrow<IllegalStateException> { bindQuietly() }
+            // As it answers without a login
+            list = 200 to "{}"
+            shouldThrow<IllegalStateException> { bind() }
 
-        list = goodList
-        rating = 500 to "{}"
-        shouldThrow<HttpException> { bindQuietly() }.code shouldBe 500
-
+            list = goodList
+            rating = 500 to "{}"
+            shouldThrow<HttpException> { bind() }.code shouldBe 500
+        }
         written.shouldBeEmpty()
     }
 
@@ -127,14 +134,17 @@ class QuietBindTest {
     }
 
     @Test
-    fun `by hand MangaUpdates still adds after any error, and does without a rating`(): Unit = runBlocking {
-        rating = 500 to "{}"
-        MangaUpdates(7L).bind(entry(), false).status shouldBe MangaUpdates.COMPLETE_LIST
-        written.shouldBeEmpty()
+    fun `a rating that can't be read is still there after the next progress`(): Unit = runBlocking {
+        val tracker = MangaUpdates(7L)
+        val bound = bindQuietly()
 
-        list = 500 to "{}"
-        MangaUpdates(7L).bind(entry(), false).status shouldBe MangaUpdates.WISH_LIST
-        written shouldContainExactly listOf("/v1/lists/series")
+        rating = 500 to "{}"
+        shouldThrow<HttpException> { tracker.refresh(bound) }.code shouldBe 500
+        bound.score shouldBe 8.5
+
+        bound.last_chapter_read = 8.0
+        tracker.update(bound, true)
+        written shouldContainExactly listOf("POST /v1/lists/series/update", "PUT /v1/series/5/rating")
     }
 
     @Test
