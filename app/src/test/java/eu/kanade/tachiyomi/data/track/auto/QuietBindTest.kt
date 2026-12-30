@@ -38,6 +38,7 @@ class QuietBindTest {
 
     /** The paths of all that would change something. */
     private val written = mutableListOf<String>()
+    private val writtenTypes = mutableListOf<String>()
 
     @BeforeEach
     fun setUp() {
@@ -46,7 +47,10 @@ class QuietBindTest {
             val request = chain.request()
             val path = request.url.encodedPath
             val (code, body) = when {
-                request.method != "GET" -> (200 to "{}").also { written += path }
+                request.method != "GET" -> (200 to "{}").also {
+                    written += path
+                    writtenTypes += request.body!!.contentType()!!.run { "$type/$subtype" }
+                }
                 path.endsWith("/rating") -> rating
                 else -> list
             }
@@ -92,6 +96,8 @@ class QuietBindTest {
         bindQuietly().status shouldBe MangaUpdates.WISH_LIST
 
         written shouldContainExactly listOf("/v1/lists/series")
+        // The only type that the site takes for a list
+        writtenTypes shouldContainExactly listOf("application/json")
     }
 
     @Test

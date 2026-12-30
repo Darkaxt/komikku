@@ -234,6 +234,9 @@ class MangaUpdatesApi(
     companion object {
         private const val BASE_URL = "https://api.mangaupdates.com"
 
-        private val CONTENT_TYPE = "application/vnd.api+json".toMediaType()
+        // KMK -->
+        // With "application/vnd.api+json" the site answers every change of a list with 404 (mihonapp/mihon#2987)
+        private val CONTENT_TYPE = "application/json".toMediaType()
+        // KMK <--
     }
 }
