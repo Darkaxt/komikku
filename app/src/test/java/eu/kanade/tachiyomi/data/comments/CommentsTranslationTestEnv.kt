@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestDispatcher
+import tachiyomi.core.common.preference.PreferenceStore
 import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -15,9 +16,9 @@ internal fun translationRepo(
     dispatcher: TestDispatcher,
     mode: CommentsTranslateMode = CommentsTranslateMode.AUTO,
     networkOnline: MutableStateFlow<Boolean> = MutableStateFlow(true),
+    store: PreferenceStore = InMemoryPreferenceStore(),
     handler: suspend (String) -> Pair<Int, String>,
 ): Triple<CommentsPreferences, CommentsRepositoryImpl, List<String>> {
-    val store = InMemoryPreferenceStore()
     val scoresPrefs = ScoresPreferences(store)
     scoresPrefs.setServer("https://scores.example.test", "key")
     val commentsPrefs = CommentsPreferences(store)

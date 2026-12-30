@@ -1,9 +1,12 @@
 package eu.kanade.tachiyomi.data.comments
 
+import eu.kanade.tachiyomi.data.scores.InMemoryPreferenceStore
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -11,6 +14,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
 
 /** A translation that changes its mode on the way, and answers with only a part of what was asked. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -183,6 +188,51 @@ class CommentsTranslationModesTest {
         advanceUntilIdle()
         (states.last() is Translation.Done) shouldBe true
         job.cancel()
+    }
+
+    /** Tells of a change of the switches only after a second. */
+    private class LateStore(private val store: PreferenceStore = InMemoryPreferenceStore()) : PreferenceStore by store {
+        override fun getString(key: String, defaultValue: String): Preference<String> {
+            val preference = store.getString(key, defaultValue)
+            if (key != "comments_sites_config") return preference
+            return object : Preference<String> by preference {
+                override fun changes() = preference.changes().onEach { delay(1_000L) }
+            }
+        }
+    }
+
+    @Test
+    fun `the stored switch of a listed site counts before the list of sites has followed it`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gate = CompletableDeferred<Unit>()
+        val (prefs, repo, bodies) = translationRepo(dispatcher, CommentsTranslateMode.ON_TAP, store = LateStore()) {
+            gate.await()
+            200 to translated
+        }
+        prefs.setRememberedSites(
+            listOf("comics" to true, "toons" to true, "reviews" to false).map { (site, isOn) ->
+                CommentSiteInfo(site, site, listOf("title"), true, listOf("best"), defaultOn = isOn)
+            },
+        )
+        prefs.sitesConfig.set("comics:1,toons:1")
+        advanceUntilIdle()
+        repo.sites.value.map { it.id to it.enabled } shouldBe
+            listOf("comics" to true, "toons" to true, "reviews" to false)
+
+        repo.translate("comics:en:1", comment)
+        advanceUntilIdle()
+        bodies shouldHaveSize 1
+        // These wait behind it. For the last one the user chose nothing
+        repo.translate("toons:en:95:e1", comment)
+        repo.translate("reviews:en:7", comment)
+        advanceUntilIdle()
+
+        prefs.sitesConfig.set("comics:1,toons:0")
+        gate.complete(Unit)
+        runCurrent()
+        repo.sites.value.single { it.id == "toons" }.enabled shouldBe true
+        advanceUntilIdle()
+        bodies.single().contains("comics:en:1") shouldBe true
     }
 
     @Test

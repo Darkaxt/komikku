@@ -39,13 +39,20 @@ fun ChapterEndCommentsButton(chapter: ReaderChapter, inView: Boolean, end: Chapt
     key(chapter.chapter.id) {
         // Titles are equal whatever the user calls them
         var subject by remember { mutableStateOf(end.comments.remembered(chapter), referentialEqualityPolicy()) }
+        // What is remembered may have an old name: enough for the button, not for its question
+        var isNamed by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            end.comments.subjectsOf(chapter).collect { subject = it }
+            val known = subject ?: end.comments.subjectOf(chapter) ?: return@LaunchedEffect
+            subject = known
+            end.comments.named(known).collect {
+                subject = it
+                isNamed = true
+            }
         }
         subject?.let {
             ChapterCommentsButton(
                 subject = it,
-                inView = inView,
+                inView = inView && isNamed,
                 onOpen = { end.onOpen(it) },
                 modifier = Modifier
                     .padding(top = 8.dp)

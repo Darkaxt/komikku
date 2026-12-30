@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.data.track.mangaupdates
 
 import eu.kanade.tachiyomi.data.database.models.Track
-import eu.kanade.tachiyomi.data.track.auto.QuietTracking
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates.Companion.READING_LIST
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates.Companion.WISH_LIST
 import eu.kanade.tachiyomi.data.track.mangaupdates.dto.MUContext
@@ -51,6 +50,10 @@ class MangaUpdatesApi(
                 .awaitSuccess()
                 .parseAs<MUListItem>()
         }
+        // KMK -->
+        // Without a login the answer is empty
+        checkNotNull(listItem.listId) { "Unreadable list entry" }
+        // KMK <--
 
         val rating = getSeriesRating(track)
 
@@ -77,7 +80,10 @@ class MangaUpdatesApi(
             .let {
                 if (it.code == 200) {
                     track.status = status
-                    track.last_chapter_read = 1.0
+                    // KMK -->
+                    // As mihonapp/mihon 5d37d5bea: nothing is read in a title on the wish list
+                    track.last_chapter_read = if (hasReadChapters) 1.0 else 0.0
+                    // KMK <--
                 }
             }
     }
@@ -125,10 +131,10 @@ class MangaUpdatesApi(
                     .awaitSuccess()
                     .parseAs<MURating>()
             }
-        } catch (e: Exception) {
+        } catch (e: /* KMK --> */ HttpException /* KMK <-- */) {
             // KMK -->
             // Read as no rating, the next change of the progress would delete the one that is there
-            if (QuietTracking.isOn() && (e as? HttpException)?.code != 404) throw e
+            if (e.code != 404) throw e
             // KMK <--
             null
         }
