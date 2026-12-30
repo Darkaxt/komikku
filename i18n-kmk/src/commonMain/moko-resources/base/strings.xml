@@ -361,6 +361,7 @@
     <string name="comments_whole_title">Comments on the whole title</string>
     <string name="comments_choose_episode">Choose the episode</string>
     <string name="comments_picked_by_you">You chose this episode.</string>
+    <string name="comments_picked_by_you_on">%1$s: you chose this episode.</string>
     <string name="comments_change_episode">Change</string>
     <string name="comments_remove_episode">Remove</string>
     <string name="comments_choose_release">This site has several releases. Choose a language and group first.</string>

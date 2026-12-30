@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.comments.CommentGroup
 import eu.kanade.tachiyomi.data.comments.CommentOrder
 import eu.kanade.tachiyomi.data.comments.CommentsSubject
+import eu.kanade.tachiyomi.data.comments.PickFrom
 import eu.kanade.tachiyomi.util.system.LocaleHelper
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.padding
@@ -50,7 +51,8 @@ internal fun headOf(state: CommentsUiState, chapterSites: Boolean): CommentsHead
         groups = state.comments.groups.map { it.copy(items = it.items.take(1), next = null) },
         group = group?.copy(items = emptyList(), next = null),
         order = group?.let { state.listOf(it).order },
-        notices = noticesOf(state.comments),
+        notices = noticesOf(state.comments) +
+            if (state.subject is CommentsSubject.Chapter) choicesWithoutGroup(state.comments) else emptyList(),
     )
 }
 
@@ -118,14 +120,7 @@ private fun GroupHead(
     }
     val picked = group.picked
     if (picked != null && head.subject is CommentsSubject.Chapter) {
-        Message(stringResource(KMR.strings.comments_picked_by_you)) {
-            TextButton(onClick = { model.openEpisodes(picked, group.name) }) {
-                Text(stringResource(KMR.strings.comments_change_episode))
-            }
-            TextButton(onClick = { model.removePick(picked) }) {
-                Text(stringResource(KMR.strings.comments_remove_episode))
-            }
-        }
+        Picked(stringResource(KMR.strings.comments_picked_by_you), picked, group.name, model)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small)) {
         if (group.orders.size > 1) {
@@ -138,6 +133,17 @@ private fun GroupHead(
             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
             Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, Modifier.size(20.dp))
         }
+    }
+}
+
+/** The user's own choice, which he can change or take back. */
+@Composable
+private fun Picked(text: String, from: PickFrom, siteName: String, model: CommentsScreenModel) = Message(text) {
+    TextButton(onClick = { model.openEpisodes(from, siteName) }) {
+        Text(stringResource(KMR.strings.comments_change_episode))
+    }
+    TextButton(onClick = { model.removePick(from) }) {
+        Text(stringResource(KMR.strings.comments_remove_episode))
     }
 }
 
@@ -159,6 +165,8 @@ private fun Notice(notice: CommentsNotice, model: CommentsScreenModel) = when (n
             }
         }
     }
+    is CommentsNotice.Chosen ->
+        Picked(stringResource(KMR.strings.comments_picked_by_you_on, notice.name), notice.from, notice.name, model)
 }
 
 @Composable

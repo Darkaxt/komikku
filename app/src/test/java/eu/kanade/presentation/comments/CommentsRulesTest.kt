@@ -81,6 +81,29 @@ class CommentsRulesTest {
     }
 
     @Test
+    fun `a choice has a line of its own only where no comments bring it`() {
+        val other = pickFrom.copy(edition = "fr")
+        val chosen = listOf(CommentsNotice.Chosen("Toons", pickFrom))
+        listOf(Result.EMPTY, Result.FAILED, Result.NO_CHAPTER, Result.PENDING, Result.OK).forEach {
+            choicesWithoutGroup(done(sites = listOf(siteState(it, picked = pickFrom)))) shouldContainExactly chosen
+        }
+        val sites = listOf(siteState(Result.OK, picked = pickFrom))
+        choicesWithoutGroup(CommentsState(sites = sites, phase = Phase.OFFLINE)) shouldContainExactly chosen
+        choicesWithoutGroup(CommentsState(sites = sites, phase = Phase.UNREACHABLE)) shouldContainExactly chosen
+        choicesWithoutGroup(done(group("toons:en", emptyList()), sites = sites)) shouldContainExactly chosen
+        choicesWithoutGroup(done(group("toons:en", emptyList(), picked = pickFrom), sites = sites)).shouldBeEmpty()
+
+        // Still being asked: the choice may come with comments in a moment
+        val pending = CommentsState(sites = listOf(siteState(Result.PENDING, picked = pickFrom)), phase = Phase.PARTIAL)
+        choicesWithoutGroup(pending).shouldBeEmpty()
+
+        noticesOf(done(sites = listOf(siteState(Result.NO_CHAPTER, pickFrom, picked = pickFrom)))) shouldContainExactly
+            listOf(CommentsNotice.NoChapter("Toons", null))
+        noticesOf(done(sites = listOf(siteState(Result.NO_CHAPTER, other, picked = pickFrom)))) shouldContainExactly
+            listOf(CommentsNotice.NoChapter("Toons", other))
+    }
+
+    @Test
     fun `replies stand below their comment and a circle of replies ends`() {
         val loop = comment("a", replies = 1)
         val list = CommentList(

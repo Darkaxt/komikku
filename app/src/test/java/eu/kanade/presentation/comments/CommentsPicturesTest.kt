@@ -180,6 +180,8 @@ class CommentsPicturesTest {
             "none" to done(),
             "no-chapter" to done(sites = listOf(siteState(Result.NO_CHAPTER, pickFrom))),
             "site-unreachable" to done(sites = listOf(siteState(Result.FAILED))),
+            "chosen-none" to done(sites = listOf(siteState(Result.EMPTY, picked = pickFrom))),
+            "chosen-unreachable" to done(sites = listOf(siteState(Result.FAILED, picked = pickFrom))),
             "site-slow" to done(sites = listOf(siteState(Result.PENDING))),
             "older" to done(group("reviews:7", comments, stale = true)),
             "server-unreachable" to CommentsState(phase = CommentsState.Phase.UNREACHABLE),

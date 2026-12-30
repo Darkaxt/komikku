@@ -3,6 +3,7 @@ package eu.kanade.presentation.comments
 import cafe.adriel.voyager.core.model.screenModelScope
 import eu.kanade.tachiyomi.data.comments.CommentOrder
 import eu.kanade.tachiyomi.data.comments.CommentPage
+import eu.kanade.tachiyomi.data.comments.CommentSiteState.Result
 import eu.kanade.tachiyomi.data.comments.CommentsPreferences
 import eu.kanade.tachiyomi.data.comments.CommentsState
 import eu.kanade.tachiyomi.data.comments.CommentsSubject
@@ -17,6 +18,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -352,6 +354,65 @@ class CommentsScreenModelTest {
         again.removePick(pickFrom)
         runCurrent()
         repository.picks.last() shouldBe "toons 7 removed"
+    }
+
+    @Test
+    fun `an open list of episodes closes once it is offered no more`() = runTest {
+        val offered = done(sites = listOf(siteState(Result.NO_CHAPTER, pickFrom)))
+        val gone = listOf(
+            CommentsState(phase = CommentsState.Phase.UNAVAILABLE),
+            done(sites = listOf(siteState(Result.NO_CHAPTER, pickFrom.copy(match = "another server")))),
+            done(reviews),
+            CommentsState(),
+        )
+        gone.forEach { now ->
+            val repository = FakeCommentsRepository(offered)
+            var cancelled = false
+            repository.onEpisodes = { _, _, _ ->
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }
+            val model = model(repository, chapterStart())
+            model.openEpisodes(pickFrom, "Toons")
+            runCurrent()
+
+            repository.comments.value = now
+            runCurrent()
+            model.state.value.view shouldBe CommentsView.COMMENTS
+            model.picker.state.value shouldBe null
+            cancelled shouldBe true
+            model.picker.loadMore(EpisodePart.LATER, again = true)
+            model.pick(Episode("e2", 2.0, "Episode 2", null))
+            runCurrent()
+            repository.episodeQuestions.size shouldBe 1
+            repository.picks.shouldBeEmpty()
+        }
+    }
+
+    @Test
+    fun `an open list of episodes stays while it is offered or nobody answers`() = runTest {
+        val repository = FakeCommentsRepository(done(sites = listOf(siteState(Result.NO_CHAPTER, pickFrom))))
+        val model = model(repository, chapterStart())
+        model.openEpisodes(pickFrom, "Toons")
+        runCurrent()
+        listOf(
+            CommentsState(phase = CommentsState.Phase.UNREACHABLE),
+            CommentsState(phase = CommentsState.Phase.OFFLINE),
+            done(sites = listOf(siteState(Result.EMPTY, picked = pickFrom))),
+            done(group("toons:en", listOf(comment("t1")), ofChapter = true, picked = pickFrom)),
+        ).forEach {
+            repository.comments.value = it
+            runCurrent()
+            model.state.value.comments shouldBe it
+            model.state.value.view shouldBe CommentsView.EPISODES
+        }
+        repository.comments.value =
+            CommentsState(sites = listOf(siteState(Result.EMPTY)), phase = CommentsState.Phase.UNREACHABLE)
+        runCurrent()
+        model.state.value.view shouldBe CommentsView.COMMENTS
     }
 
     @Test

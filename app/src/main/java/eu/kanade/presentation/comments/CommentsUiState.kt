@@ -90,6 +90,9 @@ internal sealed interface CommentsNotice {
     data class NoChapter(val name: String, val pick: PickFrom?) : CommentsNotice
 }
 
+    /** The user's choice at a site that has no comments to show it with. */
+    data class Chosen(val name: String, val from: PickFrom) : CommentsNotice
+
 internal fun noticesOf(comments: CommentsState): List<CommentsNotice> = when (comments.phase) {
     CommentsState.Phase.LOADING -> emptyList()
     CommentsState.Phase.UNAVAILABLE -> listOf(CommentsNotice.Unavailable)
@@ -100,7 +103,11 @@ internal fun noticesOf(comments: CommentsState): List<CommentsNotice> = when (co
         val sites = comments.sites.mapNotNull { site ->
             when (site.result) {
                 CommentSiteState.Result.OK, CommentSiteState.Result.EMPTY -> null
-                CommentSiteState.Result.NO_CHAPTER -> CommentsNotice.NoChapter(site.name, site.pick)
+                CommentSiteState.Result.NO_CHAPTER -> CommentsNotice.NoChapter(
+                    name = site.name,
+                    // [CommentsNotice.Chosen] offers the same list
+                    pick = site.pick.takeIf { it != site.picked },
+                )
                 CommentSiteState.Result.FAILED -> CommentsNotice.SiteUnreachable(site.name)
                 CommentSiteState.Result.PENDING -> CommentsNotice.NoAnswerYet(site.name).takeIf { done }
             }
@@ -110,6 +117,20 @@ internal fun noticesOf(comments: CommentsState): List<CommentsNotice> = when (co
 }
 
 /** One line of the list: a comment, or what stands below its replies. */
+/** What the user chose himself stays in his hands, whatever the site answered, or if it didn't. */
+internal fun choicesWithoutGroup(comments: CommentsState): List<CommentsNotice.Chosen> {
+    val open = comments.phase == CommentsState.Phase.LOADING || comments.phase == CommentsState.Phase.PARTIAL
+    val shown = comments.groups.filter { it.picked != null }.mapTo(HashSet()) { it.site }
+    return comments.sites
+        // A site still being asked may bring its comments in a moment, and the choice with them
+        .filterNot { it.site in shown || (open && it.result == CommentSiteState.Result.PENDING) }
+        .mapNotNull { site -> site.picked?.let { CommentsNotice.Chosen(site.name, it) } }
+}
+
+/** False once the site, the match or the comments are not what [from] was offered under. */
+internal fun CommentsState.offers(from: PickFrom): Boolean =
+    sites.any { it.pick == from || it.picked == from } || groups.any { it.picked == from }
+
 @Immutable
 internal sealed interface CommentRow {
     val key: String

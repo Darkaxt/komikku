@@ -171,8 +171,8 @@ internal fun group(
 internal fun done(vararg groups: CommentGroup, sites: List<CommentSiteState> = emptyList()) =
     CommentsState(groups.toList(), sites, CommentsState.Phase.DONE)
 
-internal fun siteState(result: CommentSiteState.Result, pick: PickFrom? = null) =
-    CommentSiteState("toons", "Toons", result, pick)
+internal fun siteState(result: CommentSiteState.Result, pick: PickFrom? = null, picked: PickFrom? = null) =
+    CommentSiteState("toons", "Toons", result, pick, picked)
 
 internal fun titleStart(chapters: List<ChapterChoice> = (1L..30L).map { ChapterChoice(manga(), chapter(it)) }) =
     CommentsSubject.Title(manga()).let { CommentsStart(it, it, chapters) }

@@ -118,6 +118,16 @@ internal class CommentsScreenModel(
                 ?: comments.groups.firstOrNull()?.ref
             old.copy(comments = comments, selected = selected, lists = old.lists.filterKeys { it in refs })
         }
+        closeUnofferedEpisodes(comments)
+    }
+
+    /** An open list whose site, match or server is not the one of now would go on asking for what was before. */
+    private fun closeUnofferedEpisodes(comments: CommentsState) {
+        val from = picker.state.value?.from ?: return
+        val noAnswer = comments.phase == CommentsState.Phase.UNREACHABLE ||
+            comments.phase == CommentsState.Phase.OFFLINE
+        if (noAnswer && comments.sites.isEmpty()) return
+        if (!comments.offers(from)) closeEpisodes()
     }
 
     private fun forget(gone: (ref: String) -> Boolean) {
