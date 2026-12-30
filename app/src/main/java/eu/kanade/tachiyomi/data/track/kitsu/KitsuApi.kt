@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.track.kitsu
 
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.data.database.models.Track
+import eu.kanade.tachiyomi.data.track.EditedByUser
 import eu.kanade.tachiyomi.data.track.NotInListException
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuAddMangaResult
 import eu.kanade.tachiyomi.data.track.kitsu.dto.KitsuAlgoliaSearchResult
@@ -93,6 +94,11 @@ class KitsuApi(private val client: OkHttpClient, interceptor: KitsuInterceptor) 
 
     suspend fun updateLibManga(track: Track): Track {
         return withIOContext {
+            // KMK -->
+            // One that is not sent stays as it is
+            val sendsStart = track.started_reading_date != 0L || EditedByUser.START_DATE.isOn()
+            val sendsFinish = track.finished_reading_date != 0L || EditedByUser.FINISH_DATE.isOn()
+            // KMK <--
             val data = buildJsonObject {
                 putJsonObject("data") {
                     put("type", "libraryEntries")
@@ -101,8 +107,10 @@ class KitsuApi(private val client: OkHttpClient, interceptor: KitsuInterceptor) 
                         put("status", track.toApiStatus())
                         put("progress", track.last_chapter_read.toInt())
                         put("ratingTwenty", track.toApiScore())
-                        put("startedAt", KitsuDateHelper.convert(track.started_reading_date))
-                        put("finishedAt", KitsuDateHelper.convert(track.finished_reading_date))
+                        // KMK -->
+                        if (sendsStart) put("startedAt", KitsuDateHelper.convert(track.started_reading_date))
+                        if (sendsFinish) put("finishedAt", KitsuDateHelper.convert(track.finished_reading_date))
+                        // KMK <--
                         put("private", track.private)
                     }
                 }

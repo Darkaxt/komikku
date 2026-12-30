@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.core.net.toUri
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.database.models.Track
+import eu.kanade.tachiyomi.data.track.EditedByUser
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.myanimelist.dto.MALListItem
@@ -120,12 +121,15 @@ class MyAnimeListApi(
                 .add("is_rereading", (track.status == MyAnimeList.REREADING).toString())
                 .add("score", track.score.toString())
                 .add("num_chapters_read", track.last_chapter_read.toInt().toString())
-            convertToIsoDate(track.started_reading_date)?.let {
-                formBodyBuilder.add("start_date", it)
+            // KMK -->
+            // One that is not sent stays as it is
+            if (track.started_reading_date != 0L || EditedByUser.START_DATE.isOn()) {
+                convertToIsoDate(track.started_reading_date)?.let { formBodyBuilder.add("start_date", it) }
             }
-            convertToIsoDate(track.finished_reading_date)?.let {
-                formBodyBuilder.add("finish_date", it)
+            if (track.finished_reading_date != 0L || EditedByUser.FINISH_DATE.isOn()) {
+                convertToIsoDate(track.finished_reading_date)?.let { formBodyBuilder.add("finish_date", it) }
             }
+            // KMK <--
 
             val request = Request.Builder()
                 .url(mangaUrl(track.remote_id).toString())

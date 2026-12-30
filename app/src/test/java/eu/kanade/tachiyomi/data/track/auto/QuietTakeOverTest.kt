@@ -252,29 +252,37 @@ class QuietTakeOverTest {
     }
 
     @Test
-    fun `a date that is not known here is left as it is on AniList, unless the user clears it`() =
-        forEach(services.take(1)) { tracker ->
+    fun `a date that is not known here is left as it is, unless the user clears it`() {
+        // How each service gets the start and the finish date, and how a cleared and a new one begin
+        val names = mapOf(
+            2L to listOf(""""startedAt":""", """"completedAt":""", """{"year":null""", """{"year":2023"""),
+            3L to listOf(""""startedAt":""", """"finishedAt":""", "null", "\"2023-01-02T"),
+            1L to listOf("start_date=", "finish_date=", "", "2023-01-02"),
+        )
+        forEach(services.filter { it.create().supportsReadingDates }) { tracker ->
+            val (start, finish, cleared, given) = names.getValue(tracker.id)
             val bound = tracker.bindQuietly()
             bound.started_reading_date = 0L
 
             tracker.update(bound, true)
-            written.single() shouldNotContain """"startedAt":"""
-            written.single() shouldNotContain """"completedAt":"""
+            written.single() shouldNotContain start
+            written.single() shouldNotContain finish
 
             written.clear()
             tracker.setRemoteStartDate(bound, 0L)
-            written.single() shouldContain """"startedAt":{"year":null"""
-            written.single() shouldNotContain """"completedAt":"""
+            written.single() shouldContain start + cleared
+            written.single() shouldNotContain finish
 
             written.clear()
             tracker.setRemoteFinishDate(bound, 0L)
-            written.single() shouldContain """"completedAt":{"year":null"""
-            written.single() shouldNotContain """"startedAt":"""
+            written.single() shouldContain finish + cleared
+            written.single() shouldNotContain start
 
             written.clear()
             tracker.setRemoteStartDate(bound, 1_672_660_800_000L)
-            written.single() shouldContain """"startedAt":{"year":2023"""
+            written.single() shouldContain start + given
         }
+    }
 
     @Test
     fun `a refresh never adds what the user deleted on the site`() {
