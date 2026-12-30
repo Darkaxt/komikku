@@ -12,7 +12,6 @@ import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import logcat.LogPriority
@@ -161,7 +160,7 @@ abstract class BaseTracker(
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to update remote track data id=$id" }
             // KMK -->
-            if (currentCoroutineContext()[QuietTracking] != null) return@withIOContext
+            if (QuietTracking.isOn()) return@withIOContext
             // KMK <--
             withUIContext { Injekt.get<Application>().toast(e.message) }
         }

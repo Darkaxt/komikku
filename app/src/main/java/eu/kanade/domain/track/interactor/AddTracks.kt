@@ -10,7 +10,6 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.QuietTracking
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.util.system.toast
-import kotlinx.coroutines.currentCoroutineContext
 import logcat.LogPriority
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withIOContext
@@ -86,7 +85,7 @@ class AddTracks(
 
             syncChapterProgressWithTrack.await(mangaId, track, tracker)
                 // KMK -->
-                ?.takeIf { currentCoroutineContext()[QuietTracking] == null }
+                ?.takeIf { !QuietTracking.isOn() }
                 ?.let {
                     val context = Injekt.get<Application>()
                     withUIContext {

@@ -16,7 +16,6 @@ import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import tachiyomi.core.common.preference.InMemoryPreferenceStore.InMemoryPreference
 import tachiyomi.core.common.preference.Preference
@@ -80,6 +79,7 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
     /** "service:id" for every look into a service. */
     val lookups = mutableListOf<String>()
     val failing = mutableSetOf<Long>()
+    val failingBinds = mutableSetOf<Long>()
     var beforeLookup: (Long) -> Unit = {}
 
     val removals = AutoTrackRemovals(preferences) { id -> manga.takeIf { it.id == id } }
@@ -89,7 +89,8 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
 
     private val addTracks = mockk<AddTracks> {
         coEvery { bind(any(), any(), any()) } coAnswers {
-            if (currentCoroutineContext()[QuietTracking] == null) wasQuiet = false
+            if (!QuietTracking.isOn()) wasQuiet = false
+            if (firstArg<Tracker>().id in failingBinds) error("HTTP error 500")
             link(firstArg<Tracker>().id, secondArg<TrackSearch>().remote_id)
         }
     }
