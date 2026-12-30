@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.data.track.auto
 
+import eu.kanade.domain.source.interactor.GetIncognitoState
+import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.data.scores.ScoresReply
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed
 import eu.kanade.tachiyomi.data.scores.nameOf
@@ -12,22 +14,53 @@ import eu.kanade.tachiyomi.data.track.auto.AutoTrackTestBed.Companion.KITSU
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackTestBed.Companion.MAL
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackTestBed.Companion.MANGAUPDATES
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackTestBed.Companion.SHIKIMORI
+import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
+import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import eu.kanade.tachiyomi.source.Source
+import exh.metadata.metadata.MangaDexSearchMetadata
+import exh.source.EH_SOURCE_ID
+import exh.source.LOCAL_SOURCE_PACKAGE
+import exh.source.MERGED_SOURCE_ID
+import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.maps.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.spyk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import tachiyomi.domain.manga.model.Manga
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.InjektScope
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
 
 class AutoTrackerTest {
     @TempDir
     lateinit var folder: File
+
+    private lateinit var previousInjekt: InjektScope
+
+    @BeforeEach
+    fun setUp() {
+        previousInjekt = Injekt
+        Injekt = InjektScope(DefaultRegistrar())
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Injekt = previousInjekt
+    }
 
     private val bed by lazy { AutoTrackTestBed(TestCoroutineScheduler(), folder) }
     private val questions get() = bed.server.questions.flatMap { it.items }.map(::nameOf)
@@ -81,7 +114,8 @@ class AutoTrackerTest {
         check({ bed.preferences.autoLinkTitles.set(false) }, { bed.preferences.autoLinkTitles.set(true) })
         check({ bed.isOnline = false }, { bed.isOnline = true })
         check({ bed.manga = manga.copy(favorite = false) }, { bed.manga = manga })
-        check({ bed.isGallery = true }, { bed.isGallery = false })
+        check({ bed.manga = manga.copy(source = EH_SOURCE_ID) }, { bed.manga = manga })
+        check({ bed.areLinksReadable = false }, { bed.areLinksReadable = true })
         check({ bed.loggedIn = listOf(BANGUMI) }, { bed.loggedIn = services })
         check(
             { bed.scores.preferences.setServer("", "") },
@@ -124,10 +158,7 @@ class AutoTrackerTest {
 
     @Test
     fun `the user's title counts only when the original one has no match`() {
-        bed.manga = bed.manga.copy(ogTitle = "Original").let { original ->
-            // As a renamed title comes from the database
-            spyk(original) { every { title } returns "Renamed" }
-        }
+        bed.manga = renamed("Renamed")
         bed.loggedIn = listOf(ANILIST)
         bed.idsOf = { name -> if (name == "title:Original") ""","ids":{"anilist":1}""" else ""","ids":{"anilist":2}""" }
         bed.open()
@@ -139,16 +170,172 @@ class AutoTrackerTest {
         bed.linked() shouldBe mapOf(ANILIST to 2L)
     }
 
+    /** A title that has a name by the user, as it comes from the database. */
+    private fun renamed(name: String): Manga =
+        spyk(bed.manga.copy(ogTitle = "Original")) { every { title } returns name }
+
     @Test
-    fun `the entry that the scores keep is used without a question`() {
+    fun `the entry that the scores keep of an earlier name doesn't count`() {
+        bed.idsOf = { name ->
+            when (name) {
+                "title:Wrong" -> ""","ids":{"anilist":1}"""
+                "title:Right" -> ""","ids":{"anilist":2}"""
+                else -> null
+            }
+        }
+        bed.loggedIn = listOf(ANILIST)
+        bed.manga = renamed("Wrong")
         bed.scores.scope.launch { bed.scores.repository.refresh(bed.manga) }
         bed.scores.advance(1_000)
-        // Which it is, and what is known of it now
-        bed.server.questions.map { it.toString() } shouldContainExactly listOf("MATCH [title:Title 1]", "GET 77")
+
+        bed.manga = renamed("Original")
+        bed.open()
+        bed.linked().shouldBeEmpty()
+
+        bed.manga = renamed("Right")
+        bed.open()
+        bed.linked() shouldBe mapOf(ANILIST to 2L)
+    }
+
+    @Test
+    fun `nothing is linked when something changes while a service is asked`() {
+        val changes = mapOf<String, (AutoTrackTestBed) -> Unit>(
+            "switch" to { it.preferences.autoLinkTitles.set(false) },
+            "library" to { it.manga = it.manga.copy(favorite = false) },
+            "incognito" to { bed -> bed.isIncognito = { true } },
+            "no scores" to { it.scores.overrides.suppress(it.manga.source, it.manga.url) },
+            "match" to { it.scores.overrides.link(it.manga.source, it.manga.url, 5) },
+            "name" to { it.manga = it.manga.copy(ogTitle = "Another title") },
+            "server" to { it.scores.preferences.setServer("https://b.example.org", "key") },
+            "links" to { it.areLinksReadable = false },
+            "another entry by hand" to { it.link(MAL, 999) },
+        )
+        for ((name, change) in changes) {
+            val bed = AutoTrackTestBed(TestCoroutineScheduler(), File(folder, name).apply { mkdirs() })
+            bed.beforeLookup = {
+                change(bed)
+                delay(1)
+            }
+
+            bed.open()
+
+            withClue(name) {
+                // Nor are the other services asked
+                bed.lookups shouldContainExactly listOf("$ANILIST:20")
+                bed.links.filter { it.remoteId != 999L }.shouldBeEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun `titles that still wait are left alone once the switch is off`() {
+        bed.otherTitles = listOf(ScoresTestBed.manga(2).copy(favorite = true))
+        bed.beforeLookup = { bed.preferences.autoLinkTitles.set(false) }
+
+        (listOf(bed.manga) + bed.otherTitles).forEach(bed.tracker::linkInBackground)
+        bed.scores.advance(1_000)
+
+        questions shouldContainExactly listOf("title:Title 1")
+        bed.links.shouldBeEmpty()
+    }
+
+    @Test
+    fun `a link the user removes meanwhile is not made`() {
+        bed.beforeLookup = { if (it == KITSU) bed.removals.remove(bed.manga.id, KITSU) {} }
 
         bed.open()
 
-        bed.server.questions.size shouldBe 2
+        bed.linked() shouldBe ALL_LINKS - KITSU
+    }
+
+    @Test
+    fun `a link by hand waits for the one that is being made, and then counts`() {
+        Injekt.addSingleton(bed.preferences)
+        Injekt.addSingleton(bed.addTracks)
+        Injekt.addSingleton(bed.removals)
+        val listIsRead = CompletableDeferred<Unit>()
+        bed.loggedIn = listOf(MANGAUPDATES)
+        bed.readingList = { if (QuietTracking.isOn()) listIsRead.await() }
+        bed.open()
+
+        val chosen = TrackSearch.create(MANGAUPDATES).apply { remote_id = 999 }
+        bed.scores.scope.launch { MangaUpdates(MANGAUPDATES).register(chosen, bed.manga.id) }
+        bed.scores.advance(1)
+        bed.linked().shouldBeEmpty()
+
+        listIsRead.complete(Unit)
+        bed.scores.advance(1)
+        bed.linked() shouldBe mapOf(MANGAUPDATES to 999L)
+    }
+
+    @Test
+    fun `a link that the user removes while its progress is sent stays removed`() {
+        val progressIsSent = CompletableDeferred<Unit>()
+        bed.loggedIn = listOf(MANGAUPDATES)
+        bed.sendingProgress = { progressIsSent.await() }
+        bed.open()
+        bed.linked() shouldBe mapOf(MANGAUPDATES to 70L)
+
+        bed.scores.scope.launch { bed.removals.remove(bed.manga.id, MANGAUPDATES) { bed.links.clear() } }
+        bed.scores.advance(1)
+        progressIsSent.complete(Unit)
+        bed.scores.advance(1)
+        bed.linked().shouldBeEmpty()
+
+        bed.open()
+        bed.linked().shouldBeEmpty()
+    }
+
+    @Test
+    fun `nothing is linked in incognito mode, for the app or for the source`() {
+        val everywhere = bed.store.getBoolean("everywhere", false)
+        val extensions = bed.store.getStringSet("extensions", emptySet())
+        Injekt.addSingleton(mockk<SourcePreferences> { every { incognitoExtensions } returns extensions })
+        // The local source, as it needs no extension
+        val source = mockk<Source> { every { id } returns 0L }
+        val state = GetIncognitoState(
+            basePreferences = mockk { every { incognitoMode } returns everywhere },
+            sourcePreferences = mockk(),
+            sourceManager = mockk { every { get(0L) } returns source },
+        )
+        bed.manga = bed.manga.copy(source = 0L)
+        bed.isIncognito = state::await
+
+        everywhere.set(true)
+        bed.open()
+        everywhere.set(false)
+        extensions.set(setOf(LOCAL_SOURCE_PACKAGE))
+        bed.open()
+        bed.server.questions.shouldBeEmpty()
+        bed.linked().shouldBeEmpty()
+
+        extensions.set(emptySet())
+        bed.open()
+        bed.linked() shouldBe ALL_LINKS
+    }
+
+    @Test
+    fun `a merged title is only linked when a part is known and none is a gallery`() {
+        val part = ScoresTestBed.manga(2)
+        val gallery = ScoresTestBed.manga(3).copy(source = EH_SOURCE_ID)
+        bed.manga = bed.manga.copy(source = MERGED_SOURCE_ID)
+
+        val refused = listOf<() -> List<Manga>>(
+            { error("The database can't be read") },
+            { emptyList() },
+            { listOf(bed.manga) },
+            { listOf(bed.manga, gallery) },
+            { listOf(bed.manga, part, gallery) },
+        )
+        for (parts in refused) {
+            bed.mergedParts = parts
+            bed.open()
+        }
+        bed.server.questions.shouldBeEmpty()
+        bed.linked().shouldBeEmpty()
+
+        bed.mergedParts = { listOf(bed.manga, part) }
+        bed.open()
         bed.linked() shouldBe ALL_LINKS
     }
 
@@ -213,6 +400,38 @@ class AutoTrackerTest {
     }
 
     @Test
+    fun `a link to Shikimori says which entry it is on MyAnimeList, also against the source`() {
+        bed.link(SHIKIMORI, 999)
+        bed.sourceIds = MangaDexSearchMetadata().apply { myAnimeListId = "10" }
+        bed.idsOf = { name -> if (name == "mal:999") ""","ids":{"mal":999}""" else ALL_IDS }
+
+        bed.open()
+
+        questions shouldContainExactly listOf("mal:999")
+        bed.linked() shouldBe mapOf(SHIKIMORI to 999L, MAL to 999L)
+    }
+
+    @Test
+    fun `an answer that contradicts the link to Shikimori gives none to MyAnimeList`() {
+        bed.link(SHIKIMORI, 999)
+
+        bed.open()
+
+        bed.linked() shouldBe ALL_LINKS - MAL + (SHIKIMORI to 999L)
+    }
+
+    @Test
+    fun `nothing is linked when MyAnimeList and Shikimori contradict each other`() {
+        bed.link(MAL, 10)
+        bed.link(SHIKIMORI, 999)
+
+        bed.open()
+
+        bed.server.questions.shouldBeEmpty()
+        bed.linked() shouldBe mapOf(MAL to 10L, SHIKIMORI to 999L)
+    }
+
+    @Test
     fun `a service that fails doesn't stop the others and is tried again at the next opening`() {
         bed.failing += ANILIST
 
@@ -272,8 +491,7 @@ class AutoTrackerTest {
     @Test
     fun `a removed link is not made again until the user links it by hand`() {
         bed.open()
-        runBlocking { bed.removals.remember(bed.manga.id, MAL) }
-        bed.links.removeAll { it.trackerId == MAL }
+        runBlocking { bed.removals.remove(bed.manga.id, MAL) { bed.links.removeAll { it.trackerId == MAL } } }
 
         bed.open()
         bed.linked() shouldBe ALL_LINKS - MAL

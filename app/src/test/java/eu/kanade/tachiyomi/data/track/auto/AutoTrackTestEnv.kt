@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.data.scores.nameOf
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.mangaupdates.MangaUpdates
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
+import exh.metadata.metadata.MangaDexSearchMetadata
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -71,8 +72,12 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
     val store = TrackPreferenceStore()
     val preferences = TrackPreferences(store)
     var manga: Manga = ScoresTestBed.manga(1, author = "Author").copy(favorite = true)
+    var otherTitles = emptyList<Manga>()
     val links = mutableListOf<Track>()
-    var isGallery = false
+    var areLinksReadable = true
+    var sourceIds: MangaDexSearchMetadata? = null
+    var mergedParts: () -> List<Manga> = { emptyList() }
+    var isIncognito: (Long) -> Boolean = { false }
     var isOnline = true
     var wasQuiet = true
 
@@ -80,18 +85,26 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
     val lookups = mutableListOf<String>()
     val failing = mutableSetOf<Long>()
     val failingBinds = mutableSetOf<Long>()
-    var beforeLookup: (Long) -> Unit = {}
+    var beforeLookup: suspend (Long) -> Unit = {}
+
+    /** While the service is asked for the user's list, and while it is told the progress of the new link. */
+    var readingList: suspend () -> Unit = {}
+    var sendingProgress: suspend () -> Unit = {}
 
     val removals = AutoTrackRemovals(preferences) { id -> manga.takeIf { it.id == id } }
     var loggedIn = listOf(ANILIST, MAL, MANGAUPDATES, KITSU, SHIKIMORI, BANGUMI)
 
     private val trackers = (1L..7L).associateWith(::trackerOf)
 
-    private val addTracks = mockk<AddTracks> {
+    val addTracks = mockk<AddTracks> {
         coEvery { bind(any(), any(), any()) } coAnswers {
             if (!QuietTracking.isOn()) wasQuiet = false
             if (firstArg<Tracker>().id in failingBinds) error("HTTP error 500")
-            link(firstArg<Tracker>().id, secondArg<TrackSearch>().remote_id)
+            val link = { link(firstArg<Tracker>().id, secondArg<TrackSearch>().remote_id, thirdArg()) }
+            readingList()
+            link()
+            sendingProgress()
+            link()
         }
     }
 
@@ -100,13 +113,18 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
         removals = removals,
         loggedInTrackers = { loggedIn.map(trackers::getValue) },
         addTracks = addTracks,
-        getManga = { id -> manga.takeIf { it.id == id } },
-        getTracks = { links.toList() },
-        isGallery = { isGallery },
+        getManga = { id -> (otherTitles + manga).find { it.id == id } },
+        getTracks = { id ->
+            check(areLinksReadable) { "The database can't be read" }
+            links.filter { it.mangaId == id }
+        },
+        getMergedParts = { mergedParts() },
+        isIncognito = { isIncognito(it) },
         queryResolver = ScoreQueryResolver(
             overrides = scores.overrides,
-            getTracks = { links.toList() },
-            getMangaDexMetadata = { null },
+            // As when it can't be read. The one look that decides which services are missing has to do.
+            getTracks = { emptyList() },
+            getMangaDexMetadata = { sourceIds },
         ),
         scores = scores.repository,
         client = ScoresClient(scores.preferences, clientFactory = { server.client }),
@@ -116,7 +134,7 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
     )
 
     private fun trackerOf(service: Long): Tracker {
-        fun find(remoteId: Long): TrackSearch? {
+        suspend fun find(remoteId: Long): TrackSearch? {
             lookups += "$service:$remoteId"
             beforeLookup(service)
             if (service in failing) return null
@@ -126,21 +144,23 @@ internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File)
             mockk<MangaUpdates> {
                 every { id } returns service
                 every { name } returns "MangaUpdates"
-                coEvery { searchByNumber(any()) } answers { find(firstArg()) }
+                coEvery { searchByNumber(any()) } coAnswers { find(firstArg()) }
             }
         } else {
             mockk<Tracker> {
                 every { id } returns service
                 every { name } returns "Service $service"
-                coEvery { searchById(any()) } answers { find(firstArg<String>().toLong()) }
+                coEvery { searchById(any()) } coAnswers { find(firstArg<String>().toLong()) }
             }
         }
     }
 
-    fun link(service: Long, remoteId: Long) {
+    /** Replaces a link to the same service, as the database does. */
+    fun link(service: Long, remoteId: Long, mangaId: Long = manga.id) {
+        links.removeAll { it.trackerId == service && it.mangaId == mangaId }
         links += Track(
             id = links.size + 1L,
-            mangaId = manga.id,
+            mangaId = mangaId,
             trackerId = service,
             remoteId = remoteId,
             libraryId = null,

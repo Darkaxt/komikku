@@ -13,8 +13,8 @@ import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDatabaseType
 import com.eygraber.sqldelight.androidx.driver.AndroidxSqliteDriver
 import com.eygraber.sqldelight.androidx.driver.DefaultAndroidxSqliteConnectionFactory
 import com.eygraber.sqldelight.androidx.driver.FileProvider
+import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.store.DelayedTrackingStore
-import eu.kanade.presentation.comments.canHaveComments
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.LibraryUpdateStatus
@@ -52,7 +52,6 @@ import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.system.isOnline
 import eu.kanade.tachiyomi.util.system.networkStateFlow
 import exh.eh.EHentaiUpdateHelper
-import exh.source.MERGED_SOURCE_ID
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
@@ -75,7 +74,7 @@ import tachiyomi.data.StringListColumnAdapter
 import tachiyomi.data.UpdateStrategyColumnAdapter
 import tachiyomi.domain.manga.interactor.GetCustomMangaInfo
 import tachiyomi.domain.manga.interactor.GetManga
-import tachiyomi.domain.manga.interactor.GetMergedMangaById
+import tachiyomi.domain.manga.repository.MangaMergeRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.domain.track.repository.TrackRepository
@@ -274,7 +273,6 @@ class AppModule(val app: Application) : InjektModule {
             AutoTrackRemovals(preferences = get(), getManga = get<GetManga>()::await)
         }
         addSingletonFactory {
-            val getMergedManga: GetMergedMangaById = get()
             AutoTracker(
                 preferences = get(),
                 removals = get(),
@@ -283,10 +281,9 @@ class AppModule(val app: Application) : InjektModule {
                 getManga = get<GetManga>()::await,
                 // Not GetTracks: there a failed look into the database reads as no links
                 getTracks = get<TrackRepository>()::getTracksByMangaId,
-                isGallery = { manga ->
-                    val parts = if (manga.source == MERGED_SOURCE_ID) getMergedManga.await(manga.id) else emptyList()
-                    !canHaveComments(manga, parts)
-                },
+                // Not GetMergedMangaById, for the same reason
+                getMergedParts = get<MangaMergeRepository>()::getMergedMangaById,
+                isIncognito = get<GetIncognitoState>()::await,
                 queryResolver = get(),
                 scores = get(),
                 client = get(),

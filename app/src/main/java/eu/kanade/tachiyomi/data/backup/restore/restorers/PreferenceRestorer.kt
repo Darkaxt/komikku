@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.backup.restore.restorers
 
 import android.content.Context
 import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreateJob
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
@@ -13,6 +14,7 @@ import eu.kanade.tachiyomi.data.backup.models.LongPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
+import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.updater.AppUpdateJob
 import eu.kanade.tachiyomi.source.sourcePreferences
 import exh.EXHMigrations
@@ -56,7 +58,7 @@ class PreferenceRestorer(
         }
     }
 
-    private suspend fun restorePreferences(
+    internal suspend fun restorePreferences(
         toRestore: List<BackupPreference>,
         preferenceStore: PreferenceStore,
         backupCategories: List<BackupCategory>? = null,
@@ -118,6 +120,11 @@ class PreferenceRestorer(
                                             value.value,
                                             preferenceStore,
                                         )
+                                    // Links may have been removed here since the backup was made
+                                    TrackPreferences.AUTO_LINK_REMOVED_KEY -> {
+                                        val preference = preferenceStore.getStringSet(key)
+                                        preference.set(AutoTrackRemovals.merge(preference.get(), value.value))
+                                    }
                                     else ->
                                         // KMK <--
                                         preferenceStore.getStringSet(key).set(value.value)

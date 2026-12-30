@@ -8,6 +8,8 @@ import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.track.auto.QuietTracking
+import eu.kanade.tachiyomi.data.track.auto.isUnattended
+import eu.kanade.tachiyomi.data.track.auto.withTrackLock
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -85,9 +87,11 @@ abstract class BaseTracker(
     override suspend fun register(item: Track, mangaId: Long) {
         item.manga_id = mangaId
         try {
-            addTracks.bind(this, item, mangaId)
             // KMK -->
-            autoTrackRemovals.forget(mangaId, id)
+            withTrackLock(mangaId, id) {
+                addTracks.bind(this, item, mangaId)
+                autoTrackRemovals.forget(mangaId, id)
+            }
             // KMK <--
         } catch (e: Throwable) {
             withUIContext { Injekt.get<Application>().toast(e.message) }
@@ -103,7 +107,13 @@ abstract class BaseTracker(
     }
 
     override suspend fun setRemoteLastChapterRead(track: Track, chapterNumber: Int): /* KMK --> */ Track /* KMK <-- */ {
-        if (
+        // KMK -->
+        // An entry that was in the list already keeps its status, such as paused
+        val isQuiet = QuietTracking.isOn()
+        if (isQuiet) {
+            if (hasNotStartedReading(track.status)) track.status = getReadingStatus()
+        } else if (
+            // KMK <--
             track.last_chapter_read == 0.0 &&
             track.last_chapter_read < chapterNumber &&
             track.status != getRereadingStatus()
@@ -111,7 +121,11 @@ abstract class BaseTracker(
             track.status = getReadingStatus()
         }
         track.last_chapter_read = chapterNumber.toDouble()
-        if (track.total_chapters != 0L && track.last_chapter_read.toLong() == track.total_chapters) {
+        if (track.total_chapters != 0L && track.last_chapter_read.toLong() == track.total_chapters &&
+            // KMK -->
+            (!isQuiet || track.status == getReadingStatus())
+            // KMK <--
+        ) {
             track.status = getCompletionStatus()
             track.finished_reading_date = System.currentTimeMillis()
         }
@@ -160,7 +174,7 @@ abstract class BaseTracker(
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to update remote track data id=$id" }
             // KMK -->
-            if (QuietTracking.isOn()) return@withIOContext
+            if (isUnattended()) return@withIOContext
             // KMK <--
             withUIContext { Injekt.get<Application>().toast(e.message) }
         }
