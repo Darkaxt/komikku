@@ -5,7 +5,7 @@ import kotlin.coroutines.CoroutineContext
 
 /**
  * In the context of a write by which the user changes just this. No other write may clear it in the account, where it
- * can be something that isn't known here, such as a date without a day.
+ * can be something that isn't known here, such as a date without a day, or newer than what is stored here.
  */
 internal enum class EditedByUser : CoroutineContext.Element {
     SCORE,

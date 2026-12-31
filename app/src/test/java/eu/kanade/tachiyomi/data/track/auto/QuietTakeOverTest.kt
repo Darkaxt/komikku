@@ -5,6 +5,7 @@ import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.domain.track.store.DelayedTrackingStore.DelayedTrackingItem
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.NotInListException
@@ -22,6 +23,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -454,60 +456,69 @@ class QuietTakeOverTest {
         return Service(create = create, listed = changed, unlisted = unlisted, written = written)
     }
 
-    /** The row of a link before [chapter] is read. It knows no dates. */
-    private fun BaseTracker.linkBefore(chapter: Int) = entry().apply {
+    /** The row of a link before [chapter] is read, with [storedDate] as both dates. */
+    private fun BaseTracker.linkBefore(chapter: Int, storedDate: Long = 0L) = entry().apply {
+        started_reading_date = storedDate
+        finished_reading_date = storedDate
         library_id = 77L
         status = getReadingStatus()
         total_chapters = 12L
         last_chapter_read = chapter - 1.0
     }
 
-    /** How each service gets the start and the finish date, and how 2 January 2024 begins. */
+    /** How each service gets the start and the finish date, and how the first day of 2020 begins. */
     private val dateNames = mapOf(
-        2L to listOf(""""startedAt":""", """"completedAt":""", """{"year":2024"""),
-        3L to listOf(""""startedAt":""", """"finishedAt":""", "\"2024-01-02T"),
-        1L to listOf("start_date=", "finish_date=", "2024-01-02"),
+        2L to listOf(""""startedAt":""", """"completedAt":""", """{"year":2020"""),
+        3L to listOf(""""startedAt":""", """"finishedAt":""", "\"2020-01-01T"),
+        1L to listOf("start_date=", "finish_date=", "2020-01-01"),
     )
 
-    private fun checkDates(date: String?, chapter: Int, isByHand: Boolean) {
+    /** With the real sender between a row and the service. A queued chapter waited for its link. */
+    private suspend fun BaseTracker.sendAutomatically(link: Track, chapter: Int, isQueued: Boolean = false) {
+        val stored = link.toDomainTrack(idRequired = false)!!.copy(id = 9L)
+        val item = DelayedTrackingItem(stored, chapter.toDouble())
+        val sender = TrackChapter(
+            getTracks = mockk {
+                coEvery { await(1L) } returns listOf(stored)
+                coEvery { awaitLink(any(), any()) } returns stored
+            },
+            trackerManager = mockk { every { get(any<Long>()) } returns this@sendAutomatically },
+            insertTrack = insertTrack,
+            delayedTrackingStore = mockk(relaxed = true) { every { getCurrent(any()) } returns item },
+        )
+        if (isQueued) {
+            sender.awaitQueued(item)
+        } else {
+            sender.await(mockk(), mangaId = 1L, chapterNumber = chapter.toDouble(), setupJobOnFailure = false)
+        }
+    }
+
+    private fun checkDates(date: String?, chapter: Int, isByHand: Boolean, storedDate: Long) {
         val isPartial = date in listOf("2020", "2020-05")
         // Kitsu has whole dates only
         val ids = if (isPartial) listOf(1L, 2L) else listOf(1L, 2L, 3L)
         forEach(services.filter { it.create().id in ids }.map { it.withEntry(date, progress = chapter - 1) }) { tracker ->
-            val link = tracker.linkBefore(chapter)
+            val link = tracker.linkBefore(chapter, storedDate)
+            var reads = 0
+            whileListIsRead = { reads++ }
             if (isByHand) {
                 tracker.setRemoteLastChapterRead(link, chapter)
             } else {
-                val stored = link.toDomainTrack(idRequired = false)!!.copy(id = 9L)
-                TrackChapter(
-                    getTracks = mockk {
-                        coEvery { await(1L) } returns listOf(stored)
-                        coEvery { awaitLink(any(), any()) } returns stored
-                    },
-                    trackerManager = mockk { every { get(any<Long>()) } returns tracker },
-                    insertTrack = insertTrack,
-                    delayedTrackingStore = mockk(relaxed = true),
-                ).await(mockk(), mangaId = 1L, chapterNumber = chapter.toDouble(), setupJobOnFailure = false)
+                tracker.sendAutomatically(link, chapter)
             }
 
-            val (start, finish, given) = dateNames.getValue(tracker.id)
+            // By hand only the last chapter gives a date
+            val givesDate = !isByHand || chapter == 12
+            reads shouldBe if (givesDate) 1 else 0
+            val (start, finish) = dateNames.getValue(tracker.id)
             val (changed, other) = if (chapter == 1) start to finish else finish to start
             val sent = written.single()
-            when {
-                // By hand only the last chapter gives a date
-                isPartial || (isByHand && chapter == 1) -> {
-                    sent shouldNotContain changed
-                    sent shouldNotContain other
-                }
-                date == null -> {
-                    sent shouldContain changed
-                    sent shouldNotContain changed + given
-                    sent shouldNotContain other
-                }
-                else -> {
-                    sent shouldContain changed + given
-                    sent shouldContain other + given
-                }
+            sent shouldNotContain other
+            if (date == null && givesDate) {
+                sent shouldContain changed
+                sent shouldNotContain changed + dateNames.getValue(tracker.id).last()
+            } else {
+                sent shouldNotContain changed
             }
         }
     }
@@ -517,7 +528,11 @@ class QuietTakeOverTest {
         for (date in listOf("2020", "2020-05", "2024-01-02", null)) {
             for (chapter in listOf(1, 12)) {
                 for (isByHand in listOf(false, true)) {
-                    withClue("$date, chapter $chapter, by hand: $isByHand") { checkDates(date, chapter, isByHand) }
+                    for (storedDate in listOf(0L, OLD_DATE)) {
+                        withClue("$date, chapter $chapter, by hand: $isByHand, here: $storedDate") {
+                            checkDates(date, chapter, isByHand, storedDate)
+                        }
+                    }
                 }
             }
         }
@@ -527,10 +542,81 @@ class QuietTakeOverTest {
     fun `the last chapter goes out without a date when those of the account can't be read`() {
         whileListIsRead = { throw IOException("offline") }
         forEach(services.filter { it.create().supportsReadingDates }) { tracker ->
-            tracker.setRemoteLastChapterRead(tracker.linkBefore(12), 12)
+            for (storedDate in listOf(0L, OLD_DATE)) {
+                written.clear()
+                tracker.setRemoteLastChapterRead(tracker.linkBefore(12, storedDate), 12)
 
-            written.single() shouldContain "12"
-            dateNames.getValue(tracker.id).take(2).forEach { written.single() shouldNotContain it }
+                written.single() shouldContain "12"
+                dateNames.getValue(tracker.id).take(2).forEach { written.single() shouldNotContain it }
+
+                // Without an answer nothing goes out automatically
+                written.clear()
+                tracker.sendAutomatically(tracker.linkBefore(12, storedDate), 12)
+                tracker.sendAutomatically(tracker.linkBefore(1, storedDate), 1)
+                written.shouldBeEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun `an older date here only goes out when the user sets just this one`() =
+        forEach(services.filter { it.create().supportsReadingDates }) { tracker ->
+            val (start, finish, old) = dateNames.getValue(tracker.id)
+            fun link() = tracker.linkBefore(5, OLD_DATE)
+
+            tracker.setRemoteStatus(link(), Anilist.ON_HOLD)
+            tracker.setRemoteScore(link(), "9")
+            tracker.setRemotePrivate(link(), true)
+            tracker.setRemoteLastChapterRead(link(), 5)
+            tracker.setRemoteLastChapterRead(link(), 1)
+            // The account is at chapter 10
+            tracker.sendAutomatically(link(), 11)
+            written shouldHaveSize 6
+            written.forEach {
+                it shouldNotContain start
+                it shouldNotContain finish
+            }
+
+            written.clear()
+            tracker.setRemoteStartDate(link(), OLD_DATE)
+            tracker.setRemoteStartDate(link(), 0L)
+            written shouldHaveSize 2
+            written.first() shouldContain start + old
+            written.last() shouldContain start
+            written.last() shouldNotContain start + old
+            written.forEach { it shouldNotContain finish }
+
+            written.clear()
+            tracker.setRemoteFinishDate(link(), OLD_DATE)
+            tracker.setRemoteFinishDate(link(), 0L)
+            written shouldHaveSize 2
+            written.first() shouldContain finish + old
+            written.last() shouldContain finish
+            written.last() shouldNotContain finish + old
+            written.forEach { it shouldNotContain start }
+        }
+
+    @Test
+    fun `a queued chapter goes by one answer of the account and never lowers it`() {
+        for (chapter in listOf(1, 12)) {
+            for (progress in listOf(chapter - 1, chapter, chapter + 1)) {
+                val withProgress = services.filter { it.create().supportsReadingDates }
+                    .map { it.withEntry(date = null, progress = progress) }
+                forEach(withProgress) { tracker ->
+                    withClue("chapter $chapter, in the account $progress") {
+                        clearMocks(insertTrack)
+                        var reads = 0
+                        whileListIsRead = { reads++ }
+                        tracker.sendAutomatically(tracker.linkBefore(chapter), chapter, isQueued = true)
+
+                        reads shouldBe 1
+                        written shouldHaveSize if (progress < chapter) 1 else 0
+                        coVerify(exactly = 1) {
+                            insertTrack.await(match { it.lastChapterRead == maxOf(progress, chapter).toDouble() })
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -600,5 +686,10 @@ class QuietTakeOverTest {
         if (service.hasEntryId) bound.status shouldBe Anilist.READING
         bound.private shouldBe false
         written shouldHaveSize 1
+    }
+
+    private companion object {
+        /** 1 January 2020, which an earlier version also stored for a date with only this year. */
+        const val OLD_DATE = 1_577_836_800_000L
     }
 }

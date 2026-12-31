@@ -121,12 +121,12 @@ class MyAnimeListApi(
                 .add("is_rereading", (track.status == MyAnimeList.REREADING).toString())
                 .add("num_chapters_read", track.last_chapter_read.toInt().toString())
             // KMK -->
-            // One that is not sent stays as it is, such as a newer score
+            // One that is not sent stays as it is, such as a newer score or date
             if (EditedByUser.SCORE.isOn()) formBodyBuilder.add("score", track.score.toString())
-            if (track.started_reading_date != 0L || EditedByUser.START_DATE.isOn()) {
+            if (track.is_start_date_new || EditedByUser.START_DATE.isOn()) {
                 convertToIsoDate(track.started_reading_date)?.let { formBodyBuilder.add("start_date", it) }
             }
-            if (track.finished_reading_date != 0L || EditedByUser.FINISH_DATE.isOn()) {
+            if (track.is_finish_date_new || EditedByUser.FINISH_DATE.isOn()) {
                 convertToIsoDate(track.finished_reading_date)?.let { formBodyBuilder.add("finish_date", it) }
             }
             // KMK <--

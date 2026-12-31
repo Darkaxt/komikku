@@ -87,13 +87,17 @@ class TrackChapter(
         }
 
     private suspend fun send(item: DelayedTrackingItem, track: Track, service: Tracker) {
-        val account = service.refresh(track.toDbTrack()).toDomainTrack(idRequired = true)!!
+        val answer = service.refresh(track.toDbTrack())
+        val account = answer.toDomainTrack(idRequired = true)!!
         val updatedTrack = if (account.lastChapterRead >= item.lastChapterRead) {
             // Read further on another device
             account
         } else {
+            // The answer itself, as it also says what is not stored, and no other one is needed
+            answer.last_chapter_read = item.lastChapterRead
+            answer.is_just_read = true
+            service.update(answer, true)
             account.copy(lastChapterRead = item.lastChapterRead)
-                .also { service.update(it.toDbTrack(), true) }
         }
         insertTrack.await(updatedTrack)
         // A later chapter may still wait

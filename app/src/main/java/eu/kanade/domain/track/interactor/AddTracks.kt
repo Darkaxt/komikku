@@ -72,6 +72,10 @@ class AddTracks(
             // TODO: merge into [SyncChapterProgressWithTrack]?
             // Update chapter progress if newer chapters marked read locally
             if (hasReadChapters) {
+                // KMK -->
+                // One without a day is the user's own too. It is not stored, so [track] doesn't know of it.
+                var isStartDatePartial = item.is_start_date_partial
+                // KMK <--
                 val latestLocalReadChapterNumber = /* KMK --> */ allChapters.lastReadInARow() /* KMK <-- */
 
                 if (latestLocalReadChapterNumber > track.lastChapterRead) {
@@ -83,14 +87,15 @@ class AddTracks(
                     KMK <-- */
                     tracker.setRemoteLastChapterRead(track.toDbTrack(), latestLocalReadChapterNumber.toInt())
                         // KMK -->
+                        // The last chapter reads the dates again
+                        .also { if (it.is_start_date_partial) isStartDatePartial = true }
                         .toDomainTrack(idRequired = false)
                         ?.let { track = it }
                     // KMK <--
                 }
 
                 // KMK -->
-                // One without a day is the user's own too. Only [item] knows of it.
-                if (track.startDate <= 0 && !item.is_start_date_partial) {
+                if (track.startDate <= 0 && !isStartDatePartial) {
                     firstReadDate(mangaId)?.let { startDate ->
                         // KMK <--
                         track = track.copy(
