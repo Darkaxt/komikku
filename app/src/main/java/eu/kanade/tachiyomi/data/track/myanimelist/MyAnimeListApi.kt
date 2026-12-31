@@ -184,6 +184,7 @@ class MyAnimeListApi(
                         item.myListStatus?.let {
                             track.started_reading_date = 0L
                             track.finished_reading_date = 0L
+                            track.is_start_date_partial = false
                             parseMangaItem(it, track)
                         }
                         // KMK <--
@@ -274,7 +275,12 @@ class MyAnimeListApi(
             status = if (isRereading) MyAnimeList.REREADING else getStatus(listStatus.status)
             last_chapter_read = listStatus.numChaptersRead
             score = listStatus.score.toDouble()
-            listStatus.startDate?.let { started_reading_date = parseDate(it) }
+            listStatus.startDate?.let {
+                started_reading_date = parseDate(it)
+                // KMK -->
+                is_start_date_partial = started_reading_date == 0L
+                // KMK <--
+            }
             listStatus.finishDate?.let { finished_reading_date = parseDate(it) }
         }
     }

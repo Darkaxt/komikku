@@ -40,6 +40,9 @@ data class ALUserListItem(
             completedDateFuzzy = completedAt.toEpochMilli(),
             manga = media.toALManga(),
             private = private,
+            // KMK -->
+            isStartDatePartial = startedAt.isPartial(),
+            // KMK <--
         )
     }
 }
