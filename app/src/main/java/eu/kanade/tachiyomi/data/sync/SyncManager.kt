@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.domain.sync.models.SyncSettings
+import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.data.backup.create.BackupCreator
 import eu.kanade.tachiyomi.data.backup.create.BackupOptions
 import eu.kanade.tachiyomi.data.backup.models.Backup
@@ -174,8 +175,7 @@ class SyncManager(
         }
 
         // KMK -->
-        // Settings are not restored when the library is the same or at a first sync, but links that were removed on
-        // another device have to be known here, or they are made again
+        // Links that were removed on another device are merged with the ones here, which needs no restore
         if (syncOptions.appSettings) {
             AutoTrackRemovals.choicesIn(remoteBackup.backupPreferences)?.let(autoTrackRemovals::mergeIn)
         }
@@ -189,34 +189,26 @@ class SyncManager(
             return true
         }
 
-        // Stop the sync early if the remote backup is null or empty
-        if (remoteBackup.backupManga.isEmpty() && /* KMK --> */ syncService !is GoogleDriveSyncService /* KMK <-- */) {
-            notifier.showSyncError("No data found on remote server.")
-            return false
-        }
-
-        // Check if it's first sync based on lastSyncTimestamp
         // KMK -->
-        // Google Drive goes on: its file now counts as written by this device, so this device has to have it all
-        if (syncService !is GoogleDriveSyncService &&
-            // KMK <--
+        val isGoogleDrive = syncService is GoogleDriveSyncService
+        // A device that has a library only sends it at its first sync, and gets the other things. With Google Drive
+        // it also gets the library: the file now counts as written by this device, so this device has to have it all.
+        val onlySendsLibrary = !isGoogleDrive &&
             syncPreferences.lastSyncTimestamp.get() == 0L && databaseManga.isNotEmpty()
-        ) {
-            // It's first sync no need to restore data. (just update remote data)
-            syncPreferences.lastSyncTimestamp.set(Date().time)
-            notifier.showSyncSuccess("Updated remote data successfully")
-            return true
+        val filteredFavorites = if (onlySendsLibrary) {
+            emptyList()
+        } else {
+            val localMangaMap = getAllMangaFromDB().associateBy { Pair(it.source, it.url) }
+            val (favorites, nonFavorites) = filterFavoritesAndNonFavorites(remoteBackup, sentLibrary, localMangaMap)
+            // Removals from the library are library entries too, which this device may not sync
+            if (syncOptions.libraryEntries) {
+                updateNonFavorites(nonFavorites, localMangaMap)
+            }
+            favorites
         }
 
-        // KMK -->
-        val localMangaMap = getAllMangaFromDB().associateBy { Pair(it.source, it.url) }
-        val (filteredFavorites, nonFavorites) = filterFavoritesAndNonFavorites(remoteBackup, sentLibrary, localMangaMap)
-        // Removals from the library are library entries too, which this device may not sync
-        if (syncOptions.libraryEntries) {
-            updateNonFavorites(nonFavorites, localMangaMap)
-        }
+        val etagKey = syncPreferences.lastSyncEtag.key()
         // KMK <--
-
         val newSyncData = backup.copy(
             // KMK -->
             backupManga = filteredFavorites.onEach { it.dropPartsNotSynced(syncOptions) },
@@ -225,8 +217,10 @@ class SyncManager(
             backupSources = remoteBackup.backupSources,
             // KMK -->
             // The remote device may sync private settings even when this one doesn't
-            backupPreferences = remoteBackup.backupPreferences.withoutPrivate(syncOptions) -
-                backup.backupPreferences.toSet(),
+            backupPreferences = remoteBackup.backupPreferences.withoutPrivate(syncOptions)
+                .minus(backup.backupPreferences.toSet())
+                // The removed links were stored above, and the ETag of another device means nothing here
+                .filterNot { it.key == TrackPreferences.AUTO_LINK_REMOVED_KEY || it.key == etagKey },
             backupSourcePreferences = remoteBackup.backupSourcePreferences.map {
                 it.copy(prefs = it.prefs.withoutPrivate(syncOptions))
             },
@@ -243,21 +237,18 @@ class SyncManager(
         )
 
         // KMK -->
-        // Google Drive also brings the other things when the library is the same. Settings that can't be restored
-        // here would be missing again at each sync, so the same ones are not restored twice in a row.
-        val missingItems = if (syncService is GoogleDriveSyncService) {
-            newSyncData.itemsMissingIn(backup, syncOptions)
-        } else {
-            emptySet()
-        }
+        // The other things are also restored when the library is the same. Settings that can't be restored here
+        // would be missing again at each sync, so the same ones are not restored twice in a row.
+        val missingItems = newSyncData.itemsMissingIn(backup, syncOptions)
         val restoreId = missingItems.hashCode().toString()
-        val lastRestore = syncPreferences.googleDriveLastRestore
+        val lastRestore = syncPreferences.lastRestore
         if (missingItems.isEmpty()) lastRestore.delete()
         val isRestored = missingItems.isEmpty() || lastRestore.get() == restoreId
 
-        val syncsChapters = syncOptions.libraryEntries && syncOptions.chapters
-        if (syncService is GoogleDriveSyncService && filteredFavorites.isEmpty()) {
-            syncPreferences.googleDriveHasChapters.set(syncsChapters)
+        // Says nothing about the file in Google Drive when another service is used
+        val hasChapters = isGoogleDrive && syncOptions.libraryEntries && syncOptions.chapters
+        if (isGoogleDrive && filteredFavorites.isEmpty()) {
+            syncPreferences.googleDriveHasChapters.set(hasChapters)
         }
         // KMK <--
 
@@ -265,7 +256,11 @@ class SyncManager(
         if (filteredFavorites.isEmpty() && /* KMK --> */ isRestored /* KMK <-- */) {
             // update the sync timestamp
             syncPreferences.lastSyncTimestamp.set(Date().time)
-            notifier.showSyncSuccess("Sync completed successfully")
+            // KMK -->
+            notifier.showSyncSuccess(
+                if (onlySendsLibrary) "Updated remote data successfully" else "Sync completed successfully",
+            )
+            // KMK <--
             return true
         }
 
@@ -273,9 +268,8 @@ class SyncManager(
         logcat(LogPriority.DEBUG) { "Got Backup Uri: $backupUri" }
         if (backupUri != null) {
             // KMK -->
-            val pendingRestore = "${Date().time}:$syncsChapters:$restoreId"
-                .takeIf { syncService is GoogleDriveSyncService }
-            pendingRestore?.let { syncPreferences.googleDrivePendingRestore.set(it) }
+            val pendingRestore = "${Date().time}:$hasChapters:$restoreId"
+            syncPreferences.pendingRestore.set(pendingRestore)
             val id = UUID.randomUUID()
             // KMK <--
             BackupRestoreJob.start(
@@ -300,11 +294,6 @@ class SyncManager(
                 // KMK -->
                 // Until it is stored, the next sync wouldn't wait for it
                 .result.get()
-            // KMK <--
-
-            // update the sync timestamp
-            syncPreferences.lastSyncTimestamp.set(Date().time)
-            // KMK -->
             if (context.workManager.getWorkInfoById(id).get() == null) {
                 // A restore by the user came first, so what this sync brought is still missing here. The next one has
                 // to get it again, instead of taking the server's data for known and replacing it.
@@ -312,6 +301,9 @@ class SyncManager(
                 throw RestoreDeclinedException()
             }
             // KMK <--
+
+            // update the sync timestamp
+            syncPreferences.lastSyncTimestamp.set(Date().time)
             return true
         } else {
             // KMK -->

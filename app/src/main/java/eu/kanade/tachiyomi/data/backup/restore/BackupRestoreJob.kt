@@ -88,13 +88,13 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
     private fun onSyncRestored(restore: String) {
         val syncPreferences = Injekt.get<SyncPreferences>()
         // Another sync may have brought more in the meantime
-        val pendingRestore = syncPreferences.googleDrivePendingRestore
+        val pendingRestore = syncPreferences.pendingRestore
         if (pendingRestore.get() != restore) return
         pendingRestore.delete()
 
         val (_, hasChapters, restoreId) = restore.split(':')
         syncPreferences.googleDriveHasChapters.set(hasChapters.toBoolean())
-        syncPreferences.googleDriveLastRestore.set(restoreId)
+        syncPreferences.lastRestore.set(restoreId)
     }
     // KMK <--
 

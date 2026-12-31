@@ -80,12 +80,11 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
                 syncData,
                 remoteData.copy(backup = remoteData.backup?.withoutItems(removed)),
                 keepLocalChapters = syncsChapters && hasChapters.get() && remoteData.deviceId == syncData.deviceId,
-                keepLocalSettings = true,
             ).also {
                 // From here on the file can have more than this device, until SyncManager or the restore it starts
                 // confirms that it hasn't. A restore from an earlier sync can't.
                 hasChapters.set(false)
-                syncPreferences.googleDrivePendingRestore.delete()
+                syncPreferences.pendingRestore.delete()
             }
         }
         // The requests don't notice when the job is stopped

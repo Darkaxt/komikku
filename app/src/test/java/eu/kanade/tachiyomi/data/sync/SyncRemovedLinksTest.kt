@@ -1,20 +1,40 @@
 package eu.kanade.tachiyomi.data.sync
 
+import android.Manifest
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import androidx.work.ListenableWorker
+import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import app.cash.sqldelight.db.QueryResult
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
+import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.SyncStatus
+import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.data.backup.models.BackupPreference
+import eu.kanade.tachiyomi.data.backup.models.BackupSavedSearch
+import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
+import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
+import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
+import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.track.auto.TrackPreferenceStore
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
+import io.mockk.MockKException
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.domain.extension.interactor.GetExtensionStores
@@ -24,19 +44,27 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okio.Buffer
 import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.MangasQueries
+import tachiyomi.data.Saved_search
+import tachiyomi.data.Saved_searchQueries
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.FetchInterval
 import tachiyomi.domain.manga.interactor.GetCustomMangaInfo
 import tachiyomi.domain.manga.interactor.GetFavorites
@@ -49,12 +77,14 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
+import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.util.UUID
 
-/** The real [SyncManager] of two devices with the same library, and a server that keeps one file. */
+/** The real [SyncManager] and restore of two devices with the same library, and a server that keeps one file. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class SyncRemovedLinksTest {
@@ -62,24 +92,41 @@ class SyncRemovedLinksTest {
     private val server = MockWebServer()
     private var file: ByteString? = null
     private var version = 0
+    private var uploads = 0
+    private var sendsETags = true
+    private var afterDownload: () -> Unit = {}
+    private val restores = mutableListOf<OneTimeWorkRequest>()
     private val title = ScoresTestBed.manga(1).copy(favorite = true, favoriteModifiedAt = 1L)
 
     @Before
     fun setUp() {
         previousInjekt = Injekt
+        val workManager = mockk<WorkManager>(relaxed = true) {
+            every { enqueueUniqueWork(any(), any(), any<OneTimeWorkRequest>()) } answers {
+                restores += thirdArg<OneTimeWorkRequest>()
+                mockk { every { result } returns mockk { every { get() } returns mockk() } }
+            }
+            every { getWorkInfoById(any()) } returns mockk { every { get() } returns mockk<WorkInfo>() }
+        }
+        mockkObject(WorkManager.Companion)
+        every { WorkManager.getInstance(any()) } returns workManager
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val response = MockResponse.Builder().addHeader("ETag", "v$version")
+                val response = MockResponse.Builder()
+                if (sendsETags) response.addHeader("ETag", "v$version")
                 val stored = file
                 when (request.method) {
                     "GET" -> when {
                         stored == null -> response.code(404)
+                        !sendsETags -> response.body(Buffer().write(stored)).also { afterDownload() }
                         request.headers["If-None-Match"] == "v$version" -> response.code(304)
                         else -> response.body(Buffer().write(stored))
                     }
                     "PUT" -> {
+                        uploads++
                         file = request.body
-                        response.setHeader("ETag", "v${++version}")
+                        version++
+                        if (sendsETags) response.setHeader("ETag", "v$version")
                     }
                 }
                 return response.build()
@@ -91,12 +138,15 @@ class SyncRemovedLinksTest {
     @After
     fun tearDown() {
         server.close()
+        unmockkObject(WorkManager.Companion)
         Injekt = previousInjekt
     }
 
     private inner class Device(service: SyncManager.SyncService, private val syncsSettings: Boolean = true) {
-        private val store = TrackPreferenceStore()
-        private val syncPreferences = SyncPreferences(store).apply {
+        val store = TrackPreferenceStore()
+        val searches = mutableListOf<Saved_search>()
+        var restoreCount = 0
+        val syncPreferences = SyncPreferences(store).apply {
             val address = server.url("/").toString().trimEnd('/')
             syncService.set(service.value)
             clientHost.set(address)
@@ -111,30 +161,42 @@ class SyncRemovedLinksTest {
                     history = false,
                     appSettings = syncsSettings,
                     extensionStores = false,
-                    sourceSettings = false,
+                    sourceSettings = syncsSettings,
                     customInfo = false,
                     readEntries = false,
-                    savedSearchesFeeds = false,
+                    savedSearchesFeeds = syncsSettings,
                 ),
             )
         }
         val removals = AutoTrackRemovals(TrackPreferences(store)) { title }
 
-        /** Fails when it starts a restore, as there is no WorkManager. */
-        suspend fun sync() {
+        fun setting(key: String) = store.getString(key, "")
+
+        /** Also runs the restore that the sync starts. */
+        suspend fun sync(succeeds: Boolean = true) {
             Injekt = InjektScope(DefaultRegistrar()).apply {
+                addSingleton<Application>(RuntimeEnvironment.getApplication())
                 addSingleton<PreferenceStore>(store)
                 addSingleton(syncPreferences)
                 addSingleton(removals)
                 addSingleton(SecurityPreferences(store))
                 addSingleton(BackupPreferences(store))
                 addSingleton(SyncStatus())
+                addSingleton(BackupRestoreStatus())
+                addSingleton(LibraryPreferences(store))
                 addSingleton<ProtoBuf>(ProtoBuf)
-                addSingleton(libraryWithTitle())
+                val database = databaseWith(searches)
+                addSingleton(database)
+                addSingleton(handlerOf(database))
                 addSingleton(GetCustomMangaInfo(mockk { every { this@mockk.get(any()) } returns null }))
-                addSingleton(mockk<SourceManager>(relaxed = true) { every { this@mockk.get(any()) } returns null })
+                addSingleton(
+                    mockk<SourceManager>(relaxed = true) {
+                        every { this@mockk.get(any()) } returns null
+                        every { getAll() } returns emptyList()
+                    },
+                )
                 addSingleton(mockk<FetchInterval> { every { getWindow(any()) } returns (0L to 0L) })
-                addSingleton(mockk<GetCategories>())
+                addSingleton(mockk<GetCategories> { coEvery { await() } returns emptyList() })
                 addSingleton(mockk<GetChaptersByMangaId>())
                 addSingleton(mockk<GetExtensionStores>())
                 addSingleton(mockk<GetFavorites>())
@@ -148,20 +210,60 @@ class SyncRemovedLinksTest {
                 addSingleton(mockk<SetCustomMangaInfo>())
                 addSingleton(mockk<UpdateManga>())
             }
-            SyncManager(RuntimeEnvironment.getApplication()).syncData() shouldBe true
+            restores.clear()
+            SyncManager(RuntimeEnvironment.getApplication()).syncData() shouldBe succeeds
+            restoreCount += restores.size
+            restores.toList().forEach { restore(it) }
+        }
+
+        private suspend fun restore(request: OneTimeWorkRequest) {
+            val parameters = mockk<WorkerParameters>(relaxed = true) {
+                every { id } returns UUID.randomUUID()
+                every { inputData } returns request.workSpec.input
+                // As when Android doesn't allow it, which the job accepts
+                every { foregroundUpdater } returns mockk {
+                    every { setForegroundAsync(any(), any(), any()) } throws IllegalStateException()
+                }
+            }
+            BackupRestoreJob(RuntimeEnvironment.getApplication(), parameters).doWork() shouldBe
+                ListenableWorker.Result.success()
         }
     }
 
-    private class AsksForTitles : Exception()
+    /** Thrown by a query, as only its result could be made from a real one. */
+    private class Answer(val rows: () -> List<Any>) : Exception()
 
-    /** Answers each question for titles with [title], and all others with nothing. */
-    private fun libraryWithTitle(): DatabaseHandler {
-        val database = mockk<Database> { every { mangasQueries } throws AsksForTitles() }
+    /** Has [title] and [searches], and nothing else. */
+    private fun databaseWith(searches: MutableList<Saved_search>): Database {
+        // All its other queries fail with a MockKException, which stands for a question for titles
+        val titles = mockk<MangasQueries> { every { getAllMangaSourceAndUrl() } throws Answer { emptyList() } }
+        val savedSearches = mockk<Saved_searchQueries>(relaxed = true) {
+            every { selectAll() } throws Answer { searches.toList() }
+            every { selectAll<Any>(any()) } throws Answer {
+                searches.map { BackupSavedSearch(it.name, it.query.orEmpty(), it.filters_json ?: "[]", it.source) }
+            }
+            every { insert(any(), any(), any(), any()) } answers {
+                searches += Saved_search(searches.size + 1L, firstArg(), secondArg(), thirdArg(), arg(3))
+                QueryResult.Value(1L)
+            }
+        }
         return mockk(relaxed = true) {
-            coEvery { awaitList<Any>(any(), any()) } coAnswers {
-                val question = secondArg<suspend Database.() -> Any>()
-                val asked = runCatching { question(database) }.exceptionOrNull()
-                if (asked is AsksForTitles) listOf(title) else emptyList()
+            every { mangasQueries } returns titles
+            every { saved_searchQueries } returns savedSearches
+        }
+    }
+
+    private fun handlerOf(database: Database): DatabaseHandler = mockk(relaxed = true) {
+        coEvery { await<Any>(any(), any()) } coAnswers {
+            val work = secondArg<suspend Database.() -> Any>()
+            runCatching { work(database) }.getOrDefault(Unit)
+        }
+        coEvery { awaitList<Any>(any(), any()) } coAnswers {
+            val question = secondArg<suspend Database.() -> Any>()
+            when (val asked = runCatching { question(database) }.exceptionOrNull()) {
+                is Answer -> asked.rows()
+                is MockKException -> listOf(title)
+                else -> emptyList()
             }
         }
     }
@@ -169,6 +271,7 @@ class SyncRemovedLinksTest {
     private fun forEachService(check: suspend (SyncManager.SyncService) -> Unit) = runBlocking {
         listOf(SyncManager.SyncService.WEB_DAV, SyncManager.SyncService.SYNCYOMI).forEach { service ->
             file = null
+            uploads = 0
             withClue(service) { check(service) }
         }
     }
@@ -201,5 +304,140 @@ class SyncRemovedLinksTest {
 
         tablet.removals.contains(title, 2) shouldBe true
         withoutSettings.removals.contains(title, 2) shouldBe false
+    }
+
+    private fun Device.addOwnThings() {
+        setting("theme").set("phone")
+        setting("only_on_phone").set("yes")
+        searches += Saved_search(1L, 7L, "New", "query", null)
+    }
+
+    @Test
+    fun `settings and saved searches reach a device whose library is the same`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        phone.sync()
+        tablet.sync()
+        tablet.restoreCount shouldBe 0
+        tablet.setting("theme").set("tablet")
+        phone.addOwnThings()
+
+        phone.sync()
+        tablet.sync()
+
+        tablet.restoreCount shouldBe 1
+        tablet.setting("only_on_phone").get() shouldBe "yes"
+        tablet.setting("theme").get() shouldBe "tablet"
+        tablet.searches.map { it.name to it.source } shouldBe listOf("New" to 7L)
+
+        // The file is a new one for the tablet, but has nothing new
+        phone.sync()
+        tablet.sync()
+        tablet.restoreCount shouldBe 1
+        tablet.searches.size shouldBe 1
+    }
+
+    @Test
+    fun `settings and saved searches reach a device at its first sync, if it syncs them`() =
+        forEachService { service ->
+            val phone = Device(service)
+            phone.addOwnThings()
+            // The second time, the ETag is among its settings
+            repeat(2) { phone.sync() }
+
+            val tablet = Device(service)
+            tablet.setting("theme").set("tablet")
+            tablet.sync()
+            val withoutSettings = Device(service, syncsSettings = false)
+            withoutSettings.sync()
+
+            tablet.restoreCount shouldBe 1
+            tablet.setting("only_on_phone").get() shouldBe "yes"
+            tablet.setting("theme").get() shouldBe "tablet"
+            tablet.searches.map { it.name } shouldBe listOf("New")
+            tablet.syncPreferences.lastSyncEtag.get() shouldBe "v${version - 1}"
+            withoutSettings.restoreCount shouldBe 0
+            withoutSettings.setting("only_on_phone").isSet() shouldBe false
+            withoutSettings.searches.size shouldBe 0
+        }
+
+    @Test
+    fun `a first sync with nothing missing starts no restore`() = forEachService { service ->
+        val phone = Device(service)
+        repeat(2) { phone.sync() }
+
+        val tablet = Device(service)
+        tablet.sync()
+
+        tablet.restoreCount shouldBe 0
+    }
+
+    @Test
+    fun `a setting of a source that is not installed is restored only once`() = forEachService { service ->
+        val setting = BackupPreference("quality", StringPreferenceValue("high"))
+        val stored = Backup(
+            backupManga = emptyList(),
+            backupSourcePreferences = listOf(BackupSourcePreferences("source_7", listOf(setting))),
+        )
+        val tablet = Device(service)
+
+        repeat(2) {
+            file = ProtoBuf.encodeToByteArray(Backup.serializer(), stored).toByteString()
+            version++
+            tablet.sync()
+        }
+
+        tablet.restoreCount shouldBe 1
+    }
+
+    @Test
+    fun `a file that can't be decoded is left alone`() = forEachService { service ->
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val tablet = Device(service)
+        tablet.sync()
+        val etag = tablet.syncPreferences.lastSyncEtag.get()
+        val timestamp = tablet.syncPreferences.lastSyncTimestamp.get()
+        val readable = file
+        val unreadable = "not a backup".encodeUtf8()
+        file = unreadable
+        version++
+        uploads = 0
+
+        repeat(2) { tablet.sync(succeeds = false) }
+
+        uploads shouldBe 0
+        file shouldBe unreadable
+        tablet.syncPreferences.lastSyncEtag.get() shouldBe etag
+        tablet.syncPreferences.lastSyncTimestamp.get() shouldBe timestamp
+        tablet.restoreCount shouldBe 0
+        shadowOf(app.getSystemService(NotificationManager::class.java))
+            .getNotification(Notifications.ID_SYNC_COMPLETE)
+            .extras.getCharSequence(Notification.EXTRA_TEXT).toString() shouldBe
+            app.stringResource(KMR.strings.sync_file_unreadable)
+
+        file = readable
+        version++
+        tablet.sync()
+        uploads shouldBe 1
+    }
+
+    @Test
+    fun `a server without ETags works, but a file that changes meanwhile is not replaced`() = runBlocking<Unit> {
+        sendsETags = false
+        val phone = Device(SyncManager.SyncService.WEB_DAV)
+        val tablet = Device(SyncManager.SyncService.WEB_DAV)
+        phone.addOwnThings()
+        phone.sync()
+        tablet.sync()
+        uploads shouldBe 2
+        tablet.setting("only_on_phone").get() shouldBe "yes"
+
+        val ofAnotherDevice = ProtoBuf.encodeToByteArray(Backup.serializer(), Backup(emptyList())).toByteString()
+        afterDownload = { file = ofAnotherDevice }
+        tablet.sync(succeeds = false)
+
+        uploads shouldBe 2
+        file shouldBe ofAnotherDevice
     }
 }

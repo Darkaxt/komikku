@@ -49,7 +49,6 @@ abstract class SyncService(
      * @param localSyncData The SData containing the local sync data.
      * @param remoteSyncData The SData containing the remote sync data.
      * @param keepLocalChapters whether a chapter that only the remote data has was removed on this device.
-     * @param keepLocalSettings whether this device keeps its own value of a source setting that differs.
      * @return The merged sync data.
      */
     protected fun mergeSyncData(
@@ -57,7 +56,6 @@ abstract class SyncService(
         remoteSyncData: SyncData,
         // KMK -->
         keepLocalChapters: Boolean = false,
-        keepLocalSettings: Boolean = false,
         // KMK <--
     ): SyncData {
         // KMK -->
@@ -88,7 +86,6 @@ abstract class SyncService(
             backupSourcePreferences = mergeSourcePreferencesLists(
                 local.backupSourcePreferences,
                 remote.backupSourcePreferences,
-                keepLocal = keepLocalSettings,
             ),
             backupExtensionStores = (local.backupExtensionStores + remote.backupExtensionStores)
                 .distinctBy { it.indexUrl },
@@ -407,9 +404,6 @@ abstract class SyncService(
     private fun mergeSourcePreferencesLists(
         localPreferences: List<BackupSourcePreferences>?,
         remotePreferences: List<BackupSourcePreferences>?,
-        // KMK -->
-        keepLocal: Boolean,
-        // KMK <--
     ): List<BackupSourcePreferences> {
         val logTag = "MergeSourcePreferences"
 
@@ -450,11 +444,9 @@ abstract class SyncService(
                     localSourcePreference != null && remoteSourcePreference != null -> {
                         // Merge the individual preferences within the source preferences
                         // KMK -->
-                        val mergedPrefs = if (keepLocal) {
+                        // This device keeps its own values, as with the app's settings
+                        val mergedPrefs =
                             mergeIndividualPreferences(remoteSourcePreference.prefs, localSourcePreference.prefs)
-                        } else {
-                            mergeIndividualPreferences(localSourcePreference.prefs, remoteSourcePreference.prefs)
-                        }
                         // KMK <--
                         BackupSourcePreferences(sourceKey, mergedPrefs)
                     }

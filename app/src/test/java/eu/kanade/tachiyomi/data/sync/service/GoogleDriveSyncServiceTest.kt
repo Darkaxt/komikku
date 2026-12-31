@@ -26,6 +26,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.Test
@@ -35,6 +36,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.URLDecoder
+import java.util.zip.GZIPOutputStream
 
 class GoogleDriveSyncServiceTest {
 
@@ -58,7 +60,7 @@ class GoogleDriveSyncServiceTest {
             mockk {
                 every { uniqueDeviceID() } returns name
                 every { googleDriveKnownItems } returns InMemoryPreference("known", null, emptySet())
-                every { googleDrivePendingRestore } returns InMemoryPreference("pending", null, "")
+                every { pendingRestore } returns InMemoryPreference("pending", null, "")
                 every { googleDriveHasChapters } returns InMemoryPreference("chapters", null, false)
             }
         }
@@ -238,6 +240,20 @@ class GoogleDriveSyncServiceTest {
 
         drive.content shouldBe before
         drive.creations shouldBe 1
+    }
+
+    @Test
+    fun `a file that can't be decoded is not overwritten`() {
+        sync("A", library("/a"))
+        val unreadable = ByteArrayOutputStream()
+            .also { output -> GZIPOutputStream(output).use { it.write("not a backup".toByteArray()) } }
+            .toByteArray()
+        drive.content = unreadable
+
+        shouldThrow<SerializationException> { sync("B", library("/b")) }
+
+        drive.content shouldBe unreadable
+        drive.transfers shouldBe listOf("upload", "download")
     }
 
     @Test
