@@ -13,10 +13,13 @@ import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.i18n.kmk.KMR
 
 @Serializable
 data class SyncData(
@@ -31,13 +34,21 @@ abstract class SyncService(
 ) {
     abstract suspend fun doSync(syncData: SyncData): Backup?
 
+    // KMK -->
+    /** Fails with a message for the user, as a file that can't be read must not be taken for a missing one. */
+    protected fun ProtoBuf.decodeSyncFile(bytes: ByteArray): Backup = try {
+        decodeFromByteArray(Backup.serializer(), bytes)
+    } catch (e: Exception) {
+        throw IllegalStateException(context.stringResource(KMR.strings.sync_file_unreadable), e)
+    }
+    // KMK <--
+
     /**
      * Merges the local and remote sync data.
      *
      * @param localSyncData The SData containing the local sync data.
      * @param remoteSyncData The SData containing the remote sync data.
      * @param keepLocalChapters whether a chapter that only the remote data has was removed on this device.
-     * @param keepLocalSettings whether this device keeps its own value of a source setting that differs.
      * @return The merged sync data.
      */
     protected fun mergeSyncData(
@@ -45,7 +56,6 @@ abstract class SyncService(
         remoteSyncData: SyncData,
         // KMK -->
         keepLocalChapters: Boolean = false,
-        keepLocalSettings: Boolean = false,
         // KMK <--
     ): SyncData {
         // KMK -->
@@ -76,7 +86,6 @@ abstract class SyncService(
             backupSourcePreferences = mergeSourcePreferencesLists(
                 local.backupSourcePreferences,
                 remote.backupSourcePreferences,
-                keepLocal = keepLocalSettings,
             ),
             backupExtensionStores = (local.backupExtensionStores + remote.backupExtensionStores)
                 .distinctBy { it.indexUrl },
@@ -395,9 +404,6 @@ abstract class SyncService(
     private fun mergeSourcePreferencesLists(
         localPreferences: List<BackupSourcePreferences>?,
         remotePreferences: List<BackupSourcePreferences>?,
-        // KMK -->
-        keepLocal: Boolean,
-        // KMK <--
     ): List<BackupSourcePreferences> {
         val logTag = "MergeSourcePreferences"
 
@@ -438,11 +444,9 @@ abstract class SyncService(
                     localSourcePreference != null && remoteSourcePreference != null -> {
                         // Merge the individual preferences within the source preferences
                         // KMK -->
-                        val mergedPrefs = if (keepLocal) {
+                        // This device keeps its own values, as with the app's settings
+                        val mergedPrefs =
                             mergeIndividualPreferences(remoteSourcePreference.prefs, localSourcePreference.prefs)
-                        } else {
-                            mergeIndividualPreferences(localSourcePreference.prefs, remoteSourcePreference.prefs)
-                        }
                         // KMK <--
                         BackupSourcePreferences(sourceKey, mergedPrefs)
                     }

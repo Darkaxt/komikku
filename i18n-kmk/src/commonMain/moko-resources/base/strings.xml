@@ -128,6 +128,7 @@
     <string name="pref_show_restoring_progress_banner">Show restoring progress banner</string>
     <string name="pref_show_syncing_progress_banner">Show syncing progress banner</string>
     <string name="web_dav">WebDAV</string>
+    <string name="sync_file_unreadable">The sync file on the server can\'t be read, so nothing was changed. It may come from a newer version of the app or be damaged. Deleting it on the server starts a new one from this device.</string>
     <string name="pref_webdav_url">WebDAV Server URL</string>
     <string name="pref_webdav_url_summ">Enter the WebDAV server address</string>
     <string name="pref_webdav_username">Username</string>

@@ -56,13 +56,13 @@ class SyncPreferences(
     )
 
     /** The restore of synced data that was started last, until it is complete */
-    val googleDrivePendingRestore: Preference<String> = preferenceStore.getString(
+    val pendingRestore: Preference<String> = preferenceStore.getString(
         Preference.appStateKey("google_drive_pending_restore"),
         "",
     )
 
     /** What the last complete restore of synced data brought besides the library */
-    val googleDriveLastRestore: Preference<String> = preferenceStore.getString(
+    val lastRestore: Preference<String> = preferenceStore.getString(
         Preference.appStateKey("google_drive_last_restore"),
         "",
     )

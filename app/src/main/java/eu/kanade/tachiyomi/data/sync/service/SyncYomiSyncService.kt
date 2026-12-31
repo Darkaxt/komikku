@@ -13,7 +13,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
@@ -70,7 +69,6 @@ class SyncYomiSyncService(
             val (remoteData, etag) = pullSyncData()
 
             val finalSyncData = if (remoteData != null) {
-                assert(etag.isNotEmpty()) { "ETag should never be empty if remote data is not null" }
                 logcat(LogPriority.DEBUG, "SyncService") {
                     "Try update remote data with ETag($etag)"
                 }
@@ -130,9 +128,8 @@ class SyncYomiSyncService(
 
         val response = client.newCall(downloadRequest).await()
 
-        if (response.code == HttpStatus.SC_NOT_MODIFIED) {
+        if (response.code == HttpStatus.SC_NOT_MODIFIED && /* KMK --> */ lastETag.isNotEmpty() /* KMK <-- */) {
             // not modified
-            assert(lastETag.isNotEmpty())
             logcat(LogPriority.INFO) {
                 "Remote server not modified"
             }
@@ -150,17 +147,9 @@ class SyncYomiSyncService(
                 return@use it.readBytes()
             }
 
-            return try {
-                val backup = protoBuf.decodeFromByteArray(Backup.serializer(), byteArray)
-                return Pair(SyncData(backup = backup), newETag)
-            } catch (_: SerializationException) {
-                logcat(LogPriority.INFO) {
-                    "Bad content responsed from server"
-                }
-                // the body is invalid
-                // return default value so we can overwrite it
-                Pair(null, "")
-            }
+            // KMK -->
+            return Pair(SyncData(backup = protoBuf.decodeSyncFile(byteArray)), newETag)
+            // KMK <--
         } else {
             val responseBody = response.body.string()
             notifier.showSyncError("Failed to download sync data: $responseBody")
