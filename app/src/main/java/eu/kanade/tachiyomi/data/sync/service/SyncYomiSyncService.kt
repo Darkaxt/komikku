@@ -43,6 +43,15 @@ class SyncYomiSyncService(
     }
     // KMK <--
 
+    // KMK -->
+    // The key stands for the account
+    override val knownItems = syncPreferences.knownItemsAt(
+        "syncyomi",
+        syncPreferences.clientHost.get(),
+        syncPreferences.clientAPIKey.get(),
+    )
+    // KMK <--
+
     private class SyncYomiException(message: String?) : Exception(message)
 
     @Serializable
@@ -72,7 +81,7 @@ class SyncYomiSyncService(
                 logcat(LogPriority.DEBUG, "SyncService") {
                     "Try update remote data with ETag($etag)"
                 }
-                mergeSyncData(syncData, remoteData)
+                mergeSyncData(syncData, /* KMK --> */ remoteData.withoutItemsRemovedFrom(syncData) /* KMK <-- */)
             } else {
                 // init or overwrite remote data
                 logcat(LogPriority.DEBUG) {
@@ -84,6 +93,9 @@ class SyncYomiSyncService(
             val success = pushSyncData(finalSyncData, etag)
 
             if (success) {
+                // KMK -->
+                rememberItems(syncData)
+                // KMK <--
                 reportSyncEvent(SyncEventStatus.SYNC_SUCCESS)
             } else {
                 reportSyncEvent(SyncEventStatus.SYNC_FAILED, "Failed to push sync data")

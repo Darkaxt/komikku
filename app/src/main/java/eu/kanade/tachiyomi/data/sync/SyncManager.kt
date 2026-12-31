@@ -270,7 +270,8 @@ class SyncManager(
         logcat(LogPriority.DEBUG) { "Got Backup Uri: $backupUri" }
         if (backupUri != null) {
             // KMK -->
-            val pendingRestore = "${Date().time}:$hasChapters:$restoreId"
+            val knownItemsKey = syncService?.knownItems?.key().orEmpty()
+            val pendingRestore = "${Date().time}:$hasChapters:$restoreId:$knownItemsKey"
             syncPreferences.pendingRestore.set(pendingRestore)
             val id = UUID.randomUUID()
             // KMK <--

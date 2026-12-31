@@ -3,6 +3,7 @@ package eu.kanade.domain.sync
 import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.tachiyomi.data.sync.SyncManager
 import eu.kanade.tachiyomi.data.sync.models.SyncTriggerOptions
+import eu.kanade.tachiyomi.util.lang.Hash
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import java.util.UUID
@@ -44,10 +45,17 @@ class SyncPreferences(
     )
 
     /** What this device had besides the library when it last synced */
-    val googleDriveKnownItems: Preference<Set<String>> = preferenceStore.getStringSet(
+    val googleDriveKnownItems: Preference<Set<String>> = knownItems(
         Preference.appStateKey("google_drive_known_items"),
-        emptySet(),
     )
+
+    /** The same for the file at [address]. Each file has its own, as another one never had these items. */
+    fun knownItemsAt(vararg address: String): Preference<Set<String>> = knownItems(
+        // Hashed, as a key to the server can be part of it
+        Preference.appStateKey("sync_known_items_" + Hash.sha256(address.joinToString("\n"))),
+    )
+
+    fun knownItems(key: String): Preference<Set<String>> = preferenceStore.getStringSet(key, emptySet())
 
     /** Whether this device has all chapters of the file it wrote last. Only then is one that it lacks removed. */
     val googleDriveHasChapters: Preference<Boolean> = preferenceStore.getBoolean(

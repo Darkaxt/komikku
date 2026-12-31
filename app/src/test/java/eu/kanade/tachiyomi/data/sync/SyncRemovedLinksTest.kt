@@ -100,6 +100,7 @@ class SyncRemovedLinksTest {
     private var version = 0
     private var uploads = 0
     private var sendsETags = true
+    private var refusesUploads = false
     private var afterDownload: () -> Unit = {}
     private val restores = mutableListOf<OneTimeWorkRequest>()
     private val title = ScoresTestBed.manga(1).copy(favorite = true, favoriteModifiedAt = 1L)
@@ -128,7 +129,9 @@ class SyncRemovedLinksTest {
                         request.headers["If-None-Match"] == "v$version" -> response.code(304)
                         else -> response.body(Buffer().write(stored)).also { afterDownload() }
                     }
-                    "PUT" -> {
+                    "PUT" -> if (refusesUploads) {
+                        response.code(412)
+                    } else {
                         uploads++
                         file = request.body
                         version++
@@ -527,5 +530,80 @@ class SyncRemovedLinksTest {
         tablet.setting("only_on_phone").get() shouldBe "yes"
         tablet.setting("theme").get() shouldBe "tablet"
         sourceSettings.all shouldBe mapOf("quality" to "high", "volume" to "loud", "added" to "phone")
+    }
+
+    private fun namesInFile() = ProtoBuf.decodeFromByteArray(Backup.serializer(), file!!.toByteArray())
+        .backupSavedSearches.map { it.name }.toSet()
+
+    private fun search(name: String) = Saved_search(1L, 7L, name, null, null)
+
+    /** Both have "Old", which the tablet got from the phone and removes. The phone has "New" in the file since. */
+    private suspend fun removeOnTablet(phone: Device, tablet: Device) {
+        phone.searches += search("Old")
+        phone.sync()
+        tablet.sync()
+        tablet.searches.map { it.name } shouldBe listOf("Old")
+        tablet.searches.clear()
+        phone.searches += search("New")
+        phone.sync()
+        namesInFile() shouldBe setOf("Old", "New")
+    }
+
+    @Test
+    fun `what was removed here doesn't come back with something new`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        removeOnTablet(phone, tablet)
+
+        tablet.sync()
+
+        tablet.searches.map { it.name } shouldBe listOf("New")
+        namesInFile() shouldBe setOf("New")
+    }
+
+    @Test
+    fun `what a device stopped syncing is not removed from the file`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        removeOnTablet(phone, tablet)
+        tablet.syncPreferences.apply { setSyncSettings(getSyncSettings().copy(savedSearchesFeeds = false)) }
+
+        tablet.sync()
+
+        tablet.searches.size shouldBe 0
+        namesInFile() shouldBe setOf("Old", "New")
+    }
+
+    @Test
+    fun `nothing counts as removed at another address`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        removeOnTablet(phone, tablet)
+        with(tablet.syncPreferences) {
+            listOf(clientHost, webDavUrl).forEach { it.set(it.get() + "/other") }
+        }
+
+        tablet.sync()
+
+        tablet.searches.map { it.name }.toSet() shouldBe setOf("Old", "New")
+        namesInFile() shouldBe setOf("Old", "New")
+    }
+
+    @Test
+    fun `what the server refused doesn't count as removed later`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        phone.searches += search("Same")
+        phone.sync()
+        tablet.searches += search("Same")
+        refusesUploads = true
+        tablet.sync(succeeds = false)
+        refusesUploads = false
+        tablet.searches.clear()
+
+        tablet.sync()
+
+        tablet.searches.map { it.name } shouldBe listOf("Same")
+        namesInFile() shouldBe setOf("Same")
     }
 }

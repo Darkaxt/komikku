@@ -16,9 +16,6 @@ import com.google.api.services.drive.Drive
 import com.google.api.services.drive.DriveScopes
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.backup.models.Backup
-import eu.kanade.tachiyomi.data.sync.removableItems
-import eu.kanade.tachiyomi.data.sync.removedItems
-import eu.kanade.tachiyomi.data.sync.withoutItems
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
@@ -57,6 +54,8 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
     }
 
     // KMK -->
+    override val knownItems = syncPreferences.googleDriveKnownItems
+
     private val googleDriveService by lazy { GoogleDriveService(context) }
 
     /** Failures are thrown, so that the job shows them and nothing is written over data that could not be read. */
@@ -72,13 +71,10 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
             syncData
         } else {
             val remoteData = syncFile.read(remoteFile)
-            val removed = syncData.backup
-                ?.removedItems(syncPreferences.googleDriveKnownItems.get(), settings)
-                .orEmpty()
             val hasChapters = syncPreferences.googleDriveHasChapters
             mergeSyncData(
                 syncData,
-                remoteData.copy(backup = remoteData.backup?.withoutItems(removed)),
+                remoteData.withoutItemsRemovedFrom(syncData),
                 keepLocalChapters = syncsChapters && hasChapters.get() && remoteData.deviceId == syncData.deviceId,
             ).also {
                 // From here on the file can have more than this device, until SyncManager or the restore it starts
@@ -91,7 +87,7 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
         checkActive()
         syncFile.write(newData, remoteFile)
         if (remoteFile == null) syncPreferences.googleDriveHasChapters.set(syncsChapters)
-        syncPreferences.googleDriveKnownItems.set(syncData.backup?.removableItems().orEmpty())
+        rememberItems(syncData)
         return newData.backup
     }
 

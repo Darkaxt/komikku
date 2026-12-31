@@ -18,6 +18,7 @@ import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.PreferenceRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.SavedSearchRestorer
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.data.sync.removableItems
 import eu.kanade.tachiyomi.util.system.createFileInCacheDir
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
@@ -57,6 +58,12 @@ class BackupRestorer(
      */
     private var sourceMapping: Map<Long, String> = emptyMap()
 
+    // KMK -->
+    /** What the restored file has besides the library, see [removableItems] */
+    var items: Set<String> = emptySet()
+        private set
+    // KMK <--
+
     /** @return whether everything was restored */
     suspend fun restore(uri: Uri, options: RestoreOptions): /* KMK --> */ Boolean /* KMK <-- */ {
         val startTime = System.currentTimeMillis()
@@ -81,6 +88,9 @@ class BackupRestorer(
 
     private suspend fun restoreFromFile(uri: Uri, options: RestoreOptions) {
         val backup = BackupDecoder(context).decode(uri)
+        // KMK -->
+        items = backup.removableItems()
+        // KMK <--
 
         // Store source mapping for error messages
         val backupMaps = backup.backupSources

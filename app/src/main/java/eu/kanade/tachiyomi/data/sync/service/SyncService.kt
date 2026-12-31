@@ -10,6 +10,9 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
+import eu.kanade.tachiyomi.data.sync.removableItems
+import eu.kanade.tachiyomi.data.sync.removedItems
+import eu.kanade.tachiyomi.data.sync.withoutItems
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -17,6 +20,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.i18n.kmk.KMR
@@ -35,6 +39,18 @@ abstract class SyncService(
     abstract suspend fun doSync(syncData: SyncData): Backup?
 
     // KMK -->
+    /** What this device has had from or sent to the file it syncs with, see [removedItems] */
+    internal abstract val knownItems: Preference<Set<String>>
+
+    /** Without what this device had and has no longer, as the merge would bring it back. */
+    protected fun SyncData.withoutItemsRemovedFrom(local: SyncData): SyncData {
+        val removed = local.backup?.removedItems(knownItems.get(), syncPreferences.getSyncSettings()).orEmpty()
+        return copy(backup = backup?.withoutItems(removed))
+    }
+
+    /** For after the upload, as only then the file has them. */
+    protected fun rememberItems(local: SyncData) = knownItems.set(local.backup?.removableItems().orEmpty())
+
     /** Fails with a message for the user, as a file that can't be read must not be taken for a missing one. */
     protected fun ProtoBuf.decodeSyncFile(bytes: ByteArray): Backup = try {
         decodeFromByteArray(Backup.serializer(), bytes)

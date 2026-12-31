@@ -15,7 +15,11 @@ import androidx.work.workDataOf
 import eu.kanade.domain.sync.SyncPreferences
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
+import eu.kanade.tachiyomi.data.backup.create.BackupCreator
+import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.data.sync.removableItems
+import eu.kanade.tachiyomi.data.sync.syncBackupOptions
 import eu.kanade.tachiyomi.util.system.cancelNotification
 import eu.kanade.tachiyomi.util.system.isRunning
 import eu.kanade.tachiyomi.util.system.setForegroundSafely
@@ -58,8 +62,12 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
 
         return try {
             // KMK -->
-            val isComplete = BackupRestorer(context, notifier, isSync).restore(uri, options)
-            if (isComplete) inputData.getString(PENDING_RESTORE_KEY)?.let(::onSyncRestored)
+            val restorer = BackupRestorer(context, notifier, isSync)
+            val isComplete = restorer.restore(uri, options)
+            inputData.getString(PENDING_RESTORE_KEY)?.let { restore ->
+                rememberItems(restore, restorer.items)
+                if (isComplete) onSyncRestored(restore)
+            }
             // KMK <--
             Result.success()
         } catch (e: Exception) {
@@ -85,6 +93,29 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
     }
 
     // KMK -->
+    /**
+     * From now on, a restored item that is missing here was removed. One that couldn't be stored, like a setting of a
+     * source that is not installed, never was here.
+     */
+    private suspend fun rememberItems(restore: String, restored: Set<String>) {
+        val knownItemsKey = restore.split(':').getOrNull(3)?.ifEmpty { null } ?: return
+        val syncPreferences = Injekt.get<SyncPreferences>()
+        val options = syncBackupOptions(syncPreferences.getSyncSettings())
+        val itemsHere = with(BackupCreator(context, isAutoBackup = false)) {
+            Backup(
+                backupManga = emptyList(),
+                backupCategories = backupCategories(options),
+                backupPreferences = backupAppPreferences(options),
+                backupSourcePreferences = backupSourcePreferences(options),
+                backupExtensionStores = backupExtensionStores(options),
+                backupSavedSearches = backupSavedSearches(options),
+                backupFeeds = backupFeeds(options),
+            )
+        }.removableItems()
+        val knownItems = syncPreferences.knownItems(knownItemsKey)
+        knownItems.set(knownItems.get() + restored.intersect(itemsHere))
+    }
+
     private fun onSyncRestored(restore: String) {
         val syncPreferences = Injekt.get<SyncPreferences>()
         // Another sync may have brought more in the meantime

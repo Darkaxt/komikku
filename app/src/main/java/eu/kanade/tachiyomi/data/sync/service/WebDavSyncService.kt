@@ -55,6 +55,10 @@ class WebDavSyncService(
         return if (folder.isNotEmpty()) "$cleanBase/$folder/$fileName" else "$cleanBase/$fileName"
     }
 
+    // KMK -->
+    override val knownItems = syncPreferences.knownItemsAt("webdav", buildWebDavFileUrl(), username)
+    // KMK <--
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -117,14 +121,16 @@ class WebDavSyncService(
 
             val finalSyncData = if (remoteData != null) {
                 xLogD("Try update remote data with ETag(%s)", etag)
-                mergeSyncData(syncData, remoteData)
+                mergeSyncData(syncData, /* KMK --> */ remoteData.withoutItemsRemovedFrom(syncData) /* KMK <-- */)
             } else {
                 xLogD("Try overwrite remote data with ETag(%s)", etag)
                 syncData
             }
 
             // KMK -->
-            return if (pushSyncData(finalSyncData, remoteFile)) finalSyncData.backup else null
+            if (!pushSyncData(finalSyncData, remoteFile)) return null
+            rememberItems(syncData)
+            return finalSyncData.backup
             // KMK <--
         } catch (e: CancellationException) {
             throw e
