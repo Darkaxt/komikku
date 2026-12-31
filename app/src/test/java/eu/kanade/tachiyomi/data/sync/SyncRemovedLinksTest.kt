@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkInfo
@@ -28,6 +29,8 @@ import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.track.auto.TrackPreferenceStore
+import eu.kanade.tachiyomi.source.ConfigurableSource
+import eu.kanade.tachiyomi.source.Source
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.mockk.MockKException
@@ -123,7 +126,7 @@ class SyncRemovedLinksTest {
                         stored == null -> response.code(404)
                         !sendsETags -> response.body(Buffer().write(stored)).also { afterDownload() }
                         request.headers["If-None-Match"] == "v$version" -> response.code(304)
-                        else -> response.body(Buffer().write(stored))
+                        else -> response.body(Buffer().write(stored)).also { afterDownload() }
                     }
                     "PUT" -> {
                         uploads++
@@ -149,6 +152,7 @@ class SyncRemovedLinksTest {
         val store = TrackPreferenceStore()
         val searches = mutableListOf<Saved_search>()
         val feeds = mutableListOf<SelectAllFeedWithSavedSearch>()
+        var sources = emptyList<Source>()
         var restoreCount = 0
         val syncPreferences = SyncPreferences(store).apply {
             val address = server.url("/").toString().trimEnd('/')
@@ -196,7 +200,7 @@ class SyncRemovedLinksTest {
                 addSingleton(
                     mockk<SourceManager>(relaxed = true) {
                         every { this@mockk.get(any()) } returns null
-                        every { getAll() } returns emptyList()
+                        every { getAll() } returns sources
                     },
                 )
                 addSingleton(mockk<FetchInterval> { every { getWindow(any()) } returns (0L to 0L) })
@@ -487,5 +491,41 @@ class SyncRemovedLinksTest {
             device.feeds.size shouldBe 2
             device.restoreCount shouldBe 1
         }
+    }
+
+    /** Changes the file as another device would. */
+    private fun editFile(change: (Backup) -> Backup) {
+        val backup = ProtoBuf.decodeFromByteArray(Backup.serializer(), file!!.toByteArray())
+        file = ProtoBuf.encodeToByteArray(Backup.serializer(), change(backup)).toByteString()
+        version++
+    }
+
+    @Test
+    fun `what the user changes during a sync stays when the sync starts a restore`() = forEachService { service ->
+        val sourceSettings = RuntimeEnvironment.getApplication().getSharedPreferences("source_7", Context.MODE_PRIVATE)
+        sourceSettings.edit().clear().putString("quality", "low").commit()
+        val phone = Device(service)
+        val tablet = Device(service)
+        tablet.sources = listOf(mockk<ConfigurableSource> { every { id } returns 7L })
+        tablet.searches += Saved_search(1L, 7L, "Removed", null, null)
+        tablet.sync()
+        phone.addOwnThings()
+        phone.sync()
+        val ofPhone = listOf("quality", "volume", "added").map { BackupPreference(it, StringPreferenceValue("phone")) }
+        editFile { it.copy(backupSourcePreferences = listOf(BackupSourcePreferences("source_7", ofPhone))) }
+
+        afterDownload = {
+            sourceSettings.edit().putString("quality", "high").putString("volume", "loud").commit()
+            tablet.setting("theme").set("tablet")
+            tablet.searches.clear()
+        }
+        tablet.sync()
+        afterDownload = {}
+
+        tablet.restoreCount shouldBe 1
+        tablet.searches.map { it.name } shouldBe listOf("New")
+        tablet.setting("only_on_phone").get() shouldBe "yes"
+        tablet.setting("theme").get() shouldBe "tablet"
+        sourceSettings.all shouldBe mapOf("quality" to "high", "volume" to "loud", "added" to "phone")
     }
 }

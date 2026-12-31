@@ -65,6 +65,26 @@ internal fun Backup.withoutItems(items: Set<String>): Backup {
     )
 }
 
+/**
+ * Without what [local] had when the sync began, as restoring that would undo what the user changed or removed since.
+ * All categories stay, as the entries and settings refer to them.
+ */
+internal fun Backup.withoutItemsOf(local: Backup): Backup {
+    val localKeys = local.backupPreferences.mapTo(mutableSetOf()) { it.key }
+    val localSourceKeys = local.backupSourcePreferences.associate { source ->
+        source.sourceKey to source.prefs.mapTo(mutableSetOf()) { it.key }
+    }
+    return copy(
+        backupPreferences = backupPreferences.filterNot { it.key in localKeys },
+        backupSourcePreferences = backupSourcePreferences
+            .map { source ->
+                val keys = localSourceKeys[source.sourceKey].orEmpty()
+                source.copy(prefs = source.prefs.filterNot { it.key in keys })
+            }
+            .filter { it.prefs.isNotEmpty() },
+    ).withoutItems(local.removableItems().filterNotTo(mutableSetOf()) { it.startsWith(CATEGORY) })
+}
+
 /** Everything besides the library that [settings] selects and [local] doesn't have in the same way. */
 internal fun Backup.itemsMissingIn(local: Backup, settings: SyncSettings): Set<Any> {
     fun Backup.items(): Set<Any> = buildSet {

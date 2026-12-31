@@ -222,6 +222,9 @@ class BackupRestorer(
         preferenceRestorer.restoreApp(
             preferences,
             categories,
+            // KMK -->
+            onlyMissing = isSync,
+            // KMK <--
         )
 
         restoreProgress += 1
@@ -240,7 +243,7 @@ class BackupRestorer(
 
     private fun CoroutineScope.restoreSourcePreferences(preferences: List<BackupSourcePreferences>) = launch {
         ensureActive()
-        preferenceRestorer.restoreSource(preferences)
+        preferenceRestorer.restoreSource(preferences, /* KMK --> */ onlyMissing = isSync /* KMK <-- */)
 
         restoreProgress += 1
         with(notifier) {
