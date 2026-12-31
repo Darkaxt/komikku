@@ -10,7 +10,14 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.store.DelayedTrackingStore
+import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
@@ -63,5 +70,21 @@ class DelayedTrackingUpdateJob(/* KMK --> */ context: Context /* KMK <-- */, wor
 
             context.workManager.enqueueUniqueWork(TAG, ExistingWorkPolicy.REPLACE, request)
         }
+
+        // KMK -->
+        /**
+         * Sets up the job each time the user logs in, in whatever way, to a service for which something waits. While he
+         * is logged out nothing else does it, as the job takes such items for done.
+         */
+        fun setupTaskAtLogins(context: Context, trackers: List<Tracker>, queue: DelayedTrackingStore): Flow<Boolean> =
+            trackers.map { tracker ->
+                tracker.isLoggedInFlow
+                    .distinctUntilChanged()
+                    // As it is when the app starts
+                    .drop(1)
+                    .filter { isLoggedIn -> isLoggedIn && queue.getItems().any { it.trackerId == tracker.id } }
+                    .onEach { setupTask(context) }
+            }.merge()
+        // KMK <--
     }
 }
