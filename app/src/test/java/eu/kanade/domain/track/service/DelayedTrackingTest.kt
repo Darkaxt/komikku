@@ -20,7 +20,6 @@ import eu.kanade.tachiyomi.data.scores.ScoresPreferences
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
-import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.track.auto.QuietTracking
@@ -103,7 +102,7 @@ class DelayedTrackingTest {
     /** Address and chapter of all that was sent to the services whose entries have no number. */
     private val sentTo = mutableListOf<Pair<String, Double>>()
     private val servicesByAddress = listOf(KOMGA, KAVITA).associateWith { trackerId ->
-        mockk<Tracker>(moreInterfaces = arrayOf(EnhancedTracker::class)) {
+        mockk<BaseTracker>(moreInterfaces = arrayOf(EnhancedTracker::class)) {
             every { id } returns trackerId
             every { isLoggedIn } returns true
             coEvery { refresh(any()) } answers { firstArg() }
@@ -420,27 +419,29 @@ class DelayedTrackingTest {
             suspend { migrateFromOtherTitle() } to listOf(OTHER_ENTRY),
         )
         for ((wayIndex, way) in ways.withIndex()) {
-            for ((choiceIndex, chosenWay) in choices.withIndex()) withClue("way $wayIndex, choice $choiceIndex") {
-                val (choice, expected) = chosenWay
-                account[ENTRY] = 1
-                links.insert(link())
-                queue.add(DelayedTrackingItem(TITLE, MANGAUPDATES, "$ENTRY", 12.0))
-                var chosen: Job? = null
-                whileListIsRead = {
-                    // Runs at once until it has to wait
-                    if (chosen == null) chosen = launch(start = CoroutineStart.UNDISPATCHED) { choice() }
+            for ((choiceIndex, chosenWay) in choices.withIndex()) {
+                withClue("way $wayIndex, choice $choiceIndex") {
+                    val (choice, expected) = chosenWay
+                    account[ENTRY] = 1
+                    links.insert(link())
+                    queue.add(DelayedTrackingItem(TITLE, MANGAUPDATES, "$ENTRY", 12.0))
+                    var chosen: Job? = null
+                    whileListIsRead = {
+                        // Runs at once until it has to wait
+                        if (chosen == null) chosen = launch(start = CoroutineStart.UNDISPATCHED) { choice() }
+                    }
+
+                    way()
+                    chosen!!.join()
+
+                    entryOfTitle() shouldContainExactly expected
+                    queue.getItems().shouldBeEmpty()
+                    whileListIsRead = {}
+                    runJob() shouldBe Result.success()
+                    entryOfTitle() shouldContainExactly expected
+                    sent.map { it.first } shouldNotContain OTHER_ENTRY
+                    links.delete(TITLE, MANGAUPDATES)
                 }
-
-                way()
-                chosen!!.join()
-
-                entryOfTitle() shouldContainExactly expected
-                queue.getItems().shouldBeEmpty()
-                whileListIsRead = {}
-                runJob() shouldBe Result.success()
-                entryOfTitle() shouldContainExactly expected
-                sent.map { it.first } shouldNotContain OTHER_ENTRY
-                links.delete(TITLE, MANGAUPDATES)
             }
         }
     }
@@ -515,34 +516,36 @@ class DelayedTrackingTest {
 
     @Test
     fun `entries without a number are told apart by their address`(): Unit = runBlocking {
-        for (trackerId in listOf(KOMGA, KAVITA)) withClue(trackerId) {
-            fun linkTo(url: String) = link(trackerId = trackerId, remoteId = 0L, url = url)
-            suspend fun wait(url: String) {
-                links.insert(linkTo(url))
-                queue.add(DelayedTrackingItem(links.getTracksByMangaId(TITLE).single(), 12.0))
+        for (trackerId in listOf(KOMGA, KAVITA)) {
+            withClue(trackerId) {
+                fun linkTo(url: String) = link(trackerId = trackerId, remoteId = 0L, url = url)
+                suspend fun wait(url: String) {
+                    links.insert(linkTo(url))
+                    queue.add(DelayedTrackingItem(links.getTracksByMangaId(TITLE).single(), 12.0))
+                }
+                sentTo.clear()
+                wait(SERIES)
+                queue.getItems().single().entry shouldNotBe linkTo(OTHER_SERIES).entry
+
+                links.insert(linkTo(OTHER_SERIES))
+                runJob() shouldBe Result.success()
+                sentTo.shouldBeEmpty()
+                queue.getItems().shouldBeEmpty()
+
+                wait(SERIES)
+                runJob() shouldBe Result.success()
+                sentTo shouldContainExactly listOf(SERIES to 12.0)
+                queue.getItems().shouldBeEmpty()
+
+                // Komga's own server under another address, but maybe another server of Kavita
+                wait(SERIES)
+                links.insert(linkTo(MOVED_SERIES))
+                sentTo.clear()
+                runJob() shouldBe Result.success()
+                sentTo shouldContainExactly if (trackerId == KOMGA) listOf(MOVED_SERIES to 12.0) else emptyList()
+                queue.getItems().shouldBeEmpty()
+                links.delete(TITLE, trackerId)
             }
-            sentTo.clear()
-            wait(SERIES)
-            queue.getItems().single().entry shouldNotBe linkTo(OTHER_SERIES).entry
-
-            links.insert(linkTo(OTHER_SERIES))
-            runJob() shouldBe Result.success()
-            sentTo.shouldBeEmpty()
-            queue.getItems().shouldBeEmpty()
-
-            wait(SERIES)
-            runJob() shouldBe Result.success()
-            sentTo shouldContainExactly listOf(SERIES to 12.0)
-            queue.getItems().shouldBeEmpty()
-
-            // Komga's own server under another address, but maybe another server of Kavita
-            wait(SERIES)
-            links.insert(linkTo(MOVED_SERIES))
-            sentTo.clear()
-            runJob() shouldBe Result.success()
-            sentTo shouldContainExactly if (trackerId == KOMGA) listOf(MOVED_SERIES to 12.0) else emptyList()
-            queue.getItems().shouldBeEmpty()
-            links.delete(TITLE, trackerId)
         }
     }
 

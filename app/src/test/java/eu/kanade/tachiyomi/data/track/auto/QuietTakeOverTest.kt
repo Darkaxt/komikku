@@ -484,7 +484,7 @@ class QuietTakeOverTest {
                         coEvery { await(1L) } returns listOf(stored)
                         coEvery { awaitLink(any(), any()) } returns stored
                     },
-                    trackerManager = mockk { every { get(any()) } returns tracker },
+                    trackerManager = mockk { every { get(any<Long>()) } returns tracker },
                     insertTrack = insertTrack,
                     delayedTrackingStore = mockk(relaxed = true),
                 ).await(mockk(), mangaId = 1L, chapterNumber = chapter.toDouble(), setupJobOnFailure = false)
