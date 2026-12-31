@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
+import eu.kanade.tachiyomi.data.backup.restore.restorers.storedIndexUrl
 import eu.kanade.tachiyomi.data.sync.deletedItems
 import eu.kanade.tachiyomi.data.sync.itemsToKnow
 import eu.kanade.tachiyomi.data.sync.removedItems
@@ -124,7 +125,7 @@ abstract class SyncService(
                 remote.backupSourcePreferences,
             ),
             backupExtensionStores = (local.backupExtensionStores + remote.backupExtensionStores)
-                .distinctBy { it.indexUrl },
+                .distinctBy { it.storedIndexUrl },
             backupSavedSearches = (local.backupSavedSearches + remote.backupSavedSearches)
                 .distinctBy { it.name to it.source },
             backupFeeds = (local.backupFeeds + remote.backupFeeds).distinct(),

@@ -279,7 +279,7 @@ class BackupRestorer(
                 ensureActive()
 
                 try {
-                    extensionStoreRestorer(it)
+                    extensionStoreRestorer(it, /* KMK --> */ onlyMissing = isSync /* KMK <-- */)
                 } catch (e: Exception) {
                     errors.add(Date() to "Error adding extension store: ${it.name} : ${e.message}")
                 }
