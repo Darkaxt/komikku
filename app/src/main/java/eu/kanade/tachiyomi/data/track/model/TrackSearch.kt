@@ -32,6 +32,10 @@ class TrackSearch : Track {
 
     override var private: Boolean = false
 
+    // KMK -->
+    override var is_start_date_partial: Boolean = false
+    // KMK <--
+
     override lateinit var tracking_url: String
 
     var authors: List<String> = emptyList()

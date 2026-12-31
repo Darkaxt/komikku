@@ -41,11 +41,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.history.model.History
 import tachiyomi.domain.track.interactor.InsertTrack
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.util.Date
 
 /** The real services, asked for a title that is paused at chapter 10 in the account, or isn't in its list. */
 @RunWith(RobolectricTestRunner::class)
@@ -56,6 +58,7 @@ class QuietTakeOverTest {
     private var isListed = true
     private var whileListIsRead: () -> Unit = {}
     private val insertTrack = mockk<InsertTrack>(relaxed = true)
+    private var history = emptyList<History>()
 
     /** The bodies of all that would change something. */
     private val written = mutableListOf<String>()
@@ -136,7 +139,7 @@ class QuietTakeOverTest {
             addSingleton(TrackPreferences(TrackPreferenceStore()))
             addSingleton(networkHelper)
             addSingleton(insertTrack)
-            addSingleton(mockk<GetHistory> { coEvery { await(any()) } returns emptyList() })
+            addSingleton(mockk<GetHistory> { coEvery { await(any()) } answers { history } })
             addSingleton(
                 Json {
                     ignoreUnknownKeys = true
@@ -360,6 +363,67 @@ class QuietTakeOverTest {
                 written.single() shouldNotContain "finish_date="
             }
         }
+    }
+
+    /** All that goes out for a link by hand, with twelve chapters read here since 2 January 2023. */
+    private fun writtenByHand(service: Service): List<String> {
+        history = listOf(mockk<History> { every { readAt } returns Date(1_672_660_800_000L) })
+        val chapters = listOf(Chapter.create().copy(chapterNumber = 12.0, read = true))
+        val addTracks = AddTracks(
+            insertTrack = insertTrack,
+            syncChapterProgressWithTrack = mockk { coEvery { await(any(), any(), any()) } returns null },
+            getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns chapters },
+            trackerManager = mockk(),
+        )
+        forEach(listOf(service)) { tracker -> addTracks.bind(tracker, tracker.entry(), 1L) }
+        return written.toList()
+    }
+
+    @Test
+    fun `by hand MyAnimeList's start date gets the first day read here only when there is none`() {
+        val mal = services.single { !it.hasEntryId }
+        fun withDate(date: String) = Service(
+            create = mal.create,
+            listed = mal.listed.replace(""","start_date":"2024-01-02"""", date),
+            unlisted = mal.unlisted,
+            written = """{"is_rereading":false,"status":"reading","num_chapters_read":10,"score":8$date}""",
+        )
+        for (date in listOf("2020", "2020-05")) {
+            withClue(date) {
+                val sent = writtenByHand(withDate(""","start_date":"$date""""))
+                // The status, and then the progress
+                sent shouldHaveSize 2
+                sent.last() shouldContain "num_chapters_read=12"
+                sent.forEach { it shouldNotContain "start_date=" }
+            }
+        }
+
+        val sent = writtenByHand(withDate(""))
+        sent shouldHaveSize 3
+        sent.last() shouldContain "start_date=2023-01-02"
+    }
+
+    @Test
+    fun `by hand AniList's start date gets the first day read here only when there is none`() {
+        val aniList = services.first()
+        fun withDate(date: String) = Service(
+            create = aniList.create,
+            listed = aniList.listed.replace("""{"year":2024,"month":1,"day":2}""", date),
+            unlisted = aniList.unlisted,
+            written = aniList.written,
+        )
+        for (date in listOf("""{"year":2020}""", """{"year":2020,"month":5,"day":null}""")) {
+            withClue(date) {
+                val sent = writtenByHand(withDate(date))
+                sent shouldHaveSize 2
+                sent.last() shouldContain """"progress":12"""
+                sent.forEach { it shouldNotContain """"startedAt":""" }
+            }
+        }
+
+        val sent = writtenByHand(withDate("{}"))
+        sent shouldHaveSize 3
+        sent.last() shouldContain """"startedAt":{"year":2023,"month":1,"day":2}"""
     }
 
     @Test

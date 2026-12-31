@@ -74,8 +74,9 @@ class AddTracks(
                     // KMK <--
                 }
 
-                if (track.startDate <= 0) {
-                    // KMK -->
+                // KMK -->
+                // One without a day is the user's own too. Only [item] knows of it.
+                if (track.startDate <= 0 && !item.is_start_date_partial) {
                     firstReadDate(mangaId)?.let { startDate ->
                         // KMK <--
                         track = track.copy(

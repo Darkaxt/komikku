@@ -18,4 +18,9 @@ data class ALFuzzyDate(
     } catch (_: Exception) {
         0L
     }
+
+    // KMK -->
+    /** There is a date, but not one that [toEpochMilli] can give. */
+    fun isPartial(): Boolean = (year != null || month != null || day != null) && toEpochMilli() == 0L
+    // KMK <--
 }
