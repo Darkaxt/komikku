@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSavedSearch
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
+import eu.kanade.tachiyomi.data.backup.models.backupFeedMapper
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed
@@ -58,9 +59,11 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.Feed_saved_searchQueries
 import tachiyomi.data.MangasQueries
 import tachiyomi.data.Saved_search
 import tachiyomi.data.Saved_searchQueries
+import tachiyomi.data.SelectAllFeedWithSavedSearch
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -145,6 +148,7 @@ class SyncRemovedLinksTest {
     private inner class Device(service: SyncManager.SyncService, private val syncsSettings: Boolean = true) {
         val store = TrackPreferenceStore()
         val searches = mutableListOf<Saved_search>()
+        val feeds = mutableListOf<SelectAllFeedWithSavedSearch>()
         var restoreCount = 0
         val syncPreferences = SyncPreferences(store).apply {
             val address = server.url("/").toString().trimEnd('/')
@@ -185,7 +189,7 @@ class SyncRemovedLinksTest {
                 addSingleton(BackupRestoreStatus())
                 addSingleton(LibraryPreferences(store))
                 addSingleton<ProtoBuf>(ProtoBuf)
-                val database = databaseWith(searches)
+                val database = databaseWith(searches, feeds)
                 addSingleton(database)
                 addSingleton(handlerOf(database))
                 addSingleton(GetCustomMangaInfo(mockk { every { this@mockk.get(any()) } returns null }))
@@ -233,8 +237,11 @@ class SyncRemovedLinksTest {
     /** Thrown by a query, as only its result could be made from a real one. */
     private class Answer(val rows: () -> List<Any>) : Exception()
 
-    /** Has [title] and [searches], and nothing else. */
-    private fun databaseWith(searches: MutableList<Saved_search>): Database {
+    /** Has [title], [searches] and [feeds], and nothing else. */
+    private fun databaseWith(
+        searches: MutableList<Saved_search>,
+        feeds: MutableList<SelectAllFeedWithSavedSearch>,
+    ): Database {
         // All its other queries fail with a MockKException, which stands for a question for titles
         val titles = mockk<MangasQueries> { every { getAllMangaSourceAndUrl() } throws Answer { emptyList() } }
         val savedSearches = mockk<Saved_searchQueries>(relaxed = true) {
@@ -247,11 +254,28 @@ class SyncRemovedLinksTest {
                 QueryResult.Value(1L)
             }
         }
+        val savedFeeds = mockk<Feed_saved_searchQueries>(relaxed = true) {
+            every { selectAllFeedWithSavedSearch() } throws Answer { feeds.toList() }
+            every { selectAllFeedWithSavedSearch<Any>(any()) } throws Answer {
+                feeds.map {
+                    backupFeedMapper(it.source, it.global, it.saved_search, it.name, it.query, it.filters_json)
+                }
+            }
+            every { insert(any(), any(), any()) } answers {
+                val search = searches.find { it._id == secondArg<Long?>() }
+                feeds += feed(firstArg(), thirdArg(), search)
+                QueryResult.Value(1L)
+            }
+        }
         return mockk(relaxed = true) {
+            every { feed_saved_searchQueries } returns savedFeeds
             every { mangasQueries } returns titles
             every { saved_searchQueries } returns savedSearches
         }
     }
+
+    private fun feed(source: Long, global: Boolean, search: Saved_search?) =
+        SelectAllFeedWithSavedSearch(source, global, search?._id, search?.name, search?.query, search?.filters_json)
 
     private fun handlerOf(database: Database): DatabaseHandler = mockk(relaxed = true) {
         coEvery { await<Any>(any(), any()) } coAnswers {
@@ -439,5 +463,29 @@ class SyncRemovedLinksTest {
 
         uploads shouldBe 2
         file shouldBe ofAnotherDevice
+    }
+
+    @Test
+    fun `a global feed arrives beside the source's own feed with a saved search`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        val search = Saved_search(1L, 7L, "Own", null, null)
+        tablet.searches += search
+        tablet.feeds += feed(7L, global = false, search)
+        phone.feeds += feed(7L, global = true, null)
+        phone.sync()
+
+        tablet.sync()
+        phone.sync()
+        // Everything is here now, so nothing is added again
+        tablet.sync()
+        phone.sync()
+
+        listOf(phone, tablet).forEach { device ->
+            device.feeds.map { Triple(it.source, it.global, it.name) }.toSet() shouldBe
+                setOf(Triple(7L, false, "Own"), Triple(7L, true, null))
+            device.feeds.size shouldBe 2
+            device.restoreCount shouldBe 1
+        }
     }
 }

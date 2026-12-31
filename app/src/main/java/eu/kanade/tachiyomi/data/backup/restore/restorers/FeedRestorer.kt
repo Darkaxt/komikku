@@ -30,7 +30,11 @@ class FeedRestorer(
                 (
                     backupFeed.savedSearch == null &&
                         currentFeeds.none { currentFeed ->
-                            currentFeed.source == backupFeed.source && backupFeed.global
+                            currentFeed.source == backupFeed.source &&
+                                // KMK -->
+                                currentFeed.global == backupFeed.global &&
+                                currentFeed.saved_search == null
+                            // KMK <--
                         }
                     ) ||
                     // Filter out feed with saveSearch already existed (both global/non-global)
