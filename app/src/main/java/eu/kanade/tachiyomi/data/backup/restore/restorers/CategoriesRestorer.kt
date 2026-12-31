@@ -56,6 +56,11 @@ class CategoriesRestorer(
                         .let { id -> it.toCategory(id).copy(order = order) }
                 }
 
+            // KMK -->
+            // A sync has this setting among the app settings, if they are synced
+            if (knownItems != null) return
+            // KMK <--
+
             libraryPreferences.categorizedDisplaySettings.set(
                 (dbCategories + categories)
                     .distinctBy { it.flags }

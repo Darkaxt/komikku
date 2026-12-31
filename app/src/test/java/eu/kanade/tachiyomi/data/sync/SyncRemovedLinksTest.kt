@@ -796,6 +796,33 @@ class SyncRemovedLinksTest {
         phone.categories.map { it.name } shouldBe listOf("Old", "Kept", "New")
     }
 
+    @Test
+    fun `a sync takes the display per category from the app settings only`() = forEachService { service ->
+        for (syncsAppSettings in listOf(true, false)) {
+            for (isSetHere in listOf(true, false)) {
+                file = null
+                val phone = Device(service)
+                val tablet = Device(service)
+                listOf(phone, tablet).forEach { device ->
+                    device.changeSettings { it.copy(categories = true, appSettings = syncsAppSettings) }
+                    device.categories += listOf(category(1L, "One"), category(2L, "Two"))
+                }
+                val display = tablet.library.categorizedDisplaySettings
+                (if (isSetHere) display else phone.library.categorizedDisplaySettings).set(true)
+                phone.searches += search("New")
+                phone.sync()
+
+                tablet.sync()
+
+                withClue("app settings: $syncsAppSettings, set here: $isSetHere") {
+                    tablet.restoreCount shouldBe 1
+                    tablet.searches.map { it.name } shouldBe listOf("New")
+                    display.isSet() shouldBe (isSetHere || syncsAppSettings)
+                    display.get() shouldBe (isSetHere || syncsAppSettings)
+                }
+            }
+        }
+    }
 
     @Test
     fun `what the server refused doesn't count as removed later`() = forEachService { service ->
