@@ -14,12 +14,11 @@ import eu.kanade.tachiyomi.util.system.workManager
 import logcat.LogPriority
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
-import tachiyomi.domain.track.interactor.GetTracks
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.util.concurrent.TimeUnit
 
-class DelayedTrackingUpdateJob(private val context: Context, workerParams: WorkerParameters) :
+class DelayedTrackingUpdateJob(/* KMK --> */ context: Context /* KMK <-- */, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -27,29 +26,25 @@ class DelayedTrackingUpdateJob(private val context: Context, workerParams: Worke
             return Result.failure()
         }
 
-        val getTracks = Injekt.get<GetTracks>()
         val trackChapter = Injekt.get<TrackChapter>()
 
         val delayedTrackingStore = Injekt.get<DelayedTrackingStore>()
 
-        withIOContext {
+        // KMK -->
+        val isDone = withIOContext {
             delayedTrackingStore.getItems()
-                .mapNotNull {
-                    val track = getTracks.awaitOne(it.trackId)
-                    if (track == null) {
-                        delayedTrackingStore.remove(it.trackId)
-                    }
-                    track?.copy(lastChapterRead = it.lastChapterRead.toDouble())
-                }
-                .forEach { track ->
+                .map { item ->
                     logcat(LogPriority.DEBUG) {
-                        "Updating delayed track item: ${track.mangaId}, last chapter read: ${track.lastChapterRead}"
+                        "Updating delayed track item: ${item.mangaId}, last chapter read: ${item.lastChapterRead}"
                     }
-                    trackChapter.await(context, track.mangaId, track.lastChapterRead, setupJobOnFailure = false)
+                    trackChapter.awaitQueued(item)
                 }
+                .all { it }
         }
 
-        return if (delayedTrackingStore.getItems().isEmpty()) Result.success() else Result.retry()
+        // Not by what is left in the queue: that can wait for a login
+        return if (isDone) Result.success() else Result.retry()
+        // KMK <--
     }
 
     companion object {
