@@ -735,7 +735,66 @@ class SyncRemovedLinksTest {
         tablet.searches.map { it.name }.toSet() shouldBe setOf("Old", "New")
     }
 
+    @Test
+    fun `a feed doesn't bring back a saved search that was removed here`() = forEachService { service ->
+        for (duringSync in listOf(false, true)) {
+            file = null
+            val phone = Device(service)
+            val tablet = Device(service)
+            phone.searches += search("Old")
+            phone.sync()
+            tablet.sync()
+            phone.feeds += feed(7L, global = true, phone.searches.single())
+            phone.feeds += feed(7L, global = true, null)
+            phone.sync()
 
+            if (duringSync) afterDownload = tablet.searches::clear else tablet.searches.clear()
+            tablet.sync()
+            afterDownload = {}
+            phone.sync()
+            tablet.sync()
+
+            withClue("during the sync: $duringSync") {
+                tablet.searches.size shouldBe 0
+                tablet.feeds.map { it.name } shouldBe listOf(null)
+            }
+        }
+    }
+
+    @Test
+    fun `a category that is deleted during a sync is not created again`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        listOf(phone, tablet).forEach { device ->
+            device.changeSettings { it.copy(categories = true) }
+            device.categories += listOf(category(1L, "Old"), category(2L, "Kept"))
+        }
+        tablet.sync()
+        phone.categories += category(3L, "New")
+        phone.library.updateCategories.set(setOf("1", "2", "3"))
+        phone.library.defaultCategory.set(1)
+        phone.sync()
+        editFile { backup ->
+            val inAll = backup.backupCategories.map { it.order }
+            val title = BackupManga(source = 7L, url = "/new", title = "New", favorite = true, categories = inAll)
+            backup.copy(backupManga = backup.backupManga + title)
+        }
+
+        afterDownload = { tablet.categories.removeAll { it.name == "Old" } }
+        tablet.sync()
+        afterDownload = {}
+
+        tablet.categories.map { it.name } shouldBe listOf("Kept", "New")
+        val ids = tablet.categories.map { it.id }
+        tablet.categoriesOfNewTitle.toSet() shouldBe ids.toSet()
+        tablet.library.updateCategories.get() shouldBe ids.map { it.toString() }.toSet()
+        tablet.library.defaultCategory.isSet() shouldBe false
+
+        phone.sync()
+        tablet.sync()
+        tablet.categories.map { it.name } shouldBe listOf("Kept", "New")
+        phone.categories.map { it.name } shouldBe listOf("Old", "Kept", "New")
+    }
 
 
     @Test

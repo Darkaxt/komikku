@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.data.backup.restore.restorers
 
 import eu.kanade.tachiyomi.data.backup.models.BackupFeed
+import eu.kanade.tachiyomi.data.sync.itemKey
 import exh.EXHMigrations
 import exh.util.nullIfBlank
 import tachiyomi.data.DatabaseHandler
@@ -10,7 +11,13 @@ import uy.kohesive.injekt.api.get
 class FeedRestorer(
     private val handler: DatabaseHandler = Injekt.get(),
 ) {
-    suspend fun restoreFeeds(backupFeeds: List<BackupFeed>) {
+    suspend fun restoreFeeds(
+        backupFeeds: List<BackupFeed>,
+        // KMK -->
+        // For a sync, what was here when it began
+        knownItems: Set<String>? = null,
+        // KMK <--
+    ) {
         if (backupFeeds.isEmpty()) return
 
         handler.await(true) {
@@ -48,6 +55,13 @@ class FeedRestorer(
                                     (currentFeed.filters_json ?: "[]") == backupFeed.savedSearch.filterList
                             }
                         )
+                // KMK -->
+            }.filterNot { backupFeed ->
+                // The user deleted its saved search since the sync began, and it would be created again below
+                val search = backupFeed.savedSearch
+                search != null && knownItems != null && search.itemKey() in knownItems &&
+                    currentSavedSearches.none { it.source == search.source && it.name == search.name }
+                // KMK <--
             }.forEach { backupFeed ->
                 val savedSearchId = backupFeed.savedSearch?.let {
                     val existedSavedSearchId = currentSavedSearches.find { currentSavedSearch ->

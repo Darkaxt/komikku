@@ -62,7 +62,7 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
 
         return try {
             // KMK -->
-            val restorer = BackupRestorer(context, notifier, isSync)
+            val restorer = BackupRestorer(context, notifier, isSync, knownItems = if (isSync) knownItems() else null)
             val isComplete = restorer.restore(uri, options)
             inputData.getString(PENDING_RESTORE_KEY)?.let { restore ->
                 rememberItems(restore, restorer.items)
@@ -93,12 +93,20 @@ class BackupRestoreJob(private val context: Context, workerParams: WorkerParamet
     }
 
     // KMK -->
+    private fun knownItemsKey(restore: String?) = restore?.split(':')?.getOrNull(3)?.ifEmpty { null }
+
+    /** What this device had when the sync began, as the sync stored that before it started this restore */
+    private fun knownItems(): Set<String> {
+        val key = knownItemsKey(inputData.getString(PENDING_RESTORE_KEY)) ?: return emptySet()
+        return Injekt.get<SyncPreferences>().knownItems(key).get()
+    }
+
     /**
      * From now on, a restored item that is missing here was removed. One that couldn't be stored, like a setting of a
      * source that is not installed, never was here.
      */
     private suspend fun rememberItems(restore: String, restored: Set<String>) {
-        val knownItemsKey = restore.split(':').getOrNull(3)?.ifEmpty { null } ?: return
+        val knownItemsKey = knownItemsKey(restore) ?: return
         val syncPreferences = Injekt.get<SyncPreferences>()
         val options = syncBackupOptions(syncPreferences.getSyncSettings())
         val itemsHere = with(BackupCreator(context, isAutoBackup = false)) {
