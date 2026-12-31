@@ -170,6 +170,7 @@ abstract class BaseTracker(
     protected suspend fun startToday(track: Track) {
         if (readDates(track) && track.started_reading_date == 0L && !track.is_start_date_partial) {
             track.started_reading_date = System.currentTimeMillis()
+            track.is_start_date_new = true
         }
     }
 
@@ -177,16 +178,20 @@ abstract class BaseTracker(
     protected suspend fun finishToday(track: Track) {
         if (readDates(track) && track.finished_reading_date == 0L && !track.is_finish_date_partial) {
             track.finished_reading_date = System.currentTimeMillis()
+            track.is_finish_date_new = true
         }
     }
 
     /**
      * Takes over the dates of the account: the ones here can be older, and don't tell a date without a day from none.
+     * Asks for them only when [track] is not what the account just said, as a second answer can be about newer progress
+     * than the one that is about to be sent.
      *
      * @return false when they can't be read
      */
     private suspend fun readDates(track: Track): Boolean {
         if (!supportsReadingDates) return false
+        if (track.is_just_read) return true
         val account = try {
             // A copy, as all of it is changed
             refresh(track.toDomainTrack(idRequired = false)!!.toDbTrack())

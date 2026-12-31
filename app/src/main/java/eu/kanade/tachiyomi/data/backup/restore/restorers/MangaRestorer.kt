@@ -91,9 +91,23 @@ class MangaRestorer(
         backupCategories: List<BackupCategory>,
     ) {
         // KMK -->
-        // Before the transaction, as a link can be in use until its service answers. A title that isn't here yet has
-        // none, and gets its links together with the rest.
-        val isNew = findExistingManga(backupManga)?.also { restoreTracking(it, backupManga.tracking) } == null
+        // A link can be in use until its service answers, so wait for that before the transaction. A title that isn't
+        // here yet has none.
+        val existing = findExistingManga(backupManga)
+        if (existing == null) {
+            restoreTitle(backupManga, backupCategories)
+        } else {
+            trackLinks.changeTogether(existing.id, backupManga.tracking.map { it.syncId.toLong() }) {
+                restoreTitle(backupManga, backupCategories)
+            }
+        }
+    }
+
+    /** All of it, its links included, or nothing. */
+    private suspend fun restoreTitle(
+        backupManga: BackupManga,
+        backupCategories: List<BackupCategory>,
+    ) {
         // KMK <--
         handler.await(inTransaction = true) {
             val dbManga = findExistingManga(backupManga)
@@ -121,7 +135,7 @@ class MangaRestorer(
                 categories = backupManga.categories,
                 backupCategories = backupCategories,
                 history = backupManga.history,
-                tracks = /* KMK --> */ if (isNew) backupManga.tracking else emptyList() /* KMK <-- */,
+                tracks = backupManga.tracking,
                 excludedScanlators = backupManga.excludedScanlators,
                 // SY -->
                 mergedMangaReferences = backupManga.mergedMangaReferences,
@@ -399,11 +413,7 @@ class MangaRestorer(
     ): Manga {
         restoreCategories(manga, categories, backupCategories)
         restoreChapters(manga, chapters)
-        // KMK -->
-        tracks.mapNotNull { restoredTrack(manga, it, dbTrack = null) }
-            .takeIf { it.isNotEmpty() }
-            ?.let { insertTrack.awaitAll(it) }
-        // KMK <--
+        restoreTracking(manga, tracks)
         restoreHistory(manga, history)
         restoreExcludedScanlators(manga, excludedScanlators)
         updateManga.awaitUpdateFetchInterval(manga, now, currentFetchWindow)
@@ -501,12 +511,11 @@ class MangaRestorer(
     }
 
     // KMK -->
-    /** For a title that is here already. Never inside a transaction, as with [TrackLinks.change]. */
+    /** To be called in [TrackLinks.changeTogether] for a title that is here already. */
     internal suspend fun restoreTracking(manga: Manga, backupTracks: List<BackupTracking>) =
         backupTracks.forEach { backupTrack ->
-            trackLinks.change(manga.id, backupTrack.syncId.toLong()) { dbTrack ->
-                restoredTrack(manga, backupTrack, dbTrack)?.let { insertTrack.await(it) }
-            }
+            val dbTrack = trackLinks.find(manga.id, backupTrack.syncId.toLong())
+            restoredTrack(manga, backupTrack, dbTrack)?.let { insertTrack.await(it) }
         }
 
     /** @return null when there is nothing to write */

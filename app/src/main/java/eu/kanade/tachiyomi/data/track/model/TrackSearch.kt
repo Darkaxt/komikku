@@ -36,6 +36,12 @@ class TrackSearch : Track {
     override var is_start_date_partial: Boolean = false
 
     override var is_finish_date_partial: Boolean = false
+
+    override var is_just_read: Boolean = false
+
+    override var is_start_date_new: Boolean = false
+
+    override var is_finish_date_new: Boolean = false
     // KMK <--
 
     override lateinit var tracking_url: String

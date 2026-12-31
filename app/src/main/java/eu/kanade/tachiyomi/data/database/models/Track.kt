@@ -40,6 +40,15 @@ interface Track : Serializable {
 
     /** The same for the finish date. */
     var is_finish_date_partial: Boolean
+
+    /** All is as the account said it just now, also that it has no date. Not stored, as this gets old. */
+    var is_just_read: Boolean
+
+    /** The start date is one that the account doesn't have yet, so that the next write sends it. Not stored. */
+    var is_start_date_new: Boolean
+
+    /** The same for the finish date. */
+    var is_finish_date_new: Boolean
     // KMK <--
 
     fun copyPersonalFrom(other: Track, copyRemotePrivate: Boolean = true) {

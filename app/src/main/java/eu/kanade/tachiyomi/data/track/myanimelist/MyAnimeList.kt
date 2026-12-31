@@ -75,6 +75,11 @@ class MyAnimeList(id: Long) : BaseTracker(id, "MyAnimeList"), DeletableTracker {
     }
 
     private suspend fun add(track: Track): Track {
+        // KMK -->
+        // It is added with the same request that changes an entry
+        track.is_start_date_new = track.started_reading_date != 0L
+        track.is_finish_date_new = track.finished_reading_date != 0L
+        // KMK <--
         return api.updateItem(track)
     }
 

@@ -95,10 +95,10 @@ class KitsuApi(private val client: OkHttpClient, interceptor: KitsuInterceptor) 
     suspend fun updateLibManga(track: Track): Track {
         return withIOContext {
             // KMK -->
-            // One that is not sent stays as it is, such as a newer score
+            // One that is not sent stays as it is, such as a newer score or date
             val sendsScore = EditedByUser.SCORE.isOn()
-            val sendsStart = track.started_reading_date != 0L || EditedByUser.START_DATE.isOn()
-            val sendsFinish = track.finished_reading_date != 0L || EditedByUser.FINISH_DATE.isOn()
+            val sendsStart = track.is_start_date_new || EditedByUser.START_DATE.isOn()
+            val sendsFinish = track.is_finish_date_new || EditedByUser.FINISH_DATE.isOn()
             // KMK <--
             val data = buildJsonObject {
                 putJsonObject("data") {
