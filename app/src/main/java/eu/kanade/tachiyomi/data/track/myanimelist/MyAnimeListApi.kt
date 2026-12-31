@@ -302,13 +302,14 @@ class MyAnimeListApi(
     }
 
     private fun parseDate(isoDate: String): Long {
-        val pattern = when (isoDate.length) {
-            10 -> "yyyy-MM-dd"
-            7 -> "yyyy-MM"
-            4 -> "yyyy"
+        // KMK -->
+        return when (isoDate.length) {
+            10 -> SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(isoDate)?.time ?: 0L
+            // Only a year or month counts as unknown, or the next write would send a day that nobody chose
+            7, 4 -> 0L
             else -> throw IllegalArgumentException("Unsupported date format: \"$isoDate\"")
         }
-        return SimpleDateFormat(pattern, Locale.US).parse(isoDate)?.time ?: 0L
+        // KMK <--
     }
 
     private fun convertToIsoDate(epochTime: Long): String? {

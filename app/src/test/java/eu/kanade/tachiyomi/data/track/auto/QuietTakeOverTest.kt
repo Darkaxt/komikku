@@ -332,6 +332,37 @@ class QuietTakeOverTest {
     }
 
     @Test
+    fun `MyAnimeList's date with only a year or month is unknown here and stays as it is`() {
+        val mal = services.single { !it.hasEntryId }
+        for (date in listOf("2020", "2020-05")) {
+            val dates = """"start_date":"$date","finish_date":"$date""""
+            val withDates = Service(
+                create = mal.create,
+                listed = mal.listed.replace(""""start_date":"2024-01-02"""", dates),
+                unlisted = mal.unlisted,
+                written = """{"is_rereading":false,"status":"reading","num_chapters_read":11,"score":8,$dates}""",
+            )
+            forEach(listOf(withDates)) { tracker ->
+                val link = tracker.refresh(tracker.entry())
+                link.last_chapter_read shouldBe 10.0
+                listOf(link.started_reading_date, link.finished_reading_date) shouldBe listOf(0L, 0L)
+
+                link.last_chapter_read = 11.0
+                tracker.update(link, true)
+                written.single() shouldContain "num_chapters_read=11"
+                written.single() shouldNotContain "_date="
+                // What it answers is read in the same way
+                listOf(link.started_reading_date, link.finished_reading_date) shouldBe listOf(0L, 0L)
+
+                written.clear()
+                tracker.setRemoteStartDate(link, 1_672_660_800_000L)
+                written.single() shouldContain "start_date=2023-01-02"
+                written.single() shouldNotContain "finish_date="
+            }
+        }
+    }
+
+    @Test
     fun `a refresh never adds what the user deleted on the site`() {
         isListed = false
         forEach { tracker ->
