@@ -215,6 +215,10 @@ class Anilist(id: Long) : BaseTracker(id, "AniList"), DeletableTracker {
     override suspend fun refresh(track: Track): Track {
         val remoteTrack = api.getLibManga(track, getUsername().toInt())
         track.copyPersonalFrom(remoteTrack)
+        // KMK -->
+        // An old or restored link can be without it. A change would have to ask for it again.
+        track.library_id = remoteTrack.library_id
+        // KMK <--
         track.title = remoteTrack.title
         track.total_chapters = remoteTrack.total_chapters
         return track

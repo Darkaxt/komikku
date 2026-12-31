@@ -65,6 +65,11 @@ class MdList(id: Long) : BaseTracker(id, "MDList") {
     override fun displayScore(track: DomainTrack) = track.score.toInt().toString()
 
     override suspend fun update(track: Track, didReadChapter: Boolean): Track {
+        // KMK -->
+        // Only the status and the score go out, and a chapter changes neither. When a second answer has another status
+        // than the one just read, that is the newer one.
+        if (track.is_just_read) return track
+        // KMK <--
         return withIOContext {
             val mdex = mdex ?: throw MangaDexNotFoundException()
 
