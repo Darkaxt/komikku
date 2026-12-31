@@ -223,7 +223,7 @@ class QuietBindTest {
             val getChapters = mockk<GetChaptersByMangaId> { coEvery { await(any(), any()) } returns chapters }
             val sync = SyncChapterProgressWithTrack(mockk(), insertTrack, getChapters)
             val tracker = MangaUpdates(7L).apply { saveCredentials("1", "token") }
-            val addTracks = AddTracks(insertTrack, sync, getChapters, trackerManager = mockk())
+            val addTracks = AddTracks(insertTrack, sync, getChapters, mockk(), noTrackLinks())
             val bothRequests = listOf("POST /v1/lists/series", "POST /v1/lists/series/update")
 
             list = 404 to "{}"

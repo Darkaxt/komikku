@@ -58,6 +58,7 @@ data class ALUserManga(
     val private: Boolean,
     // KMK -->
     val isStartDatePartial: Boolean,
+    val isCompletedDatePartial: Boolean,
     // KMK <--
 ) {
     fun toTrack() = Track.create(TrackerManager.ANILIST).apply {
@@ -73,6 +74,7 @@ data class ALUserManga(
         private = this@ALUserManga.private
         // KMK -->
         is_start_date_partial = isStartDatePartial
+        is_finish_date_partial = isCompletedDatePartial
         // KMK <--
     }
 

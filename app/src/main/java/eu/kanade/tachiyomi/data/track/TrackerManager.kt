@@ -17,6 +17,10 @@ class TrackerManager {
     companion object {
         const val ANILIST = 2L
         const val KITSU = 3L
+
+        // KMK -->
+        const val KOMGA = 6L
+        // KMK <--
         const val KAVITA = 8L
 
         // SY --> Mangadex from Neko
@@ -31,7 +35,7 @@ class TrackerManager {
     val kitsu = Kitsu(KITSU)
     val shikimori = Shikimori(4L)
     val bangumi = Bangumi(5L)
-    val komga = Komga(6L)
+    val komga = Komga(/* KMK --> */ KOMGA /* KMK <-- */)
     val mangaUpdates = MangaUpdates(7L)
     val kavita = Kavita(KAVITA)
     val suwayomi = Suwayomi(9L)

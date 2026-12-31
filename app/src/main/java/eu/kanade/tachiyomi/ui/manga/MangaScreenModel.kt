@@ -60,6 +60,7 @@ import eu.kanade.tachiyomi.data.scores.ScoresRepository
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.AutoTracker
+import eu.kanade.tachiyomi.data.track.auto.TrackLinks
 import eu.kanade.tachiyomi.data.track.mdlist.MdList
 import eu.kanade.tachiyomi.source.PagePreviewSource
 import eu.kanade.tachiyomi.source.Source
@@ -206,6 +207,7 @@ class MangaScreenModel(
     private val getMergedReferencesById: GetMergedReferencesById = Injekt.get(),
     // KMK -->
     private val smartSearchMerge: SmartSearchMerge = Injekt.get(),
+    private val trackLinks: TrackLinks = Injekt.get(),
     // KMK <--
     private val updateMergedSettings: UpdateMergedSettings = Injekt.get(),
     private val networkToLocalManga: NetworkToLocalManga = Injekt.get(),
@@ -1914,7 +1916,12 @@ class MangaScreenModel(
             val track = trackerManager.mdList.createInitialTracker(state.manga, mdManga)
                 .toDomainTrack(false)
                 ?: throw IllegalStateException("Could not create initial track")
-            insertTrack.await(track)
+            // KMK -->
+            // One that was made since is the one to show
+            trackLinks.change(state.manga.id, track.trackerId) { link ->
+                if (link == null) insertTrack.await(track)
+            }
+            // KMK <--
             /* KMK -->
             return TrackItem(
                 getTracks.await(mangaId).first { it.trackerId == trackerManager.mdList.id },

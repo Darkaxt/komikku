@@ -110,12 +110,16 @@ class TrackerByIdTest {
 
     @Test
     fun `binding shows the new progress by hand and nothing when quiet`(): Unit = runBlocking {
-        val tracker = mockk<Tracker> { coEvery { bind(any(), any()) } answers { firstArg() } }
+        val tracker = mockk<Tracker> {
+            every { id } returns 7L
+            coEvery { bind(any(), any()) } answers { firstArg() }
+        }
         val addTracks = AddTracks(
             insertTrack = mockk(relaxed = true),
             syncChapterProgressWithTrack = mockk { coEvery { await(any(), any(), any()) } returns 5 },
             getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns emptyList() },
             trackerManager = mockk(),
+            trackLinks = noTrackLinks(),
         )
 
         withContext(QuietTracking()) { addTracks.bind(tracker, entry(), 1L) }

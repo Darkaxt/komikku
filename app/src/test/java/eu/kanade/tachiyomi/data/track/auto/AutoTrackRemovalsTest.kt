@@ -20,6 +20,10 @@ import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.InjektScope
+import uy.kohesive.injekt.api.addSingleton
+import uy.kohesive.injekt.registry.default.DefaultRegistrar
 
 class AutoTrackRemovalsTest {
     private val store = TrackPreferenceStore()
@@ -158,10 +162,7 @@ class AutoTrackRemovalsTest {
         removals.remove(1, 2) {}
         val restored = mutableListOf<Long>()
         val insertTrack = mockk<InsertTrack> {
-            coEvery { awaitAll(any()) } answers {
-                firstArg<List<Track>>().mapTo(restored) { it.trackerId }
-                Unit
-            }
+            coEvery { await(any()) } answers { restored += firstArg<Track>().trackerId }
         }
         suspend fun restore(isSync: Boolean) = MangaRestorer(
             isSync = isSync,
@@ -170,7 +171,6 @@ class AutoTrackRemovalsTest {
             getMangaByUrlAndSourceId = mockk(),
             getChaptersByMangaId = mockk(),
             updateManga = mockk(),
-            getTracks = mockk { coEvery { await(any<Long>()) } returns emptyList() },
             insertTrack = insertTrack,
             fetchInterval = mockk { every { getWindow(any()) } returns (0L to 0L) },
             setCustomMangaInfo = mockk(),
@@ -179,11 +179,17 @@ class AutoTrackRemovalsTest {
             autoTrackRemovals = removals,
         ).restoreTracking(titles[0], listOf(2, 3).map { BackupTracking(syncId = it, libraryId = 0, mediaId = 7) })
 
-        restore(isSync = true)
-        restored shouldBe listOf(3L)
+        val previousInjekt = Injekt
+        Injekt = InjektScope(DefaultRegistrar()).apply { addSingleton(noTrackLinks()) }
+        try {
+            restore(isSync = true)
+            restored shouldBe listOf(3L)
 
-        restored.clear()
-        restore(isSync = false)
-        restored shouldBe listOf(2L, 3L)
+            restored.clear()
+            restore(isSync = false)
+            restored shouldBe listOf(2L, 3L)
+        } finally {
+            Injekt = previousInjekt
+        }
     }
 }

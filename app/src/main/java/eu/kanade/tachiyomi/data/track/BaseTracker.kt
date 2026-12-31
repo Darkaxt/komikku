@@ -3,8 +3,10 @@ package eu.kanade.tachiyomi.data.track
 import android.app.Application
 import androidx.annotation.CallSuper
 import eu.kanade.domain.track.interactor.AddTracks
+import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.domain.track.store.DelayedTrackingStore
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.track.auto.withTrackLock
@@ -12,6 +14,7 @@ import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
@@ -38,6 +41,7 @@ abstract class BaseTracker(
 
     // KMK -->
     private val autoTrackRemovals: AutoTrackRemovals by injectLazy()
+    private val delayedTrackingStore: DelayedTrackingStore by injectLazy()
     // KMK <--
 
     override val client: OkHttpClient
@@ -116,7 +120,7 @@ abstract class BaseTracker(
         track.last_chapter_read = chapterNumber.toDouble()
         if (track.total_chapters != 0L && track.last_chapter_read.toLong() == track.total_chapters) {
             track.status = getCompletionStatus()
-            track.finished_reading_date = System.currentTimeMillis()
+            /* KMK --> */ finishToday(track) /* KMK <-- */
         }
         updateRemote(track)
         // KMK -->
@@ -161,11 +165,51 @@ abstract class BaseTracker(
         track.total_chapters > 0L && track.last_chapter_read.toLong() == track.total_chapters -> getCompletionStatus()
         else -> getReadingStatus()
     }
+
+    /** Gives today as the start date, only when the account is known to have none. */
+    protected suspend fun startToday(track: Track) {
+        if (readDates(track) && track.started_reading_date == 0L && !track.is_start_date_partial) {
+            track.started_reading_date = System.currentTimeMillis()
+        }
+    }
+
+    /** Gives today as the finish date, only when the account is known to have none. */
+    protected suspend fun finishToday(track: Track) {
+        if (readDates(track) && track.finished_reading_date == 0L && !track.is_finish_date_partial) {
+            track.finished_reading_date = System.currentTimeMillis()
+        }
+    }
+
+    /**
+     * Takes over the dates of the account: the ones here can be older, and don't tell a date without a day from none.
+     *
+     * @return false when they can't be read
+     */
+    private suspend fun readDates(track: Track): Boolean {
+        if (!supportsReadingDates) return false
+        val account = try {
+            // A copy, as all of it is changed
+            refresh(track.toDomainTrack(idRequired = false)!!.toDbTrack())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) { "Could not read the dates of the account, id=$id" }
+            return false
+        }
+        track.started_reading_date = account.started_reading_date
+        track.is_start_date_partial = account.is_start_date_partial
+        track.finished_reading_date = account.finished_reading_date
+        track.is_finish_date_partial = account.is_finish_date_partial
+        return true
+    }
     // KMK <--
 
     private suspend fun updateRemote(track: Track): Unit = withIOContext {
         try {
             update(track)
+            // KMK -->
+            if (EditedByUser.PROGRESS.isOn()) delayedTrackingStore.removeAll(track.manga_id, id)
+            // KMK <--
             track.toDomainTrack(idRequired = false)?.let {
                 insertTrack.await(it)
             }

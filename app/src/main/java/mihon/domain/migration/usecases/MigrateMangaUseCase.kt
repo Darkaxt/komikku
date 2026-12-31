@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.scores.ScoreOverridesStore
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
+import eu.kanade.tachiyomi.data.track.auto.TrackLinks
 import kotlinx.coroutines.CancellationException
 import mihon.domain.migration.models.MigrationFlag
 import mihon.domain.source.interactor.UpdateMangaFromRemote
@@ -51,6 +52,7 @@ class MigrateMangaUseCase(
     // KMK -->
     private val autoTrackRemovals: AutoTrackRemovals by injectLazy()
     private val scoreOverrides: ScoreOverridesStore by injectLazy()
+    private val trackLinks: TrackLinks by injectLazy()
     // KMK <--
     private val enhancedServices by lazy { trackerManager.trackers.filterIsInstance<EnhancedTracker>() }
 
@@ -151,23 +153,26 @@ class MigrateMangaUseCase(
             if (MigrationFlag.TRACK in flags) {
                 // SY <--
                 getTracks.await(current.id).mapNotNull { track ->
-                    val updatedTrack = track.copy(mangaId = target.id)
+                    // KMK -->
+                    trackLinks.change(target.id, track.trackerId) {
+                        // It may have changed while this waited
+                        val updatedTrack = trackLinks.find(current.id, track.trackerId)?.copy(mangaId = target.id)
+                            ?: return@change null
+                        // KMK <--
 
-                    val service = enhancedServices
-                        .firstOrNull { it.isTrackFrom(updatedTrack, current, currentSource) }
+                        val service = enhancedServices
+                            .firstOrNull { it.isTrackFrom(updatedTrack, current, currentSource) }
 
-                    if (service != null) {
-                        service.migrateTrack(updatedTrack, target, targetSource)
-                    } else {
-                        updatedTrack
+                        val migratedTrack = if (service != null) {
+                            service.migrateTrack(updatedTrack, target, targetSource)
+                        } else {
+                            updatedTrack
+                        }
+                        // KMK -->
+                        migratedTrack?.also { insertTrack.await(it) }
                     }
                 }
-                    // KMK -->
                     .also { tracks -> autoTrackRemovals.copy(current, target, tracks.map { it.trackerId }) }
-                    // KMK <--
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { insertTrack.awaitAll(it) }
-                // KMK -->
                 scoreOverrides.copy(ScoreKey(current.source, current.url), ScoreKey(target.source, target.url))
                 // KMK <--
             }

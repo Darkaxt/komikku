@@ -185,6 +185,7 @@ class MyAnimeListApi(
                             track.started_reading_date = 0L
                             track.finished_reading_date = 0L
                             track.is_start_date_partial = false
+                            track.is_finish_date_partial = false
                             parseMangaItem(it, track)
                         }
                         // KMK <--
@@ -281,7 +282,12 @@ class MyAnimeListApi(
                 is_start_date_partial = started_reading_date == 0L
                 // KMK <--
             }
-            listStatus.finishDate?.let { finished_reading_date = parseDate(it) }
+            listStatus.finishDate?.let {
+                finished_reading_date = parseDate(it)
+                // KMK -->
+                is_finish_date_partial = finished_reading_date == 0L
+                // KMK <--
+            }
         }
     }
 

@@ -42,6 +42,7 @@ data class ALUserListItem(
             private = private,
             // KMK -->
             isStartDatePartial = startedAt.isPartial(),
+            isCompletedDatePartial = completedAt.isPartial(),
             // KMK <--
         )
     }

@@ -35,8 +35,11 @@ interface Track : Serializable {
     var private: Boolean
 
     // KMK -->
-    /** The account has a start date without a day, which counts as unknown here. Not stored: only for linking a title. */
+    /** The account has a start date without a day, which is 0 here as if there was none. Not stored. */
     var is_start_date_partial: Boolean
+
+    /** The same for the finish date. */
+    var is_finish_date_partial: Boolean
     // KMK <--
 
     fun copyPersonalFrom(other: Track, copyRemotePrivate: Boolean = true) {
@@ -46,6 +49,7 @@ interface Track : Serializable {
         started_reading_date = other.started_reading_date
         // KMK -->
         is_start_date_partial = other.is_start_date_partial
+        is_finish_date_partial = other.is_finish_date_partial
         // KMK <--
         finished_reading_date = other.finished_reading_date
         if (copyRemotePrivate) private = other.private

@@ -34,5 +34,7 @@ class TrackImpl : Track {
 
     // KMK -->
     override var is_start_date_partial: Boolean = false
+
+    override var is_finish_date_partial: Boolean = false
     // KMK <--
 }

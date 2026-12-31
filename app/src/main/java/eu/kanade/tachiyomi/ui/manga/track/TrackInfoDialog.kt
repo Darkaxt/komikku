@@ -44,7 +44,6 @@ import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.domain.track.interactor.RefreshTracks
-import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.track.TrackChapterSelector
@@ -59,6 +58,7 @@ import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
+import eu.kanade.tachiyomi.data.track.auto.TrackLinks
 import eu.kanade.tachiyomi.data.track.auto.registerAsItIs
 import eu.kanade.tachiyomi.data.track.auto.withTrackLock
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
@@ -386,7 +386,11 @@ data class TrackInfoDialogHomeScreen(
 
         fun togglePrivate(item: TrackItem) {
             screenModelScope.launchNonCancellable {
-                item.tracker.setRemotePrivate(item.track!!.toDbTrack(), !item.track.private)
+                // KMK -->
+                Injekt.get<TrackLinks>().edit(item.track!!) {
+                    item.tracker.setRemotePrivate(it, !item.track.private)
+                }
+                // KMK <--
             }
         }
 
@@ -461,7 +465,9 @@ private data class TrackStatusSelectorScreen(
 
         fun setStatus() {
             screenModelScope.launchNonCancellable {
-                tracker.setRemoteStatus(track.toDbTrack(), state.value.selection)
+                // KMK -->
+                Injekt.get<TrackLinks>().edit(track) { tracker.setRemoteStatus(it, state.value.selection) }
+                // KMK <--
             }
         }
 
@@ -520,7 +526,9 @@ private data class TrackChapterSelectorScreen(
 
         fun setChapter() {
             screenModelScope.launchNonCancellable {
-                tracker.setRemoteLastChapterRead(track.toDbTrack(), state.value.selection)
+                // KMK -->
+                Injekt.get<TrackLinks>().correctProgress(track, tracker, state.value.selection)
+                // KMK <--
             }
         }
 
@@ -574,7 +582,9 @@ private data class TrackScoreSelectorScreen(
 
         fun setScore() {
             screenModelScope.launchNonCancellable {
-                tracker.setRemoteScore(track.toDbTrack(), state.value.selection)
+                // KMK -->
+                Injekt.get<TrackLinks>().edit(track) { tracker.setRemoteScore(it, state.value.selection) }
+                // KMK <--
             }
         }
 
@@ -691,11 +701,17 @@ private data class TrackDateSelectorScreen(
             // Convert to local time
             val localMillis = millis.convertEpochMillisZone(ZoneOffset.UTC, ZoneOffset.systemDefault())
             screenModelScope.launchNonCancellable {
-                if (start) {
-                    tracker.setRemoteStartDate(track.toDbTrack(), localMillis)
-                } else {
-                    tracker.setRemoteFinishDate(track.toDbTrack(), localMillis)
+                // KMK -->
+                Injekt.get<TrackLinks>().edit(track) {
+                    // KMK <--
+                    if (start) {
+                        tracker.setRemoteStartDate(it, localMillis)
+                    } else {
+                        tracker.setRemoteFinishDate(it, localMillis)
+                    }
+                    // KMK -->
                 }
+                // KMK <--
             }
         }
 
@@ -780,11 +796,17 @@ private data class TrackDateRemoverScreen(
 
         fun removeDate() {
             screenModelScope.launchNonCancellable {
-                if (start) {
-                    tracker.setRemoteStartDate(track.toDbTrack(), 0)
-                } else {
-                    tracker.setRemoteFinishDate(track.toDbTrack(), 0)
+                // KMK -->
+                Injekt.get<TrackLinks>().edit(track) {
+                    // KMK <--
+                    if (start) {
+                        tracker.setRemoteStartDate(it, 0)
+                    } else {
+                        tracker.setRemoteFinishDate(it, 0)
+                    }
+                    // KMK -->
                 }
+                // KMK <--
             }
         }
     }
@@ -968,6 +990,7 @@ private data class TrackerRemoveScreen(
         private val deleteTrack: DeleteTrack = Injekt.get(),
         // KMK -->
         private val autoTrackRemovals: AutoTrackRemovals = Injekt.get(),
+        private val trackLinks: TrackLinks = Injekt.get(),
         // KMK <--
     ) : ScreenModel {
 
@@ -990,7 +1013,9 @@ private data class TrackerRemoveScreen(
         fun unregisterTracking(serviceId: Long) {
             screenModelScope.launchNonCancellable {
                 // KMK -->
-                autoTrackRemovals.remove(mangaId, serviceId) { deleteTrack.await(mangaId, serviceId) }
+                autoTrackRemovals.remove(mangaId, serviceId) {
+                    trackLinks.changeLocked(mangaId, serviceId) { deleteTrack.await(mangaId, serviceId) }
+                }
                 // KMK <--
             }
         }
