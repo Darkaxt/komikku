@@ -159,7 +159,9 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
             |
             """.trimMargin()
             // KMK -->
-            // One that is not sent stays as it is. The account may have a date that is unknown here, such as only a year.
+            // One that is not sent stays as it is. The account may have a date that is unknown here, such as only a
+            // year, or a newer score.
+            val sendsScore = EditedByUser.SCORE.isOn()
             val sendsStart = track.started_reading_date != 0L || EditedByUser.START_DATE.isOn()
             val sendsFinish = track.finished_reading_date != 0L || EditedByUser.FINISH_DATE.isOn()
             // KMK <--
@@ -169,8 +171,8 @@ class AnilistApi(val client: OkHttpClient, interceptor: AnilistInterceptor) {
                     put("listId", track.library_id)
                     put("progress", track.last_chapter_read.toInt())
                     put("status", track.toApiStatus())
-                    put("score", track.score.toInt())
                     // KMK -->
+                    if (sendsScore) put("score", track.score.toInt())
                     if (sendsStart) put("startedAt", createDate(track.started_reading_date))
                     if (sendsFinish) put("completedAt", createDate(track.finished_reading_date))
                     // KMK <--

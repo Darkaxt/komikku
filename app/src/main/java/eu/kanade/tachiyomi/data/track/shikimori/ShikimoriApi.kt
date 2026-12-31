@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.ui.util.fastAny
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.data.database.models.Track
+import eu.kanade.tachiyomi.data.track.EditedByUser
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.shikimori.dto.SMAddMangaResponse
@@ -42,13 +43,19 @@ class ShikimoriApi(
     suspend fun addLibManga(track: Track, userId: String): Track {
         return withIOContext {
             with(json) {
+                // KMK -->
+                // One that is not sent stays as it is, such as a newer score. A new entry has none.
+                val sendsScore = EditedByUser.SCORE.isOn()
+                // KMK <--
                 val payload = buildJsonObject {
                     putJsonObject("user_rate") {
                         put("user_id", userId)
                         put("target_id", track.remote_id)
                         put("target_type", "Manga")
                         put("chapters", track.last_chapter_read.toInt())
-                        put("score", track.score.toInt())
+                        // KMK -->
+                        if (sendsScore) put("score", track.score.toInt())
+                        // KMK <--
                         put("status", track.toShikimoriStatus())
                     }
                 }
