@@ -23,6 +23,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
@@ -54,7 +55,9 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
     }
 
     // KMK -->
-    override val knownItems = syncPreferences.googleDriveKnownItems
+    /** Of the file that was synced, which is only known then: another account has another one */
+    override lateinit var knownItems: Preference<Set<String>>
+        private set
 
     private val googleDriveService by lazy { GoogleDriveService(context) }
 
@@ -65,12 +68,13 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
 
     internal fun sync(syncFile: GoogleDriveSyncFile, syncData: SyncData, checkActive: () -> Unit = {}): Backup? {
         val remoteFile = syncFile.list().firstOrNull()
-        val settings = syncPreferences.getSyncSettings()
+        val settings = syncData.settingsOrCurrent()
         val syncsChapters = settings.libraryEntries && settings.chapters
         val newData = if (remoteFile == null) {
             syncData
         } else {
             val remoteData = syncFile.read(remoteFile)
+            knownItems = syncPreferences.googleDriveKnownItemsOf(remoteFile.id)
             val hasChapters = syncPreferences.googleDriveHasChapters
             mergeSyncData(
                 syncData,
@@ -85,8 +89,11 @@ class GoogleDriveSyncService(context: Context, json: Json, syncPreferences: Sync
         }
         // The requests don't notice when the job is stopped
         checkActive()
-        syncFile.write(newData, remoteFile)
-        if (remoteFile == null) syncPreferences.googleDriveHasChapters.set(syncsChapters)
+        val fileId = syncFile.write(newData, remoteFile)
+        if (remoteFile == null) {
+            knownItems = syncPreferences.googleDriveKnownItemsOf(fileId)
+            syncPreferences.googleDriveHasChapters.set(syncsChapters)
+        }
         rememberItems(syncData)
         return newData.backup
     }

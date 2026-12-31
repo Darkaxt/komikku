@@ -46,6 +46,8 @@ class BackupRestorer(
     // SY <--
     // KMK -->
     private val feedRestorer: FeedRestorer = FeedRestorer(),
+    /** For a sync, what this device had when it began. Whatever of it is missing now was removed since. */
+    private val knownItems: Set<String>? = null,
     // KMK <--
 ) {
 
@@ -155,7 +157,7 @@ class BackupRestorer(
     context(scope: CoroutineScope)
     private /* KMK --> */suspend /* KMK <-- */ fun restoreCategories(backupCategories: List<BackupCategory>) {
         scope.ensureActive()
-        categoriesRestorer(backupCategories)
+        categoriesRestorer(backupCategories, /* KMK --> */ knownItems /* KMK <-- */)
 
         restoreProgress += 1
         with(notifier) {
@@ -181,7 +183,7 @@ class BackupRestorer(
         ensureActive()
         savedSearchRestorer.restoreSavedSearches(backupSavedSearches)
         // KMK -->
-        feedRestorer.restoreFeeds(backupFeeds)
+        feedRestorer.restoreFeeds(backupFeeds, knownItems)
         // KMK <--
 
         restoreProgress += 1

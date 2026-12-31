@@ -44,18 +44,32 @@ class SyncPreferences(
         "",
     )
 
-    /** What this device had besides the library when it last synced */
-    val googleDriveKnownItems: Preference<Set<String>> = knownItems(
+    /** What this device had besides the library when it last synced, from when all files shared one list */
+    private val googleDriveKnownItems: Preference<Set<String>> = knownItems(
         Preference.appStateKey("google_drive_known_items"),
     )
 
-    /** The same for the file at [address]. Each file has its own, as another one never had these items. */
+    /** What it had when it last synced with this file. Each file has its own, as another one never had these items. */
+    fun googleDriveKnownItemsOf(fileId: String): Preference<Set<String>> {
+        val knownItems = knownItems(Preference.appStateKey("google_drive_known_items_$fileId"))
+        if (googleDriveKnownItems.isSet()) {
+            knownItems.set(knownItems.get() + googleDriveKnownItems.get())
+            googleDriveKnownItems.delete()
+        }
+        return knownItems
+    }
+
+    /** The same for the file at [address] */
     fun knownItemsAt(vararg address: String): Preference<Set<String>> = knownItems(
         // Hashed, as a key to the server can be part of it
         Preference.appStateKey("sync_known_items_" + Hash.sha256(address.joinToString("\n"))),
     )
 
     fun knownItems(key: String): Preference<Set<String>> = preferenceStore.getStringSet(key, emptySet())
+
+    /** What this device removed from the file that [knownItemsKey] stands for, until the user adds it here again */
+    fun deletedItems(knownItemsKey: String): Preference<Set<String>> =
+        preferenceStore.getStringSet(knownItemsKey + "_removed", emptySet())
 
     /** Whether this device has all chapters of the file it wrote last. Only then is one that it lacks removed. */
     val googleDriveHasChapters: Preference<Boolean> = preferenceStore.getBoolean(
