@@ -155,7 +155,7 @@ class SyncRemovedLinksTest {
         val store = TrackPreferenceStore()
         val searches = mutableListOf<Saved_search>()
         val feeds = mutableListOf<SelectAllFeedWithSavedSearch>()
-        var sources = emptyList<Source>()
+        var installedSources = emptyList<Source>()
         var restoreCount = 0
         val syncPreferences = SyncPreferences(store).apply {
             val address = server.url("/").toString().trimEnd('/')
@@ -203,7 +203,7 @@ class SyncRemovedLinksTest {
                 addSingleton(
                     mockk<SourceManager>(relaxed = true) {
                         every { this@mockk.get(any()) } returns null
-                        every { getAll() } returns sources
+                        every { getAll() } returns installedSources
                     },
                 )
                 addSingleton(mockk<FetchInterval> { every { getWindow(any()) } returns (0L to 0L) })
@@ -509,7 +509,7 @@ class SyncRemovedLinksTest {
         sourceSettings.edit().clear().putString("quality", "low").commit()
         val phone = Device(service)
         val tablet = Device(service)
-        tablet.sources = listOf(mockk<ConfigurableSource> { every { id } returns 7L })
+        tablet.installedSources = listOf(mockk<ConfigurableSource> { every { id } returns 7L })
         tablet.searches += Saved_search(1L, 7L, "Removed", null, null)
         tablet.sync()
         phone.addOwnThings()
