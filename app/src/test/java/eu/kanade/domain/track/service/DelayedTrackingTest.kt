@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.core.content.edit
 import androidx.work.ListenableWorker.Result
+import app.cash.sqldelight.ExecutableQuery
+import app.cash.sqldelight.Query
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.track.interactor.RefreshTracks
 import eu.kanade.domain.track.interactor.SyncChapterProgressWithTrack
@@ -35,6 +37,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -268,7 +271,8 @@ class DelayedTrackingTest {
 
     private fun linked() = links.rows.values.map { it.remoteId to it.lastChapterRead }
 
-    private suspend fun entryOfTitle() = links.getTracksByMangaId(TITLE).map { it.remoteId }
+    private suspend fun entryOfTitle() =
+        links.getTracksByMangaId(TITLE).filter { it.trackerId == MANGAUPDATES }.map { it.remoteId }
 
     private suspend fun unlink() = removals.remove(TITLE, MANGAUPDATES) {
         trackLinks.changeLocked(TITLE, MANGAUPDATES) { links.delete(TITLE, MANGAUPDATES) }
@@ -284,19 +288,77 @@ class DelayedTrackingTest {
         withContext(QuietTracking()) { addTracks.bind(service, item, TITLE) }
     }
 
-    private fun restorer(handler: DatabaseHandler = mockk()) = MangaRestorer(
+    /** Runs the transaction of a title, and takes back its links when it fails. Nothing else is stored. */
+    private inner class Transactions(
+        private val onStart: suspend () -> Unit,
+    ) : DatabaseHandler by mockk<DatabaseHandler>() {
+        private var isRunning = false
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <T> await(inTransaction: Boolean, block: suspend Database.() -> T): T {
+            if (isRunning) return Unit as T
+            onStart()
+            val before = links.rows.toMap()
+            isRunning = true
+            return try {
+                block(mockk())
+            } catch (e: Throwable) {
+                links.rows.clear()
+                links.rows.putAll(before)
+                throw e
+            } finally {
+                isRunning = false
+            }
+        }
+
+        override suspend fun <T : Any> awaitList(
+            inTransaction: Boolean,
+            block: suspend Database.() -> Query<T>,
+        ): List<T> = emptyList()
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <T : Any> awaitOneExecutable(
+            inTransaction: Boolean,
+            block: suspend Database.() -> ExecutableQuery<T>,
+        ): T = TITLE as T
+    }
+
+    /** Restores the title with links to [OTHER_ENTRY] and to Shikimori. It fails after its links, when it [fails]. */
+    private suspend fun restore(
+        isKnown: Boolean = true,
+        fails: Boolean = false,
+        onTransaction: suspend () -> Unit = {},
+    ) = MangaRestorer(
         isSync = false,
-        handler = handler,
-        getCategories = mockk(),
-        getMangaByUrlAndSourceId = mockk { coEvery { await(any(), any()) } returns ScoresTestBed.manga(TITLE) },
-        getChaptersByMangaId = mockk(),
-        updateManga = mockk(),
+        handler = Transactions(onTransaction),
+        getCategories = mockk { coEvery { await() } returns emptyList() },
+        getMangaByUrlAndSourceId = mockk {
+            coEvery { await(any(), any()) } returns ScoresTestBed.manga(TITLE).takeIf { isKnown }
+        },
+        getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns emptyList() },
+        updateManga = mockk {
+            coEvery { awaitUpdateFetchInterval(any(), any(), any()) } answers {
+                check(!fails) { "The title can't be written" }
+                true
+            }
+        },
         insertTrack = InsertTrack(links),
         fetchInterval = mockk { every { getWindow(any()) } returns (0L to 0L) },
         setCustomMangaInfo = mockk(),
         insertFlatMetadata = mockk(),
         getFlatMetadataById = mockk(),
         autoTrackRemovals = removals,
+    ).restore(
+        BackupManga(
+            source = 1L,
+            url = "/title/$TITLE",
+            favorite = false,
+            tracking = listOf(
+                BackupTracking(MANGAUPDATES.toInt(), libraryId = 0L, mediaId = OTHER_ENTRY),
+                BackupTracking(SHIKIMORI.toInt(), libraryId = 0L, mediaId = 8L),
+            ),
+        ),
+        emptyList(),
     )
 
     private suspend fun migrateFromOtherTitle() {
@@ -411,11 +473,10 @@ class DelayedTrackingTest {
             { runJob() shouldBe Result.success() },
             { refreshTracks.await(TITLE, enhancedTrackersOnly = false).shouldBeEmpty() },
         )
-        val restored = listOf(BackupTracking(syncId = MANGAUPDATES.toInt(), libraryId = 0L, mediaId = OTHER_ENTRY))
         val choices = listOf<Pair<suspend () -> Unit, List<Long>>>(
             suspend { unlink() } to emptyList<Long>(),
             suspend { linkTo(OTHER_ENTRY) } to listOf(OTHER_ENTRY),
-            suspend { restorer().restoreTracking(ScoresTestBed.manga(TITLE), restored) } to listOf(OTHER_ENTRY),
+            suspend { restore() } to listOf(OTHER_ENTRY),
             suspend { migrateFromOtherTitle() } to listOf(OTHER_ENTRY),
         )
         for ((wayIndex, way) in ways.withIndex()) {
@@ -441,6 +502,7 @@ class DelayedTrackingTest {
                     entryOfTitle() shouldContainExactly expected
                     sent.map { it.first } shouldNotContain OTHER_ENTRY
                     links.delete(TITLE, MANGAUPDATES)
+                    links.delete(TITLE, SHIKIMORI)
                 }
             }
         }
@@ -599,28 +661,71 @@ class DelayedTrackingTest {
     fun `a restore waits for a link in use before its transaction, not inside it`(): Unit = runBlocking {
         links.insert(link())
         val linkedAtTransaction = mutableListOf<List<Long>>()
-        val handler = object : DatabaseHandler by mockk<DatabaseHandler>() {
-            override suspend fun <T> await(inTransaction: Boolean, block: suspend Database.() -> T): T {
-                linkedAtTransaction += entryOfTitle()
-                error("The rest is not restored here")
+        for (used in listOf(MANGAUPDATES, SHIKIMORI)) {
+            linkedAtTransaction.clear()
+            links.insert(link())
+            lateinit var restoring: Job
+            withTrackLock(TITLE, used) {
+                restoring = launch(start = CoroutineStart.UNDISPATCHED) {
+                    restore(onTransaction = { linkedAtTransaction += entryOfTitle() })
+                }
+                linkedAtTransaction.shouldBeEmpty()
+                entryOfTitle() shouldBe listOf(ENTRY)
             }
-        }
-        val backup = BackupManga(
-            source = 1L,
-            url = "/title/$TITLE",
-            tracking = listOf(BackupTracking(MANGAUPDATES.toInt(), libraryId = 0L, mediaId = OTHER_ENTRY)),
-        )
-        lateinit var restore: Job
-        withTrackLock(TITLE, MANGAUPDATES) {
-            restore = launch(start = CoroutineStart.UNDISPATCHED) {
-                shouldThrow<IllegalStateException> { restorer(handler).restore(backup, emptyList()) }
-            }
-            linkedAtTransaction.shouldBeEmpty()
-            entryOfTitle() shouldBe listOf(ENTRY)
-        }
-        restore.join()
+            restoring.join()
 
-        linkedAtTransaction shouldBe listOf(listOf(OTHER_ENTRY))
+            linkedAtTransaction shouldBe listOf(listOf(ENTRY))
+            entryOfTitle() shouldBe listOf(OTHER_ENTRY)
+        }
+    }
+
+    @Test
+    fun `a title that is restored takes its links along and drops what waited for the ones before`(): Unit =
+        runBlocking {
+            links.insert(link())
+            readOffline(12.0)
+            // Nothing is changed before the transaction
+            restore(onTransaction = { queue.getItems().size shouldBe 1 })
+
+            links.rows.values.map { it.trackerId to it.remoteId } shouldContainExactlyInAnyOrder
+                listOf(MANGAUPDATES to OTHER_ENTRY, SHIKIMORI to 8L)
+            queue.getItems().shouldBeEmpty()
+            runJob() shouldBe Result.success()
+            sent.shouldBeEmpty()
+        }
+
+    @Test
+    fun `a title that can't be restored keeps its link and what waits for it`(): Unit = runBlocking {
+        links.insert(link())
+        readOffline(12.0)
+        shouldThrow<IllegalStateException> { restore(fails = true) }
+
+        linked() shouldContainExactly listOf(ENTRY to 1.0)
+        queue.getItems().map { it.lastChapterRead } shouldBe listOf(12.0)
+
+        // Also while the job sends it
+        var restoring: Job? = null
+        whileListIsRead = {
+            if (restoring == null) {
+                restoring = launch(start = CoroutineStart.UNDISPATCHED) {
+                    shouldThrow<IllegalStateException> { restore(fails = true) }
+                }
+            }
+        }
+        runJob() shouldBe Result.success()
+        restoring!!.join()
+        sent shouldContainExactly listOf(ENTRY to 12)
+        linked() shouldContainExactly listOf(ENTRY to 12.0)
+        queue.getItems().shouldBeEmpty()
+    }
+
+    @Test
+    fun `a new title gets its links in its transaction or not at all`(): Unit = runBlocking {
+        shouldThrow<IllegalStateException> { restore(isKnown = false, fails = true) }
+        links.rows.values.shouldBeEmpty()
+
+        restore(isKnown = false)
+        entryOfTitle() shouldBe listOf(OTHER_ENTRY)
     }
 
     @Test

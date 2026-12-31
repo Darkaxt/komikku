@@ -36,6 +36,22 @@ class TrackLinks(
         }
     }
 
+    /**
+     * For a database transaction that also writes links, those to [trackerIds]: [change] starts it when nothing else
+     * works on them any more. When it fails, so that all links are as before, what waits for them stays too.
+     */
+    suspend fun <T> changeTogether(mangaId: Long, trackerIds: Collection<Long>, change: suspend () -> T): T =
+        withTrackLocks(mangaId, trackerIds) {
+            val before = trackerIds.associateWith { find(mangaId, it)?.entry }
+            val result = change()
+            before.forEach { (trackerId, entry) ->
+                if (entry == null || find(mangaId, trackerId)?.entry != entry) {
+                    delayedTrackingStore.removeAll(mangaId, trackerId)
+                }
+            }
+            result
+        }
+
     /** For what the user changes by hand in [link]: [change] gets its newest state, and isn't called when it is gone. */
     suspend fun edit(link: Track, change: suspend (DbTrack) -> Unit): Unit =
         withTrackLock(link.mangaId, link.trackerId) {
