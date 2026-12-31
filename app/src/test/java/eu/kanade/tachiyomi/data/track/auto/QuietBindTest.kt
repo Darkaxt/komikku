@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.interactor.GetHistory
+import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
 import uy.kohesive.injekt.Injekt
@@ -101,6 +102,11 @@ class QuietBindTest {
         tracking_url = ""
     }
 
+    private fun linked(link: Track) = mockk<GetTracks> {
+        coEvery { await(1L) } returns listOf(link)
+        coEvery { awaitLink(1L, 7L) } returns link
+    }
+
     private suspend fun bindQuietly() = withContext(QuietTracking()) { MangaUpdates(7L).bind(entry(), false) }
 
     private suspend fun bindByHand() = withContext(EmptyCoroutineContext) { MangaUpdates(7L).bind(entry(), false) }
@@ -141,7 +147,7 @@ class QuietBindTest {
         rating = 404 to "{}"
         val link = added.toDomainTrack(idRequired = false)!!.copy(id = 1L, mangaId = 1L)
         TrackChapter(
-            getTracks = mockk { coEvery { await(1L) } returns listOf(link) },
+            getTracks = linked(link),
             trackerManager = mockk { every { get(7L) } returns tracker },
             insertTrack = mockk(relaxed = true),
             delayedTrackingStore = mockk(relaxed = true),
@@ -240,7 +246,7 @@ class QuietBindTest {
             rating = 404 to "{}"
             val link = stored.single().copy(id = 9L)
             RefreshTracks(
-                getTracks = mockk { coEvery { await(1L) } returns listOf(link) },
+                getTracks = linked(link),
                 trackerManager = mockk { every { get(7L) } returns tracker },
                 insertTrack = insertTrack,
                 syncChapterProgressWithTrack = sync,

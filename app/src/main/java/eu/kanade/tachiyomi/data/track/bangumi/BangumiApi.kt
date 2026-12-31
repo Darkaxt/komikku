@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.data.track.bangumi
 import android.net.Uri
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.data.database.models.Track
+import eu.kanade.tachiyomi.data.track.EditedByUser
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMCollectionResponse
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMOAuth
 import eu.kanade.tachiyomi.data.track.bangumi.dto.BGMSearchResult
@@ -63,9 +64,15 @@ class BangumiApi(
     suspend fun updateLibManga(track: Track): Track {
         return withIOContext {
             val url = "$API_URL/v0/users/-/collections/${track.remote_id}"
+            // KMK -->
+            // One that is not sent stays as it is, such as a newer score
+            val sendsScore = EditedByUser.SCORE.isOn()
+            // KMK <--
             val body = buildJsonObject {
                 put("type", track.toApiStatus())
-                put("rate", track.score.toInt().coerceIn(0, 10))
+                // KMK -->
+                if (sendsScore) put("rate", track.score.toInt().coerceIn(0, 10))
+                // KMK <--
                 put("ep_status", track.last_chapter_read.toInt())
                 put("private", track.private)
             }

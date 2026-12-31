@@ -5,6 +5,7 @@ import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
+import eu.kanade.tachiyomi.data.track.EditedByUser
 import eu.kanade.tachiyomi.data.track.model.TrackMangaMetadata
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.network.interceptor.withoutByparr
@@ -80,7 +81,10 @@ class MdList(id: Long) : BaseTracker(id, "MDList") {
                 }
             }
 
-            if (remoteTrack.score != track.score) {
+            // KMK -->
+            // Another score may be the newer one of the account
+            if (EditedByUser.SCORE.isOn() && remoteTrack.score != track.score) {
+                // KMK <--
                 mdex.updateRating(track)
             }
 

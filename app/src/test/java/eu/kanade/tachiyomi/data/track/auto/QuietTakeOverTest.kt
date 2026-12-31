@@ -8,6 +8,7 @@ import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.BaseTracker
 import eu.kanade.tachiyomi.data.track.NotInListException
 import eu.kanade.tachiyomi.data.track.anilist.Anilist
+import eu.kanade.tachiyomi.data.track.bangumi.Bangumi
 import eu.kanade.tachiyomi.data.track.kitsu.Kitsu
 import eu.kanade.tachiyomi.data.track.model.TrackSearch
 import eu.kanade.tachiyomi.data.track.myanimelist.MyAnimeList
@@ -102,6 +103,12 @@ class QuietTakeOverTest {
             unlisted = "[]",
             written = """{"id":78}""",
         ),
+    )
+    private val bangumi = Service(
+        create = { Bangumi(5L) },
+        listed = """{"rate":8,"type":4,"ep_status":10,"private":true,"subject":{"volumes":0,"eps":0}}""",
+        unlisted = "",
+        written = "",
     )
     private val shikimoriManga = """{"id":5,"name":"Title","chapters":0,"image":{"preview":"/p.jpg"},"score":"9.2",""" +
         """"url":"/mangas/5","status":"ongoing","kind":"manga"}"""
@@ -281,6 +288,77 @@ class QuietTakeOverTest {
             written.clear()
             tracker.setRemoteStartDate(bound, 1_672_660_800_000L)
             written.single() shouldContain start + given
+        }
+    }
+
+    @Test
+    fun `a score goes out only when the user changes it`() {
+        // How each service gets a score, one of 9 and none
+        val names = mapOf(
+            2L to listOf(""""score":""", "90", "0"),
+            3L to listOf(""""ratingTwenty":""", "\"18\"", "null"),
+            1L to listOf("score=", "9.0", "0.0"),
+            4L to listOf(""""score":""", "9", "0"),
+            5L to listOf(""""rate":""", "9", "0"),
+        )
+        forEach(services + bangumi) { tracker ->
+            val (score, given, cleared) = names.getValue(tracker.id)
+
+            // By hand too the entry keeps its own
+            val bound = tracker.bind(tracker.entry(), true)
+            if (service.hasEntryId) bound.score shouldBe service.score
+            written.single() shouldNotContain score
+
+            // As it was before the title got its score in the account
+            fun oldCopy() = tracker.entry().apply {
+                library_id = 77L
+                status = tracker.getReadingStatus()
+            }
+            written.clear()
+            tracker.setRemoteStatus(oldCopy(), tracker.getCompletionStatus())
+            tracker.setRemoteLastChapterRead(oldCopy(), 11)
+            tracker.update(oldCopy(), true)
+            written shouldHaveSize 3
+            written.forEach { it shouldNotContain score }
+
+            written.clear()
+            tracker.setRemoteScore(oldCopy(), "9")
+            written.single() shouldContain score + given
+
+            written.clear()
+            tracker.setRemoteScore(oldCopy().apply { this.score = service.score }, "0")
+            written.single() shouldContain score + cleared
+        }
+    }
+
+    @Test
+    fun `MyAnimeList's date with only a year or month is unknown here and stays as it is`() {
+        val mal = services.single { !it.hasEntryId }
+        for (date in listOf("2020", "2020-05")) {
+            val dates = """"start_date":"$date","finish_date":"$date""""
+            val withDates = Service(
+                create = mal.create,
+                listed = mal.listed.replace(""""start_date":"2024-01-02"""", dates),
+                unlisted = mal.unlisted,
+                written = """{"is_rereading":false,"status":"reading","num_chapters_read":11,"score":8,$dates}""",
+            )
+            forEach(listOf(withDates)) { tracker ->
+                val link = tracker.refresh(tracker.entry())
+                link.last_chapter_read shouldBe 10.0
+                listOf(link.started_reading_date, link.finished_reading_date) shouldBe listOf(0L, 0L)
+
+                link.last_chapter_read = 11.0
+                tracker.update(link, true)
+                written.single() shouldContain "num_chapters_read=11"
+                written.single() shouldNotContain "_date="
+                // What it answers is read in the same way
+                listOf(link.started_reading_date, link.finished_reading_date) shouldBe listOf(0L, 0L)
+
+                written.clear()
+                tracker.setRemoteStartDate(link, 1_672_660_800_000L)
+                written.single() shouldContain "start_date=2023-01-02"
+                written.single() shouldNotContain "finish_date="
+            }
         }
     }
 

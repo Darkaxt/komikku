@@ -49,6 +49,12 @@ class GetTracks(
         }
     }
 
+    // KMK -->
+    /** Fails when the links can't be read, as null says that there is none. */
+    suspend fun awaitLink(mangaId: Long, trackerId: Long): Track? =
+        trackRepository.getTracksByMangaId(mangaId).find { it.trackerId == trackerId }
+    // KMK <--
+
     fun subscribe(mangaId: Long): Flow<List<Track>> {
         return trackRepository.getTracksByMangaIdAsFlow(mangaId)
     }

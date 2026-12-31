@@ -39,7 +39,10 @@ class RefreshTracksTest {
         }
         val sync = mockk<SyncChapterProgressWithTrack> { coEvery { await(any(), any(), any()) } returns null }
         val refreshTracks = RefreshTracks(
-            getTracks = mockk { coEvery { await(1L) } returns listOf(link) },
+            getTracks = mockk {
+                coEvery { await(1L) } returns listOf(link)
+                coEvery { awaitLink(1L, 1L) } returns link
+            },
             trackerManager = mockk { every { get(1L) } returns tracker },
             insertTrack = mockk(relaxed = true),
             syncChapterProgressWithTrack = sync,

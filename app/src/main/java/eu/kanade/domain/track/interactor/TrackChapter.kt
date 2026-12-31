@@ -5,7 +5,10 @@ import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.DelayedTrackingUpdateJob
 import eu.kanade.domain.track.store.DelayedTrackingStore
+import eu.kanade.domain.track.store.DelayedTrackingStore.DelayedTrackingItem
+import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.auto.withTrackLock
 import eu.kanade.tachiyomi.data.track.mdlist.MdList
 import exh.md.utils.FollowStatus
 import kotlinx.coroutines.async
@@ -15,6 +18,7 @@ import tachiyomi.core.common.util.lang.withNonCancellableContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
+import tachiyomi.domain.track.model.Track
 
 class TrackChapter(
     private val getTracks: GetTracks,
@@ -30,42 +34,67 @@ class TrackChapter(
      */
     suspend fun await(context: Context, mangaId: Long, chapterNumber: Double, setupJobOnFailure: Boolean = true) {
         withNonCancellableContext {
-            val tracks = getTracks.await(mangaId)
-            if (tracks.isEmpty()) return@withNonCancellableContext
-
-            tracks.mapNotNull { track ->
-                val service = trackerManager.get(track.trackerId)
-                if (
-                    service == null ||
-                    !service.isLoggedIn ||
-                    chapterNumber <= track.lastChapterRead /* SY --> */ ||
-                    (service is MdList && track.status == FollowStatus.UNFOLLOWED.long)/* SY <-- */
-                ) {
-                    return@mapNotNull null
-                }
-
-                async {
-                    runCatching {
-                        try {
-                            val updatedTrack = service.refresh(track.toDbTrack())
-                                .toDomainTrack(idRequired = true)!!
-                                .copy(lastChapterRead = chapterNumber)
-                            service.update(updatedTrack.toDbTrack(), true)
-                            insertTrack.await(updatedTrack)
-                            delayedTrackingStore.remove(track.id)
-                        } catch (e: Exception) {
-                            delayedTrackingStore.add(track.id, chapterNumber)
-                            if (setupJobOnFailure) {
-                                DelayedTrackingUpdateJob.setupTask(context)
-                            }
-                            throw e
-                        }
-                    }
-                }
-            }
+            // KMK -->
+            getTracks.await(mangaId)
+                .map { async { send(DelayedTrackingItem(it, chapterNumber), isQueued = false) } }
                 .awaitAll()
-                .mapNotNull { it.exceptionOrNull() }
+                .filterNotNull()
+                .also { if (it.isNotEmpty() && setupJobOnFailure) DelayedTrackingUpdateJob.setupTask(context) }
                 .forEach { logcat(LogPriority.WARN, it) }
+            // KMK <--
         }
     }
+
+    // KMK -->
+    /**
+     * Sends a chapter that waited, to its own link only.
+     *
+     * @return false when it has to be tried again
+     */
+    suspend fun awaitQueued(item: DelayedTrackingItem): Boolean = withNonCancellableContext {
+        val failure = send(item, isQueued = true)
+        failure?.let { logcat(LogPriority.WARN, it) }
+        failure == null
+    }
+
+    /** @return why it failed, when another try can help. It is in the queue then. */
+    private suspend fun send(item: DelayedTrackingItem, isQueued: Boolean): Throwable? =
+        withTrackLock(item.mangaId, item.trackerId) {
+            val service = trackerManager.get(item.trackerId)
+            // What waits goes on waiting until the user logs in again
+            if (service?.isLoggedIn == false) return@withTrackLock null
+            try {
+                val track = getTracks.awaitLink(item.mangaId, item.trackerId)
+                if (
+                    service == null ||
+                    track == null ||
+                    track.remoteId != item.remoteId ||
+                    (service is MdList && track.status == FollowStatus.UNFOLLOWED.long)
+                ) {
+                    delayedTrackingStore.remove(item)
+                } else if (isQueued || item.lastChapterRead > track.lastChapterRead) {
+                    // Whether one that waited is still needed, only the account can tell
+                    send(item, track, service)
+                }
+                null
+            } catch (e: Throwable) {
+                delayedTrackingStore.add(item)
+                e
+            }
+        }
+
+    private suspend fun send(item: DelayedTrackingItem, track: Track, service: Tracker) {
+        val account = service.refresh(track.toDbTrack()).toDomainTrack(idRequired = true)!!
+        val updatedTrack = if (account.lastChapterRead >= item.lastChapterRead) {
+            // Read further on another device
+            account
+        } else {
+            account.copy(lastChapterRead = item.lastChapterRead)
+                .also { service.update(it.toDbTrack(), true) }
+        }
+        insertTrack.await(updatedTrack)
+        // A later chapter may still wait
+        delayedTrackingStore.remove(item, upTo = updatedTrack.lastChapterRead)
+    }
+    // KMK <--
 }

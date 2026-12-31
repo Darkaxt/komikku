@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.NotInListException
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.auto.withTrackLock
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -15,6 +16,7 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
+import tachiyomi.domain.track.model.Track
 import tachiyomi.i18n.kmk.KMR
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -46,22 +48,18 @@ class RefreshTracks(
                 .map { (track, service) ->
                     async {
                         return@async try {
-                            val updatedTrack = service!!.refresh(track.toDbTrack()).toDomainTrack()!!
-                            insertTrack.await(updatedTrack)
                             // KMK -->
-                            if (!enhancedTrackersOnly) {
-                                syncChapterProgressWithTrack.sync(mangaId, updatedTrack, service)
-                            } else {
-                                // KMK <--
-                                syncChapterProgressWithTrack.await(mangaId, updatedTrack, service)
+                            val readUpTo = withTrackLock(mangaId, track.trackerId) {
+                                // The one from above may be removed or replaced by now
+                                getTracks.awaitLink(mangaId, track.trackerId)
+                                    ?.let { refresh(it, service!!, enhancedTrackersOnly) }
                             }
-                                // KMK -->
-                                ?.let {
-                                    val context = Injekt.get<Application>()
-                                    withUIContext {
-                                        context.toast(context.stringResource(KMR.strings.sync_progress_from_trackers_up_to_chapter, it))
-                                    }
+                            readUpTo?.let {
+                                val context = Injekt.get<Application>()
+                                withUIContext {
+                                    context.toast(context.stringResource(KMR.strings.sync_progress_from_trackers_up_to_chapter, it))
                                 }
+                            }
                             missing.remove(track.id)
                             // KMK <--
                             null
@@ -80,6 +78,17 @@ class RefreshTracks(
     }
 
     // KMK -->
+    /** @return up to which chapter the local ones were marked as read, if any */
+    private suspend fun refresh(link: Track, service: Tracker, enhancedTrackersOnly: Boolean): Int? {
+        val updatedTrack = service.refresh(link.toDbTrack()).toDomainTrack()!!
+        insertTrack.await(updatedTrack)
+        return if (enhancedTrackersOnly) {
+            syncChapterProgressWithTrack.await(link.mangaId, updatedTrack, service)
+        } else {
+            syncChapterProgressWithTrack.sync(link.mangaId, updatedTrack, service)
+        }
+    }
+
     private companion object {
         /** The links whose entry was not in the list at the last refresh. */
         val missing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
