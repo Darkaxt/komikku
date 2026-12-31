@@ -13,6 +13,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
+import tachiyomi.core.common.preference.InMemoryPreferenceStore.InMemoryPreference
 
 class SyncServiceMergeTest {
 
@@ -21,6 +22,8 @@ class SyncServiceMergeTest {
     }
 
     private val service = object : SyncService(mockk(), Json, syncPreferences) {
+        override val knownItems = InMemoryPreference("known", null, emptySet<String>())
+
         override suspend fun doSync(syncData: SyncData): Backup? = null
 
         fun merge(local: Backup, remote: Backup) = mergeSyncData(SyncData(backup = local), SyncData(backup = remote))

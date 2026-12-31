@@ -40,11 +40,17 @@ class PreferenceRestorer(
     suspend fun restoreApp(
         preferences: List<BackupPreference>,
         backupCategories: List<BackupCategory>?,
+        // KMK -->
+        onlyMissing: Boolean = false,
+        // KMK <--
     ) {
         restorePreferences(
             preferences,
             preferenceStore,
             backupCategories,
+            // KMK -->
+            onlyMissing,
+            // KMK <--
         )
 
         LibraryUpdateJob.setupTask(context)
@@ -54,10 +60,15 @@ class PreferenceRestorer(
         // KMK <--
     }
 
-    suspend fun restoreSource(preferences: List<BackupSourcePreferences>) {
+    suspend fun restoreSource(
+        preferences: List<BackupSourcePreferences>,
+        // KMK -->
+        onlyMissing: Boolean = false,
+        // KMK <--
+    ) {
         preferences.forEach {
             val sourcePrefs = AndroidPreferenceStore(context, sourcePreferences(it.sourceKey))
-            restorePreferences(it.prefs, sourcePrefs)
+            restorePreferences(it.prefs, sourcePrefs, /* KMK --> */ onlyMissing = onlyMissing /* KMK <-- */)
         }
     }
 
@@ -65,12 +76,20 @@ class PreferenceRestorer(
         toRestore: List<BackupPreference>,
         preferenceStore: PreferenceStore,
         backupCategories: List<BackupCategory>? = null,
+        // KMK -->
+        // For a sync, which keeps what is set here
+        onlyMissing: Boolean = false,
+        // KMK <--
     ) {
         val allCategories = if (backupCategories != null) getCategories.await() else emptyList()
         val categoriesByName = allCategories.associateBy { it.name }
         val backupCategoriesById = backupCategories?.associateBy { it.id.toString() }.orEmpty()
         val prefs = preferenceStore.getAll()
         toRestore.forEach { (key, value) ->
+            // KMK -->
+            // Looked up for each one, as the user may have set it since the sync began
+            if (onlyMissing && preferenceStore.getString(key).isSet()) return@forEach
+            // KMK <--
             try {
                 when (value) {
                     is IntPreferenceValue -> {

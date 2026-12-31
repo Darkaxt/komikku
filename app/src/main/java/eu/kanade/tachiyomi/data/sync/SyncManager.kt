@@ -218,7 +218,6 @@ class SyncManager(
             // KMK -->
             // The remote device may sync private settings even when this one doesn't
             backupPreferences = remoteBackup.backupPreferences.withoutPrivate(syncOptions)
-                .minus(backup.backupPreferences.toSet())
                 // The removed links were stored above, and the ETag of another device means nothing here
                 .filterNot { it.key == TrackPreferences.AUTO_LINK_REMOVED_KEY || it.key == etagKey },
             backupSourcePreferences = remoteBackup.backupSourcePreferences.map {
@@ -235,6 +234,9 @@ class SyncManager(
             backupFeeds = remoteBackup.backupFeeds,
             // KMK <--
         )
+            // KMK -->
+            .withoutItemsOf(backup)
+        // KMK <--
 
         // KMK -->
         // The other things are also restored when the library is the same. Settings that can't be restored here
@@ -268,7 +270,8 @@ class SyncManager(
         logcat(LogPriority.DEBUG) { "Got Backup Uri: $backupUri" }
         if (backupUri != null) {
             // KMK -->
-            val pendingRestore = "${Date().time}:$hasChapters:$restoreId"
+            val knownItemsKey = syncService?.knownItems?.key().orEmpty()
+            val pendingRestore = "${Date().time}:$hasChapters:$restoreId:$knownItemsKey"
             syncPreferences.pendingRestore.set(pendingRestore)
             val id = UUID.randomUUID()
             // KMK <--
