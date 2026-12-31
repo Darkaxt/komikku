@@ -88,6 +88,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.lang.reflect.Proxy
 import java.util.UUID
 
 /** The real [SyncManager] and restore of two devices with the same library, and a server that keeps one file. */
@@ -241,6 +242,13 @@ class SyncRemovedLinksTest {
         }
     }
 
+    /** Not a real QueryResult.Value, as MockK can't return one: it is a value class with a type parameter. */
+    @Suppress("UNCHECKED_CAST")
+    private val inserted = Proxy.newProxyInstance(
+        QueryResult::class.java.classLoader,
+        arrayOf(QueryResult::class.java),
+    ) { _, _, _ -> null } as QueryResult<Long>
+
     /** Thrown by a query, as only its result could be made from a real one. */
     private class Answer(val rows: () -> List<Any>) : Exception()
 
@@ -258,7 +266,7 @@ class SyncRemovedLinksTest {
             }
             every { insert(any(), any(), any(), any()) } answers {
                 searches += Saved_search(searches.size + 1L, firstArg(), secondArg(), thirdArg(), arg(3))
-                QueryResult.Value(1L)
+                inserted
             }
         }
         val savedFeeds = mockk<Feed_saved_searchQueries>(relaxed = true) {
@@ -271,7 +279,7 @@ class SyncRemovedLinksTest {
             every { insert(any(), any(), any()) } answers {
                 val search = searches.find { it._id == secondArg<Long?>() }
                 feeds += feed(firstArg(), thirdArg(), search)
-                QueryResult.Value(1L)
+                inserted
             }
         }
         return mockk(relaxed = true) {
@@ -287,7 +295,11 @@ class SyncRemovedLinksTest {
     private fun handlerOf(database: Database): DatabaseHandler = mockk(relaxed = true) {
         coEvery { await<Any>(any(), any()) } coAnswers {
             val work = secondArg<suspend Database.() -> Any>()
-            runCatching { work(database) }.getOrDefault(Unit)
+            try {
+                work(database)
+            } catch (_: MockKException) {
+                // Only marks titles, which this database can't
+            }
         }
         coEvery { awaitList<Any>(any(), any()) } coAnswers {
             val question = secondArg<suspend Database.() -> Any>()
