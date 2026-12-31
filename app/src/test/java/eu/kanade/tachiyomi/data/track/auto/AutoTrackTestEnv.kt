@@ -42,6 +42,12 @@ internal class TrackPreferenceStore(
     ): Preference<T> = InMemoryPreference(key, null, defaultValue)
 }
 
+/** For titles that have no link yet. */
+internal fun noTrackLinks() = TrackLinks(
+    getTracks = mockk { coEvery { awaitLink(any(), any()) } returns null },
+    delayedTrackingStore = mockk(relaxed = true),
+)
+
 /** A real [AutoTracker] with real scores, in virtual time, between a fake server and fake services. */
 internal class AutoTrackTestBed(scheduler: TestCoroutineScheduler, folder: File) {
     init {

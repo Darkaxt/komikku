@@ -79,6 +79,7 @@ class TakeOverTest {
             syncChapterProgressWithTrack = mockk { coEvery { await(any(), any(), any()) } returns null },
             getChaptersByMangaId = getChapters,
             trackerManager = mockk(),
+            trackLinks = noTrackLinks(),
         )
         val preferences = TrackPreferences(TrackPreferenceStore())
         removals = AutoTrackRemovals(preferences) { manga }

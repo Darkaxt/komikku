@@ -1,6 +1,7 @@
 package eu.kanade.domain.track.interactor
 
 import android.app.Application
+import eu.kanade.domain.track.model.entry
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.tachiyomi.data.database.models.Track
@@ -8,6 +9,7 @@ import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.Tracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.track.auto.QuietTracking
+import eu.kanade.tachiyomi.data.track.auto.TrackLinks
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.util.system.toast
 import logcat.LogPriority
@@ -30,13 +32,25 @@ class AddTracks(
     private val syncChapterProgressWithTrack: SyncChapterProgressWithTrack,
     private val getChaptersByMangaId: GetChaptersByMangaId,
     private val trackerManager: TrackerManager,
+    // KMK -->
+    private val trackLinks: TrackLinks,
+    // KMK <--
 ) {
 
     // TODO: update all trackers based on common data
     // KMK -->
-    /** With [QuietTracking] in the context, all goes out with the addition, and nothing to an entry that was there. */
+    /**
+     * With [QuietTracking] in the context, all goes out with the addition, and nothing to an entry that was there.
+     * To be called in [eu.kanade.tachiyomi.data.track.auto.withTrackLock].
+     */
     // KMK <--
     suspend fun bind(tracker: Tracker, item: Track, mangaId: Long) = withNonCancellableContext {
+        // KMK -->
+        trackLinks.changeLocked(mangaId, tracker.id) { link(tracker, item, mangaId) }
+    }
+
+    private suspend fun link(tracker: Tracker, item: Track, mangaId: Long) {
+        // KMK <--
         withIOContext {
             val allChapters = getChaptersByMangaId.await(mangaId)
             val hasReadChapters = allChapters.any { it.read }
@@ -114,17 +128,27 @@ class AddTracks(
                 .filter { it.accept(source) }
                 .forEach { service ->
                     try {
+                        // KMK -->
+                        val trackerId = (service as Tracker).id
+                        val before = trackLinks.find(manga.id, trackerId)
+                        // KMK <--
                         service.match(manga)?.let { track ->
                             track.manga_id = manga.id
-                            (service as Tracker).bind(track)
-                            insertTrack.await(track.toDomainTrack(idRequired = false)!!)
+                            // KMK -->
+                            trackLinks.change(manga.id, trackerId) { link ->
+                                // Linked or unlinked in another way while the service was asked
+                                if (link?.entry != before?.entry) return@change null
+                                // KMK <--
+                                service.bind(track)
+                                insertTrack.await(track.toDomainTrack(idRequired = false)!!)
 
-                            syncChapterProgressWithTrack.await(
-                                manga.id,
-                                track.toDomainTrack(idRequired = false)!!,
-                                service,
-                            )
+                                syncChapterProgressWithTrack.await(
+                                    manga.id,
+                                    track.toDomainTrack(idRequired = false)!!,
+                                    service,
+                                )
                                 // KMK -->
+                            }
                                 ?.let {
                                     val context = Injekt.get<Application>()
                                     withUIContext {

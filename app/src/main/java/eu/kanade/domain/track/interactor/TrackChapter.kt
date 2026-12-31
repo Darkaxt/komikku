@@ -1,6 +1,7 @@
 package eu.kanade.domain.track.interactor
 
 import android.content.Context
+import eu.kanade.domain.track.model.entry
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.DelayedTrackingUpdateJob
@@ -58,17 +59,19 @@ class TrackChapter(
     }
 
     /** @return why it failed, when another try can help. It is in the queue then. */
-    private suspend fun send(item: DelayedTrackingItem, isQueued: Boolean): Throwable? =
-        withTrackLock(item.mangaId, item.trackerId) {
-            val service = trackerManager.get(item.trackerId)
+    private suspend fun send(taken: DelayedTrackingItem, isQueued: Boolean): Throwable? =
+        withTrackLock(taken.mangaId, taken.trackerId) {
+            val service = trackerManager.get(taken.trackerId)
             // What waits goes on waiting until the user logs in again
             if (service?.isLoggedIn == false) return@withTrackLock null
+            // The link or the progress may have been changed by hand since it was taken from the queue
+            val item = if (isQueued) delayedTrackingStore.getCurrent(taken) ?: return@withTrackLock null else taken
             try {
                 val track = getTracks.awaitLink(item.mangaId, item.trackerId)
                 if (
                     service == null ||
                     track == null ||
-                    track.remoteId != item.remoteId ||
+                    track.entry != item.entry ||
                     (service is MdList && track.status == FollowStatus.UNFOLLOWED.long)
                 ) {
                     delayedTrackingStore.remove(item)

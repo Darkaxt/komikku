@@ -6,6 +6,7 @@ import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.model.toDomainTrack
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.domain.track.store.DelayedTrackingStore
 import eu.kanade.tachiyomi.data.database.models.Track
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import eu.kanade.tachiyomi.data.track.auto.withTrackLock
@@ -40,6 +41,7 @@ abstract class BaseTracker(
 
     // KMK -->
     private val autoTrackRemovals: AutoTrackRemovals by injectLazy()
+    private val delayedTrackingStore: DelayedTrackingStore by injectLazy()
     // KMK <--
 
     override val client: OkHttpClient
@@ -205,6 +207,9 @@ abstract class BaseTracker(
     private suspend fun updateRemote(track: Track): Unit = withIOContext {
         try {
             update(track)
+            // KMK -->
+            if (EditedByUser.PROGRESS.isOn()) delayedTrackingStore.removeAll(track.manga_id, id)
+            // KMK <--
             track.toDomainTrack(idRequired = false)?.let {
                 insertTrack.await(it)
             }

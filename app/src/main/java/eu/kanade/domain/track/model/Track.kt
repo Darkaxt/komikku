@@ -1,7 +1,22 @@
 package eu.kanade.domain.track.model
 
+import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.komga.komgaPath
 import tachiyomi.domain.track.model.Track
 import eu.kanade.tachiyomi.data.database.models.Track as DbTrack
+
+// KMK -->
+/**
+ * What the link is to, as its service knows it: by a number, or only by an address, as with Komga, Kavita and MangaDex.
+ * Komga's server can move, which leaves the rest of the address as it is.
+ */
+val Track.entry: String
+    get() = when {
+        remoteId != 0L -> remoteId.toString()
+        trackerId == TrackerManager.KOMGA -> remoteUrl.komgaPath() ?: remoteUrl
+        else -> remoteUrl
+    }
+// KMK <--
 
 fun Track.copyPersonalFrom(other: Track): Track {
     return this.copy(

@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupMergedMangaReference
 import eu.kanade.tachiyomi.data.backup.models.BackupTracking
 import eu.kanade.tachiyomi.data.sync.hasProgressSince
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
+import eu.kanade.tachiyomi.data.track.auto.TrackLinks
 import exh.EXHMigrations
 import exh.source.MERGED_SOURCE_ID
 import tachiyomi.data.DatabaseHandler
@@ -27,11 +28,11 @@ import tachiyomi.domain.manga.interactor.InsertFlatMetadata
 import tachiyomi.domain.manga.interactor.SetCustomMangaInfo
 import tachiyomi.domain.manga.model.CustomMangaInfo
 import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.InsertTrack
 import tachiyomi.domain.track.model.Track
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import uy.kohesive.injekt.injectLazy
 import java.time.ZonedDateTime
 import java.util.Date
 import kotlin.math.max
@@ -45,7 +46,6 @@ class MangaRestorer(
     private val getMangaByUrlAndSourceId: GetMangaByUrlAndSourceId = Injekt.get(),
     private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
     private val updateManga: UpdateManga = Injekt.get(),
-    private val getTracks: GetTracks = Injekt.get(),
     private val insertTrack: InsertTrack = Injekt.get(),
     fetchInterval: FetchInterval = Injekt.get(),
     // SY -->
@@ -57,6 +57,10 @@ class MangaRestorer(
     private val autoTrackRemovals: AutoTrackRemovals = Injekt.get(),
     // KMK <--
 ) {
+    // KMK -->
+    private val trackLinks: TrackLinks by injectLazy()
+
+    // KMK <--
     private var now = ZonedDateTime.now()
     private var currentFetchWindow = fetchInterval.getWindow(now)
 
@@ -86,6 +90,11 @@ class MangaRestorer(
         backupManga: BackupManga,
         backupCategories: List<BackupCategory>,
     ) {
+        // KMK -->
+        // Before the transaction, as a link can be in use until its service answers. A title that isn't here yet has
+        // none, and gets its links together with the rest.
+        val isNew = findExistingManga(backupManga)?.also { restoreTracking(it, backupManga.tracking) } == null
+        // KMK <--
         handler.await(inTransaction = true) {
             val dbManga = findExistingManga(backupManga)
             var manga = backupManga.getMangaImpl()
@@ -112,7 +121,7 @@ class MangaRestorer(
                 categories = backupManga.categories,
                 backupCategories = backupCategories,
                 history = backupManga.history,
-                tracks = backupManga.tracking,
+                tracks = /* KMK --> */ if (isNew) backupManga.tracking else emptyList() /* KMK <-- */,
                 excludedScanlators = backupManga.excludedScanlators,
                 // SY -->
                 mergedMangaReferences = backupManga.mergedMangaReferences,
@@ -390,7 +399,11 @@ class MangaRestorer(
     ): Manga {
         restoreCategories(manga, categories, backupCategories)
         restoreChapters(manga, chapters)
-        restoreTracking(manga, tracks)
+        // KMK -->
+        tracks.mapNotNull { restoredTrack(manga, it, dbTrack = null) }
+            .takeIf { it.isNotEmpty() }
+            ?.let { insertTrack.awaitAll(it) }
+        // KMK <--
         restoreHistory(manga, history)
         restoreExcludedScanlators(manga, excludedScanlators)
         updateManga.awaitUpdateFetchInterval(manga, now, currentFetchWindow)
@@ -487,66 +500,36 @@ class MangaRestorer(
         }
     }
 
-    internal suspend fun restoreTracking(manga: Manga, backupTracks: List<BackupTracking>) {
-        val dbTrackByTrackerId = getTracks.await(manga.id).associateBy { it.trackerId }
+    // KMK -->
+    /** For a title that is here already. Never inside a transaction, as with [TrackLinks.change]. */
+    internal suspend fun restoreTracking(manga: Manga, backupTracks: List<BackupTracking>) =
+        backupTracks.forEach { backupTrack ->
+            trackLinks.change(manga.id, backupTrack.syncId.toLong()) { dbTrack ->
+                restoredTrack(manga, backupTrack, dbTrack)?.let { insertTrack.await(it) }
+            }
+        }
 
-        val (existingTracks, newTracks) = backupTracks
-            // KMK -->
+    /** @return null when there is nothing to write */
+    private fun restoredTrack(manga: Manga, backupTrack: BackupTracking, dbTrack: Track?): Track? {
+        val track = backupTrack.getTrackImpl()
+        if (dbTrack == null) {
             // Another device may still have a link that was removed since
-            .filterNot {
-                val trackerId = it.syncId.toLong()
-                isSync && trackerId !in dbTrackByTrackerId && autoTrackRemovals.contains(manga, trackerId)
-            }
-            // KMK <--
-            .mapNotNull {
-                val track = it.getTrackImpl()
-                val dbTrack = dbTrackByTrackerId[track.trackerId]
-                    ?: // New track
-                    return@mapNotNull track.copy(
-                        id = 0, // Let DB assign new ID
-                        mangaId = manga.id,
-                    )
-
-                if (track.forComparison() == dbTrack.forComparison()) {
-                    // Same state; skip
-                    return@mapNotNull null
-                }
-
-                // Update to an existing track
-                dbTrack.copy(
-                    remoteId = track.remoteId,
-                    libraryId = track.libraryId,
-                    lastChapterRead = max(dbTrack.lastChapterRead, track.lastChapterRead),
-                )
-            }
-            .partition { it.id > 0 }
-
-        if (newTracks.isNotEmpty()) {
-            insertTrack.awaitAll(newTracks)
+            if (isSync && autoTrackRemovals.contains(manga, track.trackerId)) return null
+            return track.copy(
+                id = 0, // Let DB assign new ID
+                mangaId = manga.id,
+            )
         }
-        if (existingTracks.isNotEmpty()) {
-            handler.await(true) {
-                existingTracks.forEach { track ->
-                    manga_syncQueries.update(
-                        track.mangaId,
-                        track.trackerId,
-                        track.remoteId,
-                        track.libraryId,
-                        track.title,
-                        track.lastChapterRead,
-                        track.totalChapters,
-                        track.status,
-                        track.score,
-                        track.remoteUrl,
-                        track.startDate,
-                        track.finishDate,
-                        track.private,
-                        track.id,
-                    )
-                }
-            }
-        }
+        // Same state; skip
+        if (track.forComparison() == dbTrack.forComparison()) return null
+        // Update to an existing track
+        return dbTrack.copy(
+            remoteId = track.remoteId,
+            libraryId = track.libraryId,
+            lastChapterRead = max(dbTrack.lastChapterRead, track.lastChapterRead),
+        )
     }
+    // KMK <--
 
     // SY -->
     /**

@@ -29,6 +29,7 @@ import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.sync.SyncDataJob
 import eu.kanade.tachiyomi.data.track.TrackStatus
 import eu.kanade.tachiyomi.data.track.TrackerManager
+import eu.kanade.tachiyomi.data.track.auto.TrackLinks
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.UpdateStrategy
 import eu.kanade.tachiyomi.util.system.isConnectedToWifi
@@ -131,6 +132,7 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
     private val notifier = LibraryUpdateNotifier(context)
 
     // KMK -->
+    private val trackLinks: TrackLinks = Injekt.get()
     private val libraryUpdateStatus: LibraryUpdateStatus = Injekt.get()
     private val deleteLibraryUpdateErrors: DeleteLibraryUpdateErrors = Injekt.get()
     private val insertLibraryUpdateErrors: InsertLibraryUpdateErrors = Injekt.get()
@@ -449,8 +451,15 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                             if (tracks.isEmpty() ||
                                                 tracks.none { it.trackerId == TrackerManager.MDLIST }
                                             ) {
-                                                val track = mdList.createInitialTracker(manga)
-                                                insertTrack.await(mdList.refresh(track).toDomainTrack(false)!!)
+                                                // KMK -->
+                                                trackLinks.change(manga.id, TrackerManager.MDLIST) { link ->
+                                                    if (link != null) return@change
+                                                    // KMK <--
+                                                    val track = mdList.createInitialTracker(manga)
+                                                    insertTrack.await(mdList.refresh(track).toDomainTrack(false)!!)
+                                                    // KMK -->
+                                                }
+                                                // KMK <--
                                             }
                                         } catch (e: Exception) {
                                             if (e is CancellationException) throw e
@@ -693,20 +702,23 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                 count++
                 notifier.showProgressNotification(listOf(manga), count, listManga.size)
 
-                // Get this manga's trackers from the database
-                val dbTracks = getTracks.await(manga.id)
+                // KMK -->
+                trackLinks.change(manga.id, TrackerManager.MDLIST) { link ->
+                    // KMK <--
+                    // find the mdlist entry if its unfollowed the follow it
+                    var tracker = /* KMK --> */ link /* KMK <-- */
+                        ?: mdList.createInitialTracker(manga).toDomainTrack(idRequired = false)
 
-                // find the mdlist entry if its unfollowed the follow it
-                var tracker = dbTracks.firstOrNull { it.trackerId == TrackerManager.MDLIST }
-                    ?: mdList.createInitialTracker(manga).toDomainTrack(idRequired = false)
-
-                if (tracker?.status == FollowStatus.UNFOLLOWED.long) {
-                    tracker = tracker.copy(
-                        status = FollowStatus.READING.long,
-                    )
-                    val updatedTrack = mdList.update(tracker.toDbTrack())
-                    insertTrack.await(updatedTrack.toDomainTrack(false)!!)
+                    if (tracker?.status == FollowStatus.UNFOLLOWED.long) {
+                        tracker = tracker.copy(
+                            status = FollowStatus.READING.long,
+                        )
+                        val updatedTrack = mdList.update(tracker.toDbTrack())
+                        insertTrack.await(updatedTrack.toDomainTrack(false)!!)
+                    }
+                    // KMK -->
                 }
+                // KMK <--
             }
         }
 

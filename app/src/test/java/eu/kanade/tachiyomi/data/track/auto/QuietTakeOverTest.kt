@@ -247,6 +247,7 @@ class QuietTakeOverTest {
             syncChapterProgressWithTrack = mockk(),
             getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns chapters },
             trackerManager = mockk(),
+            trackLinks = noTrackLinks(),
         )
         var isWanted = true
         whileListIsRead = { isWanted = false }
@@ -376,6 +377,7 @@ class QuietTakeOverTest {
             syncChapterProgressWithTrack = mockk { coEvery { await(any(), any(), any()) } returns null },
             getChaptersByMangaId = mockk { coEvery { await(any(), any()) } returns chapters },
             trackerManager = mockk(),
+            trackLinks = noTrackLinks(),
         )
         forEach(listOf(service)) { tracker -> addTracks.bind(tracker, tracker.entry(), 1L) }
         return written.toList()

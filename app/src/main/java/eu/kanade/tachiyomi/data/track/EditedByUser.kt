@@ -11,6 +11,9 @@ internal enum class EditedByUser : CoroutineContext.Element {
     SCORE,
     START_DATE,
     FINISH_DATE,
+
+    /** Once it is in the account, a chapter that still waits to be sent is outdated. */
+    PROGRESS,
     ;
 
     override val key: CoroutineContext.Key<*> get() = Key
