@@ -85,6 +85,26 @@ class MdListScoreTest {
         Injekt = previousInjekt
     }
 
+    @Test
+    fun `an automatic chapter doesn't put back a status that was changed since it was read`(): Unit = runBlocking {
+        val tracker = MdList(TrackerManager.MDLIST)
+        // The account says that it is being read
+        val link = oldCopy().apply {
+            status = FollowStatus.ON_HOLD.long
+            is_just_read = true
+        }
+
+        tracker.update(link, true)
+        written shouldContainExactly emptyList()
+
+        link.is_just_read = false
+        tracker.update(link, true)
+        written shouldContainExactly listOf(
+            "POST /manga/abc/follow",
+            """POST /manga/abc/status {"status":"on_hold"}""",
+        )
+    }
+
     private fun oldCopy() = Track.create(TrackerManager.MDLIST).apply {
         manga_id = 1L
         title = "Title"

@@ -621,6 +621,35 @@ class QuietTakeOverTest {
     }
 
     @Test
+    fun `a queued chapter finds the entry of an AniList link without its id in the same answer`() {
+        for (storedId in listOf(0L, null)) {
+            for (progress in listOf(0, 1, 2)) {
+                forEach(listOf(services.first().withEntry(date = null, progress = progress))) { tracker ->
+                    withClue("id $storedId, in the account $progress") {
+                        clearMocks(insertTrack)
+                        var reads = 0
+                        whileListIsRead = { reads++ }
+                        val link = tracker.linkBefore(1).apply { library_id = storedId }
+                        tracker.sendAutomatically(link, 1, isQueued = true)
+
+                        reads shouldBe 1
+                        written shouldHaveSize if (progress < 1) 1 else 0
+                        written.forEach {
+                            it shouldContain """"listId":77"""
+                            it shouldContain """"progress":1"""
+                        }
+                        coVerify(exactly = 1) {
+                            insertTrack.await(
+                                match { it.libraryId == 77L && it.lastChapterRead == maxOf(progress, 1).toDouble() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a refresh never adds what the user deleted on the site`() {
         isListed = false
         forEach { tracker ->
