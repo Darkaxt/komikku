@@ -69,9 +69,11 @@ internal class GoogleDriveSyncFile(
     /**
      * Replaces the content of [existing], or creates the file when there is none. Nothing is sent when [existing] is
      * already the same and from this device.
+     *
+     * @return the id of the file
      */
-    fun write(syncData: SyncData, existing: File?) {
-        val backup = syncData.backup ?: return
+    fun write(syncData: SyncData, existing: File?): String {
+        val backup = checkNotNull(syncData.backup) { "Nothing to write" }
         val bytes = ByteArrayOutputStream().also { output ->
             GZIPOutputStream(output).use { it.write(protoBuf.encodeToByteArray(Backup.serializer(), backup)) }
         }.toByteArray()
@@ -80,7 +82,7 @@ internal class GoogleDriveSyncFile(
             existing.appProperties?.get(DEVICE_ID) == syncData.deviceId
         ) {
             if (copyChecksum != existing.md5Checksum) keepCopy(bytes)
-            return
+            return existing.id
         }
 
         val metadata = File().apply {
@@ -90,13 +92,15 @@ internal class GoogleDriveSyncFile(
         }
         val content = ByteArrayContent(MIME_TYPE, bytes)
 
-        if (existing != null) {
+        val id = if (existing != null) {
             drive.files().update(existing.id, metadata, content).execute()
+            existing.id
         } else {
             metadata.parents = listOf(FOLDER)
-            drive.files().create(metadata, content).setFields("id").execute()
+            drive.files().create(metadata, content).setFields("id").execute().id
         }
         keepCopy(bytes)
+        return id
     }
 
     fun delete(file: File) {

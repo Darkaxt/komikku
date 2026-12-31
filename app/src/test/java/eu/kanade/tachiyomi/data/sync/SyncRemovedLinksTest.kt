@@ -19,6 +19,7 @@ import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.SyncStatus
 import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSavedSearch
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
@@ -60,15 +61,18 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.data.CategoriesQueries
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.data.Feed_saved_searchQueries
 import tachiyomi.data.MangasQueries
+import tachiyomi.data.Mangas_categoriesQueries
 import tachiyomi.data.Saved_search
 import tachiyomi.data.Saved_searchQueries
 import tachiyomi.data.SelectAllFeedWithSavedSearch
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.FetchInterval
@@ -156,6 +160,11 @@ class SyncRemovedLinksTest {
         val store = TrackPreferenceStore()
         val searches = mutableListOf<Saved_search>()
         val feeds = mutableListOf<SelectAllFeedWithSavedSearch>()
+        val categories = mutableListOf<Category>()
+
+        /** Of the title that a sync brought */
+        val categoriesOfNewTitle = mutableListOf<Long>()
+        var lastId = 10L
         var installedSources = emptyList<Source>()
         var restoreCount = 0
         val syncPreferences = SyncPreferences(store).apply {
@@ -182,7 +191,12 @@ class SyncRemovedLinksTest {
         }
         val removals = AutoTrackRemovals(TrackPreferences(store)) { title }
 
+        val library get() = LibraryPreferences(store)
+
         fun setting(key: String) = store.getString(key, "")
+
+        fun changeSettings(change: (SyncSettings) -> SyncSettings) =
+            syncPreferences.setSyncSettings(change(syncPreferences.getSyncSettings()))
 
         /** Also runs the restore that the sync starts. */
         suspend fun sync(succeeds: Boolean = true) {
@@ -197,9 +211,9 @@ class SyncRemovedLinksTest {
                 addSingleton(BackupRestoreStatus())
                 addSingleton(LibraryPreferences(store))
                 addSingleton<ProtoBuf>(ProtoBuf)
-                val database = databaseWith(searches, feeds)
+                val database = databaseOf(this@Device)
                 addSingleton(database)
-                addSingleton(handlerOf(database))
+                addSingleton(handlerOf(this@Device, database))
                 addSingleton(GetCustomMangaInfo(mockk { every { this@mockk.get(any()) } returns null }))
                 addSingleton(
                     mockk<SourceManager>(relaxed = true) {
@@ -208,12 +222,17 @@ class SyncRemovedLinksTest {
                     },
                 )
                 addSingleton(mockk<FetchInterval> { every { getWindow(any()) } returns (0L to 0L) })
-                addSingleton(mockk<GetCategories> { coEvery { await() } returns emptyList() })
+                addSingleton(
+                    mockk<GetCategories> {
+                        coEvery { await() } answers { categories.toList() }
+                        coEvery { await(any()) } returns emptyList()
+                    },
+                )
                 addSingleton(mockk<GetChaptersByMangaId>())
                 addSingleton(mockk<GetExtensionStores>())
                 addSingleton(mockk<GetFavorites>())
                 addSingleton(mockk<GetFlatMetadataById>())
-                addSingleton(mockk<GetMangaByUrlAndSourceId>())
+                addSingleton(mockk<GetMangaByUrlAndSourceId> { coEvery { await(any(), any()) } returns null })
                 addSingleton(mockk<GetMergedManga>())
                 addSingleton(mockk<GetTracks>())
                 addSingleton(mockk<InsertFlatMetadata>())
@@ -252,11 +271,10 @@ class SyncRemovedLinksTest {
     /** Thrown by a query, as only its result could be made from a real one. */
     private class Answer(val rows: () -> List<Any>) : Exception()
 
-    /** Has [title], [searches] and [feeds], and nothing else. */
-    private fun databaseWith(
-        searches: MutableList<Saved_search>,
-        feeds: MutableList<SelectAllFeedWithSavedSearch>,
-    ): Database {
+    /** Has [title] and the lists of the [device], and nothing else. */
+    private fun databaseOf(device: Device): Database {
+        val searches = device.searches
+        val feeds = device.feeds
         // All its other queries fail with a MockKException, which stands for a question for titles
         val titles = mockk<MangasQueries> { every { getAllMangaSourceAndUrl() } throws Answer { emptyList() } }
         val savedSearches = mockk<Saved_searchQueries>(relaxed = true) {
@@ -265,7 +283,7 @@ class SyncRemovedLinksTest {
                 searches.map { BackupSavedSearch(it.name, it.query.orEmpty(), it.filters_json ?: "[]", it.source) }
             }
             every { insert(any(), any(), any(), any()) } answers {
-                searches += Saved_search(searches.size + 1L, firstArg(), secondArg(), thirdArg(), arg(3))
+                searches += Saved_search(++device.lastId, firstArg(), secondArg(), thirdArg(), arg(3))
                 inserted
             }
         }
@@ -282,7 +300,22 @@ class SyncRemovedLinksTest {
                 inserted
             }
         }
+        val savedCategories = mockk<CategoriesQueries>(relaxed = true) {
+            every { insert(any(), any(), any(), any()) } answers {
+                device.categories += category(++device.lastId, firstArg())
+                inserted
+            }
+        }
+        val categoriesOfTitles = mockk<Mangas_categoriesQueries>(relaxed = true) {
+            every { deleteMangaCategoryByMangaId(any()) } returns inserted
+            every { insert(any(), any()) } answers {
+                device.categoriesOfNewTitle += secondArg<Long>()
+                inserted
+            }
+        }
         return mockk(relaxed = true) {
+            every { categoriesQueries } returns savedCategories
+            every { mangas_categoriesQueries } returns categoriesOfTitles
             every { feed_saved_searchQueries } returns savedFeeds
             every { mangasQueries } returns titles
             every { saved_searchQueries } returns savedSearches
@@ -292,7 +325,19 @@ class SyncRemovedLinksTest {
     private fun feed(source: Long, global: Boolean, search: Saved_search?) =
         SelectAllFeedWithSavedSearch(source, global, search?._id, search?.name, search?.query, search?.filters_json)
 
-    private fun handlerOf(database: Database): DatabaseHandler = mockk(relaxed = true) {
+    private fun category(id: Long, name: String) = Category(id, name, order = id, flags = 0L, hidden = false)
+
+    private fun handlerOf(device: Device, database: Database): DatabaseHandler = mockk(relaxed = true) {
+        coEvery { awaitOneExecutable<Any>(any(), any()) } coAnswers {
+            val insertion = secondArg<suspend Database.() -> Any>()
+            try {
+                insertion(database)
+                device.lastId
+            } catch (_: MockKException) {
+                // A new title. Its categories are stored next, and the rest of it fails.
+                100L
+            }
+        }
         coEvery { await<Any>(any(), any()) } coAnswers {
             val work = secondArg<suspend Database.() -> Any>()
             try {
@@ -578,7 +623,7 @@ class SyncRemovedLinksTest {
         val phone = Device(service)
         val tablet = Device(service)
         removeOnTablet(phone, tablet)
-        tablet.syncPreferences.apply { setSyncSettings(getSyncSettings().copy(savedSearchesFeeds = false)) }
+        tablet.changeSettings { it.copy(savedSearchesFeeds = false) }
 
         tablet.sync()
 
@@ -600,6 +645,98 @@ class SyncRemovedLinksTest {
         tablet.searches.map { it.name }.toSet() shouldBe setOf("Old", "New")
         namesInFile() shouldBe setOf("Old", "New")
     }
+
+    @Test
+    fun `what was removed here stays away until the user adds it again`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        removeOnTablet(phone, tablet)
+
+        // The second one finds its own file unchanged
+        repeat(2) { tablet.sync() }
+        repeat(2) {
+            phone.sync()
+            namesInFile() shouldBe setOf("Old", "New")
+            tablet.sync()
+            tablet.searches.map { it.name } shouldBe listOf("New")
+        }
+        phone.searches.map { it.name } shouldBe listOf("Old", "New")
+        phone.sync()
+        val third = Device(service)
+        third.sync()
+        third.searches.map { it.name }.toSet() shouldBe setOf("Old", "New")
+
+        tablet.searches += search("Old")
+        tablet.sync()
+        phone.searches.clear()
+        phone.sync()
+        namesInFile() shouldBe emptySet()
+        tablet.sync()
+        namesInFile() shouldBe setOf("Old", "New")
+        tablet.searches.map { it.name }.toSet() shouldBe setOf("Old", "New")
+    }
+
+    @Test
+    fun `switching a section off neither forgets nor hides what was removed`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        removeOnTablet(phone, tablet)
+        tablet.sync()
+        phone.sync()
+
+        tablet.changeSettings { it.copy(savedSearchesFeeds = false) }
+        tablet.searches.map { it.name } shouldBe listOf("New")
+        tablet.searches.clear()
+        tablet.sync()
+        namesInFile() shouldBe setOf("Old", "New")
+        tablet.changeSettings { it.copy(savedSearchesFeeds = true) }
+
+        repeat(2) {
+            phone.sync()
+            tablet.sync()
+            tablet.searches.size shouldBe 0
+        }
+        phone.searches.map { it.name } shouldBe listOf("Old", "New")
+    }
+
+    @Test
+    fun `a section that is switched on during a sync doesn't count as emptied`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        phone.searches += search("Same")
+        phone.sync()
+        tablet.sync()
+        tablet.changeSettings { it.copy(savedSearchesFeeds = false) }
+        phone.sync()
+
+        afterDownload = { tablet.changeSettings { it.copy(savedSearchesFeeds = true) } }
+        tablet.sync()
+        afterDownload = {}
+
+        namesInFile() shouldBe setOf("Same")
+        phone.sync()
+        tablet.sync()
+        tablet.searches.map { it.name } shouldBe listOf("Same")
+    }
+
+    @Test
+    fun `what was removed from one file still arrives from another`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        removeOnTablet(phone, tablet)
+        tablet.sync()
+        phone.sync()
+        with(tablet.syncPreferences) {
+            listOf(clientHost, webDavUrl).forEach { it.set(it.get() + "/other") }
+        }
+
+        tablet.sync()
+
+        tablet.searches.map { it.name }.toSet() shouldBe setOf("Old", "New")
+    }
+
+
+
 
     @Test
     fun `what the server refused doesn't count as removed later`() = forEachService { service ->

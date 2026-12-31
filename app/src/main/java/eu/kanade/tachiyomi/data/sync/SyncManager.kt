@@ -129,6 +129,9 @@ class SyncManager(
         val syncData = SyncData(
             deviceId = syncPreferences.uniqueDeviceID(),
             backup = backup,
+            // KMK -->
+            settings = syncOptions,
+            // KMK <--
         )
 
         // Handle sync based on the selected service

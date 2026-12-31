@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.data.sync.service
 
 import android.content.Context
 import eu.kanade.domain.sync.SyncPreferences
+import eu.kanade.domain.sync.models.SyncSettings
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
@@ -10,11 +11,13 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
-import eu.kanade.tachiyomi.data.sync.removableItems
+import eu.kanade.tachiyomi.data.sync.deletedItems
+import eu.kanade.tachiyomi.data.sync.itemsToKnow
 import eu.kanade.tachiyomi.data.sync.removedItems
-import eu.kanade.tachiyomi.data.sync.withoutItems
+import eu.kanade.tachiyomi.data.sync.withoutRemovedItems
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
@@ -29,6 +32,11 @@ import tachiyomi.i18n.kmk.KMR
 data class SyncData(
     val deviceId: String = "",
     val backup: Backup? = null,
+    // KMK -->
+    /** What [backup] was made with, as the user may switch something on or off while the sync runs */
+    @Transient
+    val settings: SyncSettings? = null,
+    // KMK <--
 )
 
 abstract class SyncService(
@@ -42,14 +50,26 @@ abstract class SyncService(
     /** What this device has had from or sent to the file it syncs with, see [removedItems] */
     internal abstract val knownItems: Preference<Set<String>>
 
+    private val deletedItems get() = syncPreferences.deletedItems(knownItems.key())
+
+    protected fun SyncData.settingsOrCurrent(): SyncSettings = settings ?: syncPreferences.getSyncSettings()
+
     /** Without what this device had and has no longer, as the merge would bring it back. */
     protected fun SyncData.withoutItemsRemovedFrom(local: SyncData): SyncData {
-        val removed = local.backup?.removedItems(knownItems.get(), syncPreferences.getSyncSettings()).orEmpty()
-        return copy(backup = backup?.withoutItems(removed))
+        val known = knownItems.get() + deletedItems.get()
+        val removed = local.backup?.removedItems(known, local.settingsOrCurrent()).orEmpty()
+        return copy(backup = backup?.withoutRemovedItems(removed))
     }
 
     /** For after the upload, as only then the file has them. */
-    protected fun rememberItems(local: SyncData) = knownItems.set(local.backup?.removableItems().orEmpty())
+    protected fun rememberItems(local: SyncData) {
+        val backup = local.backup ?: return
+        val settings = local.settingsOrCurrent()
+        val known = knownItems.get()
+        // First, as what is no longer known can't be noticed as deleted
+        deletedItems.set(backup.deletedItems(known, deletedItems.get(), settings))
+        knownItems.set(backup.itemsToKnow(known, settings))
+    }
 
     /** Fails with a message for the user, as a file that can't be read must not be taken for a missing one. */
     protected fun ProtoBuf.decodeSyncFile(bytes: ByteArray): Backup = try {

@@ -19,19 +19,21 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
+import eu.kanade.tachiyomi.data.track.auto.TrackPreferenceStore
 import eu.kanade.tachiyomi.util.lang.Hash
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import tachiyomi.core.common.preference.InMemoryPreferenceStore.InMemoryPreference
+import tachiyomi.core.common.preference.Preference
+import tachiyomi.core.common.preference.PreferenceStore
+import tachiyomi.domain.library.service.LibraryPreferences
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -40,12 +42,12 @@ import java.util.zip.GZIPOutputStream
 
 class GoogleDriveSyncServiceTest {
 
-    private val drive = FakeDrive()
+    private var drive = FakeDrive()
 
     @TempDir
     lateinit var folder: File
 
-    private val syncFile by lazy { syncFile("test") }
+    private val syncFile get() = syncFile("test")
 
     private fun syncFile(device: String) = GoogleDriveSyncFile(
         Drive.Builder(drive, GsonFactory.getDefaultInstance(), null).setApplicationName("test").build(),
@@ -56,16 +58,13 @@ class GoogleDriveSyncServiceTest {
     private val devices = mutableMapOf<String, SyncPreferences>()
 
     private fun device(name: String, settings: SyncSettings = SyncSettings()): SyncPreferences {
-        val syncPreferences = devices.getOrPut(name) {
-            mockk {
-                every { uniqueDeviceID() } returns name
-                every { googleDriveKnownItems } returns InMemoryPreference("known", null, emptySet())
-                every { pendingRestore } returns InMemoryPreference("pending", null, "")
-                every { googleDriveHasChapters } returns InMemoryPreference("chapters", null, false)
-            }
-        }
-        every { syncPreferences.getSyncSettings() } returns settings
-        return syncPreferences
+        return devices.getOrPut(name) { SyncPreferences(storeOf(name)) }.apply { setSyncSettings(settings) }
+    }
+
+    private val stores = mutableMapOf<String, PreferenceStore>()
+
+    private fun storeOf(device: String) = stores.getOrPut(device) {
+        TrackPreferenceStore().apply { getString(Preference.appStateKey("unique_device_id")).set(device) }
     }
 
     private fun sync(device: String, backup: Backup, settings: SyncSettings = SyncSettings()): Backup {
@@ -124,6 +123,71 @@ class GoogleDriveSyncServiceTest {
         sync("B", library("/a").copy(backupFeeds = listOf(feed)))
         stored().backupCategories shouldBe emptyList()
         stored().backupFeeds shouldContainExactly listOf(feed)
+    }
+
+    private fun Backup.categoryNames() = backupCategories.map { it.name }
+
+    @Test
+    fun `what a device removed stays away from it while another one has it`() {
+        sync("A", library("/a", category = "Old"))
+        sync("B", library("/a", category = "Old"))
+
+        repeat(2) {
+            sync("B", library("/a")).categoryNames() shouldBe emptyList()
+            sync("A", library("/a", category = "Old")).categoryNames() shouldBe listOf("Old")
+        }
+        // While B doesn't sync categories, it leaves them alone and still remembers
+        sync("B", library("/a"), SyncSettings(categories = false))
+        stored().categoryNames() shouldBe listOf("Old")
+        sync("B", library("/a")).categoryNames() shouldBe emptyList()
+
+        // The file of another account is another one
+        val first = drive
+        drive = FakeDrive(id = "2")
+        sync("A", library("/a", category = "Old"))
+        sync("B", library("/a")).categoryNames() shouldBe listOf("Old")
+        drive = first
+        sync("A", library("/a", category = "Old"))
+        sync("B", library("/a")).categoryNames() shouldBe emptyList()
+
+        // The user adds it again, and then it is A that removes it
+        sync("B", library("/a", category = "Old"))
+        stored().categoryNames() shouldBe listOf("Old")
+        sync("A", library("/a")).categoryNames() shouldBe emptyList()
+        sync("B", library("/a", category = "Old"))
+        stored().categoryNames() shouldBe listOf("Old")
+    }
+
+    @Test
+    fun `the list from when all files shared one still counts`() {
+        sync("A", library("/a", category = "Old"))
+        storeOf("B").getStringSet(Preference.appStateKey("google_drive_known_items")).set(setOf("category|Old"))
+
+        repeat(2) {
+            sync("B", library("/a")).categoryNames() shouldBe emptyList()
+            sync("A", library("/a", category = "Old"))
+        }
+    }
+
+    @Test
+    fun `a setting that refers to a removed category doesn't get another one with the same id`() {
+        val key = LibraryPreferences.DEFAULT_CATEGORY_PREF_KEY
+        val setKey = LibraryPreferences.categoryPreferenceKeys.first { it != key }
+        fun library(vararg categories: Pair<Long, String>, settings: List<BackupPreference> = emptyList()) = Backup(
+            backupManga = emptyList(),
+            backupCategories = categories.map { (id, name) -> BackupCategory(name, order = id, id = id) },
+            backupPreferences = settings,
+        )
+        sync("B", library(1L to "Old", 2L to "Kept"))
+        val settings = listOf(
+            BackupPreference(key, IntPreferenceValue(1)),
+            BackupPreference(setKey, StringSetPreferenceValue(setOf("1", "2"))),
+        )
+        sync("A", library(1L to "Old", 2L to "Kept", settings = settings))
+
+        val onB = sync("B", library(1L to "Other", 2L to "Kept"))
+
+        onB.backupPreferences shouldBe listOf(BackupPreference(setKey, StringSetPreferenceValue(setOf("2"))))
     }
 
     @Test
@@ -274,7 +338,7 @@ class GoogleDriveSyncServiceTest {
     }
 
     /** One file in the app folder, stored with the type that was uploaded and found only by a query that fits it. */
-    private class FakeDrive : MockHttpTransport() {
+    private class FakeDrive(private val id: String = "1") : MockHttpTransport() {
         var content: ByteArray? = null
         var creations = 0
         var failing: String? = null
@@ -314,8 +378,8 @@ class GoogleDriveSyncServiceTest {
                     response.setContent(metadata)
                 } else {
                     val device = Regex("\"deviceId\":\"(\\w+)\"").find(gunzip(body))!!.groupValues[1]
-                    metadata = """{"id":"1","appProperties":{"deviceId":"$device"}}"""
-                    if (method == "POST" && "/files/1" !in url) creations++
+                    metadata = """{"id":"$id","appProperties":{"deviceId":"$device"}}"""
+                    if (method == "POST" && "/files/$id" !in url) creations++
                     response.addHeader("Location", "https://www.googleapis.com/upload/session").setContent("")
                 }
             }
