@@ -39,6 +39,11 @@ class WebDavSyncService(
 
     private class WebDavException(message: String?) : Exception(message)
 
+    // KMK -->
+    /** What the server has. [unversioned] is the file as it was read, when the server gave no ETag for it. */
+    private class RemoteFile(val data: SyncData?, val eTag: String, val unversioned: ByteArray? = null)
+    // KMK <--
+
     private val url: String = syncPreferences.webDavUrl.get().trim()
     private val folder: String = syncPreferences.webDavFolder.get().trim('/')
     private val username: String = syncPreferences.webDavUsername.get().trim()
@@ -104,10 +109,13 @@ class WebDavSyncService(
     override suspend fun doSync(syncData: SyncData): Backup? {
         ensureFolderExists()
         try {
-            val (remoteData, etag) = pullSyncData()
+            // KMK -->
+            val remoteFile = pullSyncData()
+            val remoteData = remoteFile.data
+            val etag = remoteFile.eTag
+            // KMK <--
 
             val finalSyncData = if (remoteData != null) {
-                assert(etag.isNotEmpty()) { "ETag should never be empty if remote data is not null" }
                 xLogD("Try update remote data with ETag(%s)", etag)
                 mergeSyncData(syncData, remoteData)
             } else {
@@ -116,7 +124,7 @@ class WebDavSyncService(
             }
 
             // KMK -->
-            return if (pushSyncData(finalSyncData, etag)) finalSyncData.backup else null
+            return if (pushSyncData(finalSyncData, remoteFile)) finalSyncData.backup else null
             // KMK <--
         } catch (e: CancellationException) {
             throw e
@@ -130,8 +138,8 @@ class WebDavSyncService(
         }
     }
 
-    private suspend fun pullSyncData(): Pair<SyncData?, String> {
-        if (!validateSettings()) return Pair(null, "")
+    private suspend fun pullSyncData(): /* KMK --> */ RemoteFile /* KMK <-- */ {
+        if (!validateSettings()) return RemoteFile(null, "")
 
         val lastETag = syncPreferences.lastSyncEtag.get()
         val headersBuilder = Headers.Builder().add("Authorization", credentials)
@@ -141,20 +149,19 @@ class WebDavSyncService(
         val request = GET(requestUrl, headers = headersBuilder.build())
         val response = client.newCall(request).await()
 
-        return when (response.code) {
-            HttpStatus.SC_NOT_MODIFIED -> Pair(null, lastETag)
-            HttpStatus.SC_NOT_FOUND -> Pair(null, "")
+        // KMK -->
+        return when {
+            response.code == HttpStatus.SC_NOT_MODIFIED && lastETag.isNotEmpty() -> RemoteFile(null, lastETag)
+            response.code == HttpStatus.SC_NOT_FOUND -> RemoteFile(null, "")
+            // KMK <--
             else -> {
                 if (response.isSuccessful) {
                     val newETag = response.headers["ETag"]?.trim('"') ?: ""
                     val bytes = response.body.byteStream().use { it.readBytes() }
-                    try {
-                        val backup = protoBuf.decodeFromByteArray(Backup.serializer(), bytes)
-                        Pair(SyncData(backup = backup), newETag)
-                    } catch (e: Exception) {
-                        xLogE("Invalid backup format:", e)
-                        Pair(null, "")
-                    }
+                    // KMK -->
+                    val data = SyncData(backup = protoBuf.decodeSyncFile(bytes))
+                    RemoteFile(data, newETag, unversioned = bytes.takeIf { newETag.isEmpty() })
+                    // KMK <--
                 } else {
                     val body = response.body.string()
                     throw WebDavException("Failed to download: $body")
@@ -163,10 +170,27 @@ class WebDavSyncService(
         }
     }
 
+    // KMK -->
+    /** Without an ETag the server can't refuse to replace a file that has changed, so this compares it again. */
+    private suspend fun isStillOnServer(content: ByteArray): Boolean {
+        val request = GET(buildWebDavFileUrl(), headers = Headers.headersOf("Authorization", credentials))
+        return client.newCall(request).await().use { response ->
+            response.isSuccessful && response.body.bytes().contentEquals(content)
+        }
+    }
+
+    private fun showConflict() {
+        val message = "Sync conflict detected. Another device may have updated the remote backup. " +
+            "Please retry syncing or check your WebDAV folder."
+        xLogW(message)
+        notifier.showSyncError(message)
+    }
+    // KMK <--
+
     /**
      * @return whether the server took the data
      */
-    private suspend fun pushSyncData(syncData: SyncData, eTag: String): /* KMK --> */ Boolean /* KMK <-- */ {
+    private suspend fun pushSyncData(syncData: SyncData, remoteFile: RemoteFile): /* KMK --> */ Boolean /* KMK <-- */ {
         val backup = syncData.backup ?: return true
 
         if (!validateSettings()) return false
@@ -176,7 +200,13 @@ class WebDavSyncService(
 
         val body = byteArray.toRequestBody("application/octet-stream".toMediaType())
         val headersBuilder = Headers.Builder().add("Authorization", credentials)
-        if (eTag.isNotEmpty()) headersBuilder.add("If-Match", eTag)
+        if (remoteFile.eTag.isNotEmpty()) headersBuilder.add("If-Match", remoteFile.eTag)
+        // KMK -->
+        if (remoteFile.unversioned != null && !isStillOnServer(remoteFile.unversioned)) {
+            showConflict()
+            return false
+        }
+        // KMK <--
 
         val requestUrl = buildWebDavFileUrl()
         val request = PUT(requestUrl, headers = headersBuilder.build(), body = body)
@@ -190,10 +220,7 @@ class WebDavSyncService(
                 return true
             }
             response.code == HttpStatus.SC_PRECONDITION_FAILED -> {
-                val message = "Sync conflict detected. Another device may have updated the remote backup. " +
-                    "Please retry syncing or check your WebDAV folder."
-                xLogW(message)
-                notifier.showSyncError(message)
+                showConflict()
                 return false
             }
             else -> {

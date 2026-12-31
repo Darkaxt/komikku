@@ -13,10 +13,13 @@ import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import logcat.logcat
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.i18n.kmk.KMR
 
 @Serializable
 data class SyncData(
@@ -30,6 +33,15 @@ abstract class SyncService(
     val syncPreferences: SyncPreferences,
 ) {
     abstract suspend fun doSync(syncData: SyncData): Backup?
+
+    // KMK -->
+    /** Fails with a message for the user, as a file that can't be read must not be taken for a missing one. */
+    protected fun ProtoBuf.decodeSyncFile(bytes: ByteArray): Backup = try {
+        decodeFromByteArray(Backup.serializer(), bytes)
+    } catch (e: Exception) {
+        throw IllegalStateException(context.stringResource(KMR.strings.sync_file_unreadable), e)
+    }
+    // KMK <--
 
     /**
      * Merges the local and remote sync data.
