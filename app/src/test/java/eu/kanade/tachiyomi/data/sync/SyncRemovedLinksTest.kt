@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.net.Uri
 import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequest
 import androidx.work.WorkInfo
@@ -19,6 +20,7 @@ import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.data.BackupRestoreStatus
 import eu.kanade.tachiyomi.data.SyncStatus
 import eu.kanade.tachiyomi.data.backup.models.Backup
+import eu.kanade.tachiyomi.data.backup.models.BackupExtensionStore
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSavedSearch
@@ -26,6 +28,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
 import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.backupFeedMapper
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreJob
+import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import eu.kanade.tachiyomi.data.notification.Notifications
 import eu.kanade.tachiyomi.data.scores.ScoresTestBed
 import eu.kanade.tachiyomi.data.track.auto.AutoTrackRemovals
@@ -43,6 +46,7 @@ import io.mockk.unmockkObject
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.domain.extension.interactor.GetExtensionStores
+import mihon.domain.extension.model.ExtensionStore
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -64,6 +68,8 @@ import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.data.CategoriesQueries
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseHandler
+import tachiyomi.data.Extension_store
+import tachiyomi.data.Extension_storeQueries
 import tachiyomi.data.Feed_saved_searchQueries
 import tachiyomi.data.MangasQueries
 import tachiyomi.data.Mangas_categoriesQueries
@@ -92,6 +98,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
 import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
+import java.io.File
 import java.lang.reflect.Proxy
 import java.util.UUID
 
@@ -161,6 +168,8 @@ class SyncRemovedLinksTest {
         val searches = mutableListOf<Saved_search>()
         val feeds = mutableListOf<SelectAllFeedWithSavedSearch>()
         val categories = mutableListOf<Category>()
+        private val storeQueries = inMemoryExtensionStores()
+        val stores: List<Extension_store> get() = storeQueries.getAll().executeAsList()
 
         /** Of the title that a sync brought */
         val categoriesOfNewTitle = mutableListOf<Long>()
@@ -198,6 +207,39 @@ class SyncRemovedLinksTest {
         fun changeSettings(change: (SyncSettings) -> SyncSettings) =
             syncPreferences.setSyncSettings(change(syncPreferences.getSyncSettings()))
 
+        fun add(store: Extension_store) = with(store) {
+            storeQueries.upsert(
+                index_url,
+                name,
+                badge_label,
+                signing_key,
+                contact_website,
+                contact_discord,
+                is_legacy,
+                extension_list_url,
+            )
+        }
+
+        fun remove(store: Extension_store) = storeQueries.delete(store.index_url)
+
+        /** For after its own [sync]. */
+        suspend fun restoreByHand(backup: Backup) {
+            val app = RuntimeEnvironment.getApplication()
+            val backupFile = File(app.cacheDir, "by_hand.proto")
+            backupFile.writeBytes(ProtoBuf.encodeToByteArray(Backup.serializer(), backup))
+            val options = RestoreOptions(
+                libraryEntries = false,
+                categories = false,
+                appSettings = false,
+                extensionStores = true,
+                sourceSettings = false,
+                savedSearchesFeeds = false,
+            )
+            restores.clear()
+            BackupRestoreJob.start(app, Uri.fromFile(backupFile), options)
+            restore(restores.single())
+        }
+
         /** Also runs the restore that the sync starts. */
         suspend fun sync(succeeds: Boolean = true) {
             Injekt = InjektScope(DefaultRegistrar()).apply {
@@ -211,7 +253,7 @@ class SyncRemovedLinksTest {
                 addSingleton(BackupRestoreStatus())
                 addSingleton(LibraryPreferences(store))
                 addSingleton<ProtoBuf>(ProtoBuf)
-                val database = databaseOf(this@Device)
+                val database = databaseOf(this@Device, storeQueries)
                 addSingleton(database)
                 addSingleton(handlerOf(this@Device, database))
                 addSingleton(GetCustomMangaInfo(mockk { every { this@mockk.get(any()) } returns null }))
@@ -229,7 +271,24 @@ class SyncRemovedLinksTest {
                     },
                 )
                 addSingleton(mockk<GetChaptersByMangaId>())
-                addSingleton(mockk<GetExtensionStores>())
+                addSingleton(
+                    mockk<GetExtensionStores> {
+                        coEvery { this@mockk.get() } answers {
+                            stores.map {
+                                val contact = ExtensionStore.Contact(it.contact_website, it.contact_discord)
+                                ExtensionStore(
+                                    indexUrl = it.index_url,
+                                    name = it.name,
+                                    badgeLabel = it.badge_label,
+                                    signingKey = it.signing_key,
+                                    contact = contact,
+                                    isLegacy = it.is_legacy,
+                                    extensionListUrl = it.extension_list_url,
+                                )
+                            }
+                        }
+                    },
+                )
                 addSingleton(mockk<GetFavorites>())
                 addSingleton(mockk<GetFlatMetadataById>())
                 addSingleton(mockk<GetMangaByUrlAndSourceId> { coEvery { await(any(), any()) } returns null })
@@ -272,7 +331,7 @@ class SyncRemovedLinksTest {
     private class Answer(val rows: () -> List<Any>) : Exception()
 
     /** Has [title] and the lists of the [device], and nothing else. */
-    private fun databaseOf(device: Device): Database {
+    private fun databaseOf(device: Device, stores: Extension_storeQueries): Database {
         val searches = device.searches
         val feeds = device.feeds
         // All its other queries fail with a MockKException, which stands for a question for titles
@@ -314,6 +373,7 @@ class SyncRemovedLinksTest {
             }
         }
         return mockk(relaxed = true) {
+            every { extension_storeQueries } returns stores
             every { categoriesQueries } returns savedCategories
             every { mangas_categoriesQueries } returns categoriesOfTitles
             every { feed_saved_searchQueries } returns savedFeeds
@@ -589,8 +649,9 @@ class SyncRemovedLinksTest {
         sourceSettings.all shouldBe mapOf("quality" to "high", "volume" to "loud", "added" to "phone")
     }
 
-    private fun namesInFile() = ProtoBuf.decodeFromByteArray(Backup.serializer(), file!!.toByteArray())
-        .backupSavedSearches.map { it.name }.toSet()
+    private fun backupInFile() = ProtoBuf.decodeFromByteArray(Backup.serializer(), file!!.toByteArray())
+
+    private fun namesInFile() = backupInFile().backupSavedSearches.map { it.name }.toSet()
 
     private fun search(name: String) = Saved_search(1L, 7L, name, null, null)
 
@@ -822,6 +883,106 @@ class SyncRemovedLinksTest {
                 }
             }
         }
+    }
+
+    /** All its fields besides the address differ with the [list]. */
+    private fun store(address: String, list: String) = Extension_store(
+        index_url = "https://example.org/$address",
+        name = "Name $list",
+        badge_label = "Badge $list",
+        signing_key = "Key $list",
+        contact_website = "https://example.org/$list",
+        contact_discord = list,
+        is_legacy = list == "retired",
+        extension_list_url = "https://example.org/$list/list",
+    )
+
+    @Test
+    fun `a store that the user adds during a sync is only replaced by a restore by hand`() =
+        forEachService { service ->
+            val phone = Device(service)
+            val tablet = Device(service)
+            listOf(phone, tablet).forEach { device -> device.changeSettings { it.copy(extensionStores = true) } }
+            val outdated = store("same", "retired")
+            val current = store("same", "current")
+            val missing = store("missing", "other")
+            listOf(outdated, missing).forEach(phone::add)
+            phone.sync()
+
+            afterDownload = { tablet.add(current) }
+            tablet.sync()
+            afterDownload = {}
+
+            tablet.restoreCount shouldBe 1
+            tablet.stores.toSet() shouldBe setOf(current, missing)
+
+            tablet.restoreByHand(backupInFile())
+            tablet.stores.toSet() shouldBe setOf(outdated, missing)
+        }
+
+    @Test
+    fun `a store that was removed here stays away until the user adds it again`() = forEachService { service ->
+        val phone = Device(service)
+        val tablet = Device(service)
+        listOf(phone, tablet).forEach { device -> device.changeSettings { it.copy(extensionStores = true) } }
+        val old = store("old", "one")
+        val kept = store("kept", "two")
+        listOf(old, kept).forEach(phone::add)
+        phone.sync()
+        tablet.sync()
+        tablet.stores.toSet() shouldBe setOf(old, kept)
+        tablet.remove(old)
+
+        repeat(2) {
+            tablet.sync()
+            phone.sync()
+            backupInFile().backupExtensionStores.size shouldBe 2
+        }
+        tablet.sync()
+        tablet.stores shouldBe listOf(kept)
+        backupInFile().backupExtensionStores.map { it.indexUrl } shouldBe listOf(kept.index_url)
+        phone.stores.toSet() shouldBe setOf(old, kept)
+
+        tablet.add(old)
+        tablet.sync()
+        backupInFile().backupExtensionStores.size shouldBe 2
+        tablet.stores.toSet() shouldBe setOf(old, kept)
+    }
+
+    @Test
+    fun `a store of an old file counts as the one that is stored under its new address`() = forEachService { service ->
+        val old = BackupExtensionStore(
+            indexUrl = "https://example.org/index.min.json",
+            name = "Old",
+            badgeLabel = null,
+            signingKey = "key",
+            contactWebsite = "https://example.org",
+            contactDiscord = null,
+            isLegacy = null,
+            extensionListUrl = null,
+        )
+        val oldFile = ProtoBuf.encodeToByteArray(
+            Backup.serializer(),
+            Backup(backupManga = emptyList(), backupExtensionStores = listOf(old)),
+        ).toByteString()
+        val tablet = Device(service)
+        tablet.changeSettings { it.copy(extensionStores = true) }
+        suspend fun syncWithOldFile() {
+            file = oldFile
+            version++
+            tablet.sync()
+        }
+
+        syncWithOldFile()
+        tablet.stores.map { it.index_url to it.is_legacy } shouldBe listOf("https://example.org/repo.json" to true)
+        syncWithOldFile()
+        tablet.restoreCount shouldBe 1
+        backupInFile().backupExtensionStores.map { it.indexUrl } shouldBe listOf("https://example.org/repo.json")
+
+        tablet.remove(tablet.stores.single())
+        repeat(2) { syncWithOldFile() }
+        tablet.stores.size shouldBe 0
+        tablet.restoreCount shouldBe 1
     }
 
     @Test

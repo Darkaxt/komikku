@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.data.backup.models.BackupPreference
 import eu.kanade.tachiyomi.data.backup.models.BackupSavedSearch
 import eu.kanade.tachiyomi.data.backup.models.IntPreferenceValue
 import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
+import eu.kanade.tachiyomi.data.backup.restore.restorers.storedIndexUrl
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -23,7 +24,7 @@ private const val FEED = "feed|"
 private const val PRIVATE_SETTING = "private|"
 
 internal fun BackupCategory.itemKey() = CATEGORY + name
-private fun BackupExtensionStore.itemKey() = STORE + indexUrl
+private fun BackupExtensionStore.itemKey() = STORE + storedIndexUrl
 internal fun BackupSavedSearch.itemKey() = "$SEARCH$source|$name"
 private fun BackupFeed.itemKey() = "$FEED$source|$global|${savedSearch?.name}|${savedSearch?.query}"
 private fun BackupPreference.itemKey(source: String = "") = "$PRIVATE_SETTING$source|$key"
